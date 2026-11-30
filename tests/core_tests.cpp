@@ -4121,8 +4121,10 @@ static void testNetherSoulfire(const std::filesystem::path& assets) {
     CHECK(world.dragon().pos.x > 600.f && world.soulfireBeam() && world.dots().size() == 1);
     if (world.dots().empty() || !world.soulfireBeam()) return;
     const Vec2 first = world.dots().front().pos;
-    CHECK(first.y == world.soulfireBeam()->ground.y);
-    CHECK(std::fabs(world.soulfireBeam()->ground.x - first.x) < 3.f);
+    if (const auto beam0 = world.soulfireBeam()) {
+        CHECK(first.y == beam0->ground.y);
+        CHECK(std::fabs(beam0->ground.x - first.x) < 3.f);
+    }
     CHECK(world.dots().front().flames.size() == kSoulfireFlameCount);
     CHECK(world.dots().front().radius == def.radius);
     CHECK(std::fabs(def.soulfireWidth - 0.44f * 3.f) < 0.001f);
@@ -4137,7 +4139,10 @@ static void testNetherSoulfire(const std::filesystem::path& assets) {
     CHECK(world.dots().front().pos.x == first.x);
     for (size_t i = 1; i < world.dots().size(); ++i)
         CHECK(std::fabs(world.dots()[i].pos.x - world.dots()[i - 1].pos.x - kSoulfireTrailSpacing) < 0.01f);
-    CHECK(world.soulfireBeam() && world.soulfireBeam()->ground.x > world.dots().back().pos.x);
+    {
+        const auto beam1 = world.soulfireBeam();
+        CHECK(beam1 && beam1->ground.x > world.dots().back().pos.x);
+    }
     CHECK(std::fabs(world.enemies().front().hp - (2000.f - mitigate(world.dragon().stats.atk * def.power * 0.55f,
                                                                       world.enemies().front().def))) < 0.01f);
     CHECK(world.enemies().front().curseStacks == 3);
@@ -4165,7 +4170,9 @@ static void testNetherSoulfire(const std::filesystem::path& assets) {
         step(scaled, firstContact);
         CHECK(scaled.soulfireBeam() && scaled.dots().size() == 1);
         if (!scaled.soulfireBeam() || scaled.dots().empty()) continue;
-        const auto beam = *scaled.soulfireBeam();
+        const auto beamOpt = scaled.soulfireBeam();
+        if (!beamOpt) continue;
+        const auto beam = *beamOpt;
         const auto& firstPatch = scaled.dots().front();
         const float baseBody = cfg::kDragonRadius * 3.f;
         const float poseBody = baseBody * def.motionAnim.renderScale;
@@ -4253,10 +4260,15 @@ static void testNetherSoulfire(const std::filesystem::path& assets) {
 
     World automatic = setup(9, true, true);
     automatic.updateCombat(0.f, CombatMode::Auto, {});
-    CHECK(automatic.dragon().skillCast && automatic.dragon().skillCast->facingLeft);
+    {
+        const auto& autoCast = automatic.dragon().skillCast;
+        CHECK(autoCast && autoCast->facingLeft);
+    }
     step(automatic, firstContact);
-    CHECK(automatic.dragon().pos.x < 600.f && automatic.soulfireBeam() &&
-          automatic.soulfireBeam()->ground.x < automatic.soulfireBeam()->mouth.x);
+    {
+        const auto autoBeam = automatic.soulfireBeam();
+        CHECK(automatic.dragon().pos.x < 600.f && autoBeam && autoBeam->ground.x < autoBeam->mouth.x);
+    }
     automatic.clearEnemies(false);
     CHECK(!automatic.dragon().skillCast && automatic.dots().empty() && !automatic.dragon().moving);
 
@@ -4615,6 +4627,7 @@ static void testSteelBasicAttack(Species steel) {
     CHECK(world.projectiles().size() == 1 && actor.facing.x < 0.f);
     if (world.projectiles().size() != 1 || !world.projectiles().front().steelBasic) return;
     const auto& leftShot = world.projectiles().front();
+    if (!leftShot.steelBasic) return;
     CHECK(leftShot.steelBasic->scale == 1.5f && leftShot.steelBasic->aim.x < 0.f);
     const Vec2 leftStart = leftShot.pos - leftShot.steelBasic->aim * (leftShot.t * leftShot.speed);
     CHECK(std::fabs(leftStart.x - actor.pos.x + kSteelBasicMouthX * bodyHeight * 1.5f) < 0.001f);
@@ -4794,9 +4807,12 @@ static void testSteelHeatBladeStorm(Species steel) {
     CHECK(std::fabs(w.enemies()[0].hp - (1000.f - 2.f * mitigate(d.attack() * skill.power, w.enemies()[0].def))) < .01f);
     CHECK(w.enemies()[1].hp < 1000.f && w.enemies()[2].hp == 1000.f);
     tick(.09f);
-    CHECK(w.projectiles().size() == 3 && d.heatBladeStorm->nextVolley == 1);
-    if (w.projectiles().size() == 3)
-        CHECK(distance(w.projectiles()[0].heatBlade->aim, w.projectiles()[1].heatBlade->aim) > .1f);
+    CHECK(w.projectiles().size() == 3 && d.heatBladeStorm && d.heatBladeStorm->nextVolley == 1);
+    if (w.projectiles().size() == 3) {
+        const auto& blade0 = w.projectiles()[0].heatBlade;
+        const auto& blade1 = w.projectiles()[1].heatBlade;
+        CHECK(blade0 && blade1 && distance(blade0->aim, blade1->aim) > .1f);
+    }
     tick(1.2f);
     CHECK(d.heatBladeStorm && d.heatBladeStorm->nextVolley == 2);
     tick(1.2f);
@@ -4921,7 +4937,9 @@ static void testSteelCarpetBombardment(Species steel) {
     CHECK(dragon.pos.x > 400.f && dragon.anim == AnimState::Fly);
     CHECK(w.projectiles().size() == 1 && dragon.carpetCast->nextShot == 1);
     if (w.projectiles().empty()) return;
-    const auto first = *w.projectiles().front().carpetBomb;
+    const auto& carpetShot = w.projectiles().front();
+    if (!carpetShot.carpetBomb) return;
+    const auto first = *carpetShot.carpetBomb;
     CHECK(first.origin.y < dragon.pos.y - 100.f && first.target.y == impactY);
     CHECK(std::fabs(first.target.x - (400.f + runSpeed * .25f)) < .01f);
     CHECK(dragon.pos.y == 460.f && dragon.facing.x > 0.f);
