@@ -492,6 +492,7 @@ void World::advanceHeatBladeStorm(float dt) {
 }
 
 void World::advanceHeatBladeFlight(Projectile& shot, float dt) {
+    if (!shot.heatBlade) return;
     auto& flight = *shot.heatBlade;
     const float elapsed = flight.firstStep >= 0.f ? std::exchange(flight.firstStep, -1.f) : dt;
     const float step = std::min(flight.remaining, shot.speed * elapsed);
@@ -585,6 +586,7 @@ void World::advanceCarpetCast(float dt, Vec2 recoveryInput) {
 }
 
 void World::advanceCarpetFlight(Projectile& projectile, float dt) {
+    if (!projectile.carpetBomb) return;
     auto& f = *projectile.carpetBomb;
     const float elapsed = f.firstStep >= 0.f ? std::exchange(f.firstStep, -1.f) : dt;
     projectile.t += elapsed;
@@ -688,6 +690,7 @@ void World::advanceSteelAttack(float dt) {
 }
 
 void World::advanceSteelBasicFlight(Projectile& shot, float dt) {
+    if (!shot.steelBasic) return;
     auto& flight = *shot.steelBasic;
     const float elapsed = flight.firstStep >= 0.f ? flight.firstStep : dt;
     flight.firstStep = -1.f;
