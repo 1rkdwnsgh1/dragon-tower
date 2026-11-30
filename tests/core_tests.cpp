@@ -4794,9 +4794,12 @@ static void testSteelHeatBladeStorm(Species steel) {
     CHECK(std::fabs(w.enemies()[0].hp - (1000.f - 2.f * mitigate(d.attack() * skill.power, w.enemies()[0].def))) < .01f);
     CHECK(w.enemies()[1].hp < 1000.f && w.enemies()[2].hp == 1000.f);
     tick(.09f);
-    CHECK(w.projectiles().size() == 3 && d.heatBladeStorm->nextVolley == 1);
-    if (w.projectiles().size() == 3)
-        CHECK(distance(w.projectiles()[0].heatBlade->aim, w.projectiles()[1].heatBlade->aim) > .1f);
+    CHECK(w.projectiles().size() == 3 && d.heatBladeStorm && d.heatBladeStorm->nextVolley == 1);
+    if (w.projectiles().size() == 3) {
+        const auto& first = w.projectiles()[0].heatBlade;
+        const auto& second = w.projectiles()[1].heatBlade;
+        CHECK(first && second && distance(first->aim, second->aim) > .1f);
+    }
     tick(1.2f);
     CHECK(d.heatBladeStorm && d.heatBladeStorm->nextVolley == 2);
     tick(1.2f);
@@ -4863,12 +4866,12 @@ static void testSteelFurnaceBreath(Species steel) {
     if (!dragon.breath) return;
     CHECK(std::fabs(dragon.breath->length() - 3.46f) < .001f);
     w.updateCombat(.47f, CombatMode::Direct, {});
-    CHECK(dragon.breath->ticksApplied == 0 && w.enemies()[0].hp == 1000.f);
+    CHECK(dragon.breath && dragon.breath->ticksApplied == 0 && w.enemies()[0].hp == 1000.f);
     PlayerInput walk;
     walk.moveX = 1.f;
     w.updateCombat(.02f, CombatMode::Direct, walk);
-    CHECK(dragon.pos.x > 350.f && dragon.anim == AnimState::Move && dragon.breath->origin.x > dragon.pos.x);
-    CHECK(dragon.breath->ticksApplied == 1);
+    CHECK(dragon.pos.x > 350.f && dragon.anim == AnimState::Move && dragon.breath && dragon.breath->origin.x > dragon.pos.x);
+    CHECK(dragon.breath && dragon.breath->ticksApplied == 1);
     const float perTick = mitigate(dragon.attack() * skill.power / BreathCast::sustainedTicks, w.enemies()[0].def);
     CHECK(std::fabs(w.enemies()[0].hp - (1000.f - perTick)) < .01f);
     CHECK(w.enemies()[1].hp < 1000.f && w.enemies()[2].hp == 1000.f && w.enemies()[3].hp == 1000.f);
@@ -4919,14 +4922,17 @@ static void testSteelCarpetBombardment(Species steel) {
     move.moveY = -1.f;
     tick(.02f, move);
     CHECK(dragon.pos.x > 400.f && dragon.anim == AnimState::Fly);
-    CHECK(w.projectiles().size() == 1 && dragon.carpetCast->nextShot == 1);
+    CHECK(w.projectiles().size() == 1 && dragon.carpetCast && dragon.carpetCast->nextShot == 1);
     if (w.projectiles().empty()) return;
-    const auto first = *w.projectiles().front().carpetBomb;
+    const auto& firstBomb = w.projectiles().front().carpetBomb;
+    CHECK(firstBomb);
+    if (!firstBomb) return;
+    const auto first = *firstBomb;
     CHECK(first.origin.y < dragon.pos.y - 100.f && first.target.y == impactY);
     CHECK(std::fabs(first.target.x - (400.f + runSpeed * .25f)) < .01f);
     CHECK(dragon.pos.y == 460.f && dragon.facing.x > 0.f);
     tick(.14f);
-    CHECK(w.projectiles().size() == 2 && dragon.carpetCast->nextShot == 2);
+    CHECK(w.projectiles().size() == 2 && dragon.carpetCast && dragon.carpetCast->nextShot == 2);
     tick(.33f);
     const auto countLayer = [&](int layer) {
         return std::count_if(w.fx().begin(), w.fx().end(), [&](const Fx& f) {
@@ -4993,6 +4999,36 @@ static void testSteelCarpetBombardment(Species steel) {
     CHECK(!dragon.carpetCast && w.projectiles().size() == 1);
     tick(.05f);
     CHECK(w.projectiles().empty() && countLayer(carpet::flash) == 1);
+}
+
+static void testDemonDragon() {
+    Species demon{};
+    const bool registered = speciesFromKey("demon", demon);
+    CHECK(registered);
+    if (!registered) return;
+    const auto& def = speciesDef(demon);
+    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait);
+    const auto& move = def.anims[static_cast<int>(AnimState::Move)];
+    CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
+    Game game;
+    game.init(SaveData{}, kDesk);
+    CHECK(game.screen() == Screen::Select);
+    game.chooseSpecies(demon);
+    CHECK(game.screen() == Screen::Desktop && game.dragonRecord().species == demon);
+    auto& world = game.world();
+    PlayerInput input;
+    input.moveX = -1.f;
+    world.updateCombat(.1f, CombatMode::Direct, input);
+    CHECK(world.dragon().anim == AnimState::Move && world.dragon().facing.x < 0.f);
+    world.updateCombat(.1f, CombatMode::Direct, input);
+    CHECK(world.dragon().animTime > .09f);
+    world.updateCombat(.1f, CombatMode::Direct, {});
+    CHECK(world.dragon().anim == AnimState::Idle);
+    SaveData saved;
+    CHECK(deserializeSave(serializeSave(game.snapshotForSave()), saved));
+    Game restarted;
+    restarted.init(saved, kDesk);
+    CHECK(restarted.hasDragon() && restarted.dragonRecord().species == demon);
 }
 
 static void testSteelDragon(const std::filesystem::path& assets) {
@@ -5188,6 +5224,7 @@ int main(int argc, char** argv) {
         testSpectralCleave(assets);
         testBoneShot(assets);
         testSteelDragon(assets);
+    testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);

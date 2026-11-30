@@ -191,7 +191,7 @@ struct SteelAttackCast {
     bool startsThisStep = false;
 };
 
-inline constexpr Vec2 heatBladeTorso(AnimState state) {
+inline Vec2 heatBladeTorso(AnimState state) {
     return state == AnimState::Fly ? Vec2{151.317f, 136.633f} :
            state == AnimState::Move ? Vec2{158.123f, 190.393f} : Vec2{157.849f, 192.947f};
 }

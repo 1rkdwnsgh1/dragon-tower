@@ -765,25 +765,28 @@ LRESULT PreviewWindow::handle(UINT message, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd_, message, wp, lp);
 }
-int captureTowerSelection(const fs::path& assets, const fs::path& output, int floor) {
+int captureSelection(const fs::path& assets, const fs::path& output, int floor) {
     loadDragonFolders(assets / "dragons");
     loadEnemyFolders(assets / "enemies");
     auto tower = loadTowerFloors(assets / "tower");
-    if (!tower.found || tower.floors.size() < 25) return 2;
     SaveData save;
-    save.hasDragon = speciesFromKey("revenant", save.dragon.species);
-    if (!save.hasDragon) return 2;
-    save.dragon.id = 1;
-    save.dragon.level = 128;
-    save.dragon.cleared = 24;
-    for (int floor = 1; floor <= 24; ++floor) save.dragon.clearedFloors.insert(floor);
-    save.firstClearFloors = save.dragon.clearedFloors;
+    if (floor > 0) {
+        if (!tower.found || tower.floors.size() < 25 || !speciesFromKey("revenant", save.dragon.species)) return 2;
+        save.hasDragon = true;
+        save.dragon.id = 1;
+        save.dragon.level = 128;
+        save.dragon.cleared = 24;
+        for (int i = 1; i <= 24; ++i) save.dragon.clearedFloors.insert(i);
+        save.firstClearFloors = save.dragon.clearedFloors;
+    }
     constexpr int w = 1440, h = 820;
     Game game;
     game.setTowerFloors(std::move(tower.floors));
     game.init(save, {0.f, 0.f, static_cast<float>(w), static_cast<float>(h)});
-    game.openTowerSelection();
-    game.selectTowerFloor(floor);
+    if (floor > 0) {
+        game.openTowerSelection();
+        game.selectTowerFloor(floor);
+    }
 
     Sprites sprites;
     sprites.load(assets);
@@ -814,18 +817,22 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
         const bool capture = args && count == 4 && std::wstring(args[1]) == L"--capture";
         const bool towerCapture = args && (count == 4 || count == 5) && std::wstring(args[1]) == L"--tower-capture";
-        const std::filesystem::path initial = (capture || towerCapture) ? args[2] : (args && count > 1 ? args[1] : L"");
-        const std::filesystem::path jobs = (capture || towerCapture) ? args[3] : L"";
-        int floor = 25;
+        const bool speciesCapture = args && count == 4 && std::wstring(args[1]) == L"--select-capture";
+        const bool batch = capture || towerCapture || speciesCapture;
+        const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
+        const std::filesystem::path jobs = batch ? args[3] : L"";
+        int numberValue = 25;
         if (towerCapture && count == 5) {
             const std::wstring number = args[4];
             if (number.empty() || number.size() > 3 || number.find_first_not_of(L"0123456789") != std::wstring::npos)
-                floor = 0;
-            else floor = std::stoi(number);
+                numberValue = -1;
+            else numberValue = std::stoi(number);
         }
         if (args) LocalFree(args);
         if (towerCapture) {
-            status = floor >= 1 && floor <= 100 ? dt::win::captureTowerSelection(initial, jobs, floor) : 2;
+            status = numberValue >= 1 && numberValue <= 100 ? dt::win::captureSelection(initial, jobs, numberValue) : 2;
+        } else if (speciesCapture) {
+            status = dt::win::captureSelection(initial, jobs, 0);
         } else {
             dt::win::PreviewWindow window(instance);
             status = window.run(initial, show, jobs);

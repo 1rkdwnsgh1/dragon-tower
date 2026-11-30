@@ -1,0 +1,39 @@
+; SpeciesDef의 임시 기본 능력치와 공용 기본공격을 쓴다.
+[dragon]
+key=demon
+name=악마룡
+role=임시 등록
+desc=지옥의 마력을 품은 고대 악마룡
+color=FFDF4C52
+flip=yes
+idle_bob=no
+selection_portrait=yes
+
+[anim.idle]
+render_scale=1.45
+frame_w=256
+loop=no
+
+[anim.move]
+render_scale=1.45
+fps=16.666667
+loop=yes
+frame_w=256
+
+[anim.fly]
+render_scale=1.45
+fps=16.666667
+loop=yes
+frame_w=256
+
+[anim.attack]
+render_scale=1.45
+
+[anim.hit]
+render_scale=1.45
+
+[anim.death]
+render_scale=1.45
+
+[anim.rest]
+render_scale=1.45

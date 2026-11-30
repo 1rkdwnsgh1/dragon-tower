@@ -139,6 +139,10 @@ def check_folder(folder: Path, data_name: str, tolerance: float,
     for png in sorted(folder.glob("*.png")):
         if png.stem.startswith("icon_") or png.stem.startswith("fx_"):
             continue  # 아이콘·효과는 칸으로 나뉘지 않는다
+        if png.name == "dragon.png" and cfg.get("dragon", {}).get("selection_portrait", "").lower() in {
+            "yes", "true", "1", "on"
+        }:
+            continue  # 선택 카드 그림은 상태별 시트가 아니다.
         state = state_of(png)
         # 게임이 읽지 않는 PNG 는 픽셀을 재 봐야 의미가 없으니 건너뛴다.
         #
