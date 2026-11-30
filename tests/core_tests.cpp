@@ -4858,7 +4858,7 @@ static void testSteelFurnaceBreath(Species steel) {
     add({660.f, 460.f}, false);
     add({800.f, 430.f}, true);
     add({650.f, 650.f}, true);
-    add({1150.f, 460.f}, false);
+    add({1250.f, 460.f}, false);
     PlayerInput fire;
     fire.skill[0] = true;
     w.updateCombat(0.f, CombatMode::Direct, fire);
@@ -5007,7 +5007,7 @@ static void testDemonDragon() {
     CHECK(registered);
     if (!registered) return;
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait);
+    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     Game game;

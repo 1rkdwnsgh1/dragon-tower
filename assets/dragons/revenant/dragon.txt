@@ -31,19 +31,20 @@ flip=yes
 ; 변환해 넣었다. 원본은 왼쪽 지향이라 뒤집었고, 손상 날개의 신체 기준 좌우는 유지하지 않는다.
 ; idle: 동봉 타이밍 파일의 권장값(프레임당 800ms)을 따른다
 [anim.idle]
+render_scale=0.9956
 fps=1.25
 loop=yes
 frame_w=256
 
 ; move: 2026-11-19 WALK24 (24_FRAME_COMPAT_REPLACE_18), 17.5 자세로 18번 대체.
 ; 24칸 x 256, 기존 fps=8 유지 -> 루프 3초. Windows 실제 재생은 미검증.
-; render_scale=1.13은 이전 8프레임의 보정값을 유지한 것(새 시트의 재보정 승인 아님).
+; render_scale은 네 종의 공통 보행 실루엣 높이에 맞춘다.
 ; 원본·이전 모션·변환/QA: references/revenant-dragon/walk24-2026-11-19/README.txt
 [anim.move]
 fps=24
 loop=yes
 frame_w=256
-render_scale=1.13
+render_scale=1.0011
 
 ; fly: 2026-11-19 승인 키 기반 FLY24. 원본 8키 + 중간 16장, 24칸 x 256.
 ; 기존 fps=10, render_scale=1.37 유지. 2.4초 루프(동봉 GIF는 2.88초).

@@ -550,6 +550,9 @@ void App::render() {
         RenderContext ctx;
         ctx.inputEnabled = inputEnabled_;
         ctx.time = time_;
+        const auto now = std::chrono::steady_clock::now();
+        static const auto effectOrigin = now;
+        ctx.effectTime = std::chrono::duration<double>(now - effectOrigin).count();
         ctx.mouseX = mouseX_;
         ctx.mouseY = mouseY_;
         ctx.scale = scale_;

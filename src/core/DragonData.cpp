@@ -213,6 +213,7 @@ DragonParseResult parseDragonText(const std::string& text, const std::string& fo
             else if (key == "flip") ok = parseBool(val, d.flipAllowed);
             else if (key == "idle_bob") ok = parseBool(val, d.idleBob);
             else if (key == "selection_portrait") ok = parseBool(val, d.selectionPortrait);
+            else if (key == "demon_aura") ok = parseBool(val, d.demonAura);
             else warn("모르는 키 " + key + " ([dragon])");
         } else if (section == "anim") {
             AnimDef& a = r.def.anims[static_cast<int>(animSec)];

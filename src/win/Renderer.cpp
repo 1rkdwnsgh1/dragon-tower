@@ -1,4 +1,5 @@
 #include "HeatBladeAtlases.h"
+#include "DemonAura.h"
 #include "core/CarpetBombardment.h"
 #include "Renderer.h"
 
@@ -892,7 +893,7 @@ void Renderer::drawSoulfireBodyVfx(Graphics& g, const DragonActor& d, const Spri
 }
 
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
-                          float height, bool preview, bool showBody, bool effects) {
+                          float height, bool preview, bool showBody, bool effects, double effectTime) {
     const bool soulfire = !preview && d.skillCast && d.skillCast->soulfireCastId;
     const CarpetCast* bombing = !preview && d.alive && d.carpetCast ? &*d.carpetCast : nullptr;
     const SpeciesDef& sp = speciesDef(d.species);
@@ -1061,6 +1062,40 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                                layer.height * scale, mirror, 0.f, alpha);
             }
         };
+        const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
+        const auto aura = [&](bool front) {
+            if (!showAura) return;
+            using namespace demonAura;
+            const double elapsed = effectTime >= 0.0 ? effectTime : time;
+            const int tick = static_cast<int>(std::fmod(elapsed, double(period) / tickRate) * tickRate + 1e-6) % period;
+            const float size = drawH / 256.f;
+            const float direction = flip ? -1.f : 1.f;
+            if (!front) {
+                const Sheet smoke = sprites.fxSheet(sp.key, "demon_miasma");
+                drawSheetFrame(g, smoke, (tick / (tickRate / miasmaFps)) % miasmaFrames,
+                               x + direction * (miasmaCenterX - 128.f) * size,
+                               cyAdj + (miasmaCenterY - 128.f) * size, miasmaHeight * size, flip, 0.f, alpha);
+            }
+            // 유형별로 승인된 이벤트를 하나씩 건너뛰어 각 유형의 발생 빈도를 절반으로 줄인다.
+            int seen[3]{};
+            for (const auto& flash : flashes) {
+                if (seen[flash.type]++ % 2 != 0) continue;
+                const int frame = age(tick, flash.start);
+                if (flash.front != front || frame >= lifetime) continue;
+                const float cellX = offsetX + (sourceWidth - flash.x) * (float(resizedWidth) / sourceWidth);
+                const float cellY = offsetY + flash.y * (float(resizedHeight) / sourceHeight);
+                const auto transform = g.Save();
+                g.TranslateTransform(x + direction * (cellX - 128.f) * size, cyAdj + (cellY - 128.f) * size);
+                // The source angle is CCW in the original left-facing coordinate system.
+                g.RotateTransform(direction * flash.angle);
+                const Sheet bolt = sprites.fxSheet(sp.key, bolts[flash.type]);
+                drawSheetFrame(g, bolt, frame, 0.f, 0.f,
+                               boltHeight * flash.scale * (float(resizedHeight) / sourceHeight) * size,
+                               !flip, 0.f, alpha);
+                g.Restore(transform);
+            }
+        };
+        aura(false);
         orbit(false);
         if (effects && bombing && sh.frames == 24) {
             const Vec2 pin = carpet::port(frame);
@@ -1114,6 +1149,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             }
         }
         orbit(true);
+        aura(true);
         if (cleave && effects) drawCleaveCast("_cast_front");
         if (soulfire && skillAnim && effects)
             drawSoulfireBodyVfx(g, d, sprites, sp.key, frame, {x, cyAdj}, drawH, flip, true);
@@ -1471,7 +1507,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         drawBreath(g, a, sprites, cs);
         const float ah = cfg::kDragonRadius * 3.f * cs;
         const float acy = a.pos.y + cfg::kDragonRadius - (240.f / 256.f - 0.5f) * ah;
-        drawDragon(g, a, sprites, time, a.pos.x, acy, ah, false);
+        drawDragon(g, a, sprites, time, a.pos.x, acy, ah, false, true, true, ctx.effectTime);
         const float aTop = acy - ah * 0.5f - (a.carpetCast ? carpet::lift(a.carpetCast->time, cs) : 0.f);
         bar(g, RectF(a.pos.x - 30.f, aTop - 18.f, 60.f, 7.f), a.hp / std::max(1.f, a.stats.maxHp), kHpC);
         text(g, "Lv." + std::to_string(a.level) + " 자동", a.pos.x, aTop - 36.f, 12.f, 0xFFBFD4FF, 1, true, true);
@@ -1497,7 +1533,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         // 밑으로 잘렸다. 판정·이동은 그대로이고 그림만 발 기준으로 선다.
         const float dh = cfg::kDragonRadius * 3.f * cs;
         const float dcy = d.pos.y + cfg::kDragonRadius - (240.f / 256.f - 0.5f) * dh;
-        drawDragon(g, d, sprites, time, d.pos.x, dcy, dh, false);
+        drawDragon(g, d, sprites, time, d.pos.x, dcy, dh, false, true, true, ctx.effectTime);
         const float dTop = dcy - dh * 0.5f - (d.carpetCast ? carpet::lift(d.carpetCast->time, cs) : 0.f);
         float bw = 74.f;
         bar(g, RectF(d.pos.x - bw * 0.5f, dTop - 22.f, bw, 8.f), d.hp / d.stats.maxHp, kHpC);
@@ -1927,7 +1963,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);
-    if (body || (effects && (steelMotionFx || (d.skillCast && (d.skillCast->soulfireCastId ||
+    if (body || (effects && (steelMotionFx || species.demonAura || (d.skillCast && (d.skillCast->soulfireCastId ||
             species.skills[d.skillCast->skill].spectralCleave))))) {
         const float height = cfg::kDragonRadius * 3.f * charScale;
         const float cy = d.pos.y + cfg::kDragonRadius - (240.f / 256.f - 0.5f) * height;
