@@ -1077,7 +1077,10 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                                x + direction * (miasmaCenterX - 128.f) * size,
                                cyAdj + (miasmaCenterY - 128.f) * size, miasmaHeight * size, flip, 0.f, alpha);
             }
+            // 유형별로 승인된 이벤트를 하나씩 건너뛰어 각 유형의 발생 빈도를 절반으로 줄인다.
+            int seen[3]{};
             for (const auto& flash : flashes) {
+                if (seen[flash.type]++ % 2 != 0) continue;
                 const int frame = age(tick, flash.start);
                 if (flash.front != front || frame >= lifetime) continue;
                 const float cellX = offsetX + (sourceWidth - flash.x) * (float(resizedWidth) / sourceWidth);
