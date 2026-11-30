@@ -1062,8 +1062,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                                layer.height * scale, mirror, 0.f, alpha);
             }
         };
-        const bool showAura = !preview && effects && d.alive && sp.demonAura &&
-            (state == AnimState::Idle || state == AnimState::Move);
+        const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
         const auto aura = [&](bool front) {
             if (!showAura) return;
             using namespace demonAura;
