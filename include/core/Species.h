@@ -186,6 +186,7 @@ struct SpeciesDef {
     AnimDef anims[kAnimStateCount];  // 상태별 재생 정보(시트가 없으면 무시된다)
     bool idleBob = true;
     bool selectionPortrait = false;
+    bool demonAura = false;
     bool flipAllowed = true;         // false면 왼쪽을 볼 때도 좌우 반전하지 않는다
     // v0.9: 이 드래곤을 고르면 쓰는 UI 스킨(assets/ui/<키>/). 비어 있으면 default.
     // 스킨에 없는 조각은 default 에서 가져오므로, 바꾸고 싶은 조각만 넣으면 된다.

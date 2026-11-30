@@ -84,6 +84,7 @@ struct RenderContext {
     // 화면 배율(DPI). UI 조각 캐시가 장치 픽셀 크기로 미리 그리는 데 쓴다.
     // 1 이 아니면 논리 좌표와 실제 픽셀 수가 다르다.
     float scale = 1.f;
+    double effectTime = -1.0;  // 실제 경과 시간. 캡처에서는 지정 시각을 사용한다.
 };
 
 // 한 프레임에 그린 것들의 위치. 어디서 클릭을 받을지(나머지는 통과)와
@@ -151,7 +152,7 @@ private:
 
     void drawWorld(Gdiplus::Graphics& g, const Game& game, const Sprites& sprites, const RenderContext& ctx);
     void drawDragon(Gdiplus::Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
-                    float height, bool preview, bool body = true, bool effects = true);
+                    float height, bool preview, bool body = true, bool effects = true, double effectTime = -1.0);
     // charScale은 보기 배수다. 그림 크기만 바꾸고 판정에는 쓰지 않는다.
     void drawSoulfire(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, SoulfirePass pass);
     void drawSoulfireImpact(Gdiplus::Graphics& g, const World& w, const Sprites& sprites);

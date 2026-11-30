@@ -5001,7 +5001,7 @@ static void testDemonDragon() {
     CHECK(registered);
     if (!registered) return;
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait);
+    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     Game game;

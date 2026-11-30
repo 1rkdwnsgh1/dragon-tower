@@ -8,6 +8,7 @@ color=FFDF4C52
 flip=yes
 idle_bob=no
 selection_portrait=yes
+demon_aura=yes
 
 [anim.idle]
 render_scale=1.45

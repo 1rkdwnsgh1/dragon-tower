@@ -168,6 +168,7 @@ tests/                     코어 규칙 검증
 | 적 행동과 공격 예고 | `src/core/World.cpp` | `updateEnemies`, `resolveZone` |
 | 애니메이션 상태 전환 | `src/core/World.cpp` | `updateDragonAnim`, `setDragonAnim` |
 | 바탕화면 자동 행동(쉬기·걷기·날기·착지) | `src/core/World.cpp` | `pickBehavior`, `wander`, `randomRoamTarget` |
+| 악마룡 마기·번개 | src/win/DemonAura.h, src/win/Renderer.cpp, src/win/Sprites.cpp | 승인 이벤트와 좌표를 읽어 IDLE/WALK의 후면 마기·후면/전면 번개를 합성한다. |
 | 캐릭터 선택 대표 그림 | src/core/DragonData.cpp, src/win/Renderer.cpp | selection_portrait 설정에 따라 drawSelect가 카드 폭에 맞춰 대표 그림을 표시한다. |
 | 상태별 그리기 크기 보정 | `src/win/Renderer.cpp` | `drawDragon`의 `render_scale` |
 | 자동 행동 확률·시간·속도 | `include/core/Config.h` | `cfg::kIdle...` |
