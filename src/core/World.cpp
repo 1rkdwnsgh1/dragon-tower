@@ -492,6 +492,7 @@ void World::advanceHeatBladeStorm(float dt) {
 }
 
 void World::advanceHeatBladeFlight(Projectile& shot, float dt) {
+    if (!shot.heatBlade) return;  // 정적 분석(unchecked-optional-access)이 함수 안 확인을 요구한다
     auto& flight = *shot.heatBlade;
     const float elapsed = flight.firstStep >= 0.f ? std::exchange(flight.firstStep, -1.f) : dt;
     const float step = std::min(flight.remaining, shot.speed * elapsed);
@@ -585,6 +586,7 @@ void World::advanceCarpetCast(float dt, Vec2 recoveryInput) {
 }
 
 void World::advanceCarpetFlight(Projectile& projectile, float dt) {
+    if (!projectile.carpetBomb) return;  // 정적 분석(unchecked-optional-access)이 함수 안 확인을 요구한다
     auto& f = *projectile.carpetBomb;
     const float elapsed = f.firstStep >= 0.f ? std::exchange(f.firstStep, -1.f) : dt;
     projectile.t += elapsed;
@@ -688,6 +690,7 @@ void World::advanceSteelAttack(float dt) {
 }
 
 void World::advanceSteelBasicFlight(Projectile& shot, float dt) {
+    if (!shot.steelBasic) return;  // 부르는 쪽이 확인하지만 정적 분석(unchecked-optional-access)이 함수 안 확인을 요구한다
     auto& flight = *shot.steelBasic;
     const float elapsed = flight.firstStep >= 0.f ? flight.firstStep : dt;
     flight.firstStep = -1.f;
