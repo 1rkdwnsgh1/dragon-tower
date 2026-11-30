@@ -942,7 +942,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     bool animated = sh.bmp != nullptr && sh.frames > 1;
 
     // 시트가 여러 칸이면 그림 자체가 움직이므로 위아래 흔들기를 하지 않는다.
-    float bob = animated ? 0.f : std::sin(time * (d.moving ? 9.f : 3.f)) * (d.moving ? 4.f : 2.5f);
+    float bob = (animated || !sp.idleBob) ? 0.f : std::sin(time * (d.moving ? 9.f : 3.f)) * (d.moving ? 4.f : 2.5f);
     float cy = y + bob - (bombing ? carpet::lift(bombing->time, height / (cfg::kDragonRadius * 3.f)) : 0.f);
 
     // 그림자. 날고 있으면 작고 옅게 그려 공중에 떠 있는 것을 알린다.
@@ -3415,7 +3415,14 @@ void Renderer::drawSelect(Graphics& g, const Game& game, const Sprites& sprites,
         preview.species = sp.id;
         preview.facing = Vec2{1.f, 0.f};
         preview.anim = AnimState::Idle;
-        drawDragon(g, preview, sprites, ctx.time + i, c.X + c.Width * 0.5f, c.Y + 62.f, 96.f, true);
+        Bitmap* portrait = sp.selectionPortrait ? sprites.get("dragon_" + sp.key) : nullptr;
+        if (portrait && portrait->GetWidth() > 0) {
+            const float fittedHeight = std::min(96.f, (c.Width - 24.f) *
+                static_cast<float>(portrait->GetHeight()) / portrait->GetWidth());
+            drawSprite(g, portrait, c.X + c.Width * 0.5f, c.Y + 62.f, fittedHeight, false, 0.f, 1.f);
+        } else {
+            drawDragon(g, preview, sprites, ctx.time + i, c.X + c.Width * 0.5f, c.Y + 62.f, 96.f, true);
+        }
 
         float x = c.X + 14.f;
         float y = c.Y + 128.f;

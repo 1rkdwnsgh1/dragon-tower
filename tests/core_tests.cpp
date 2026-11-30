@@ -4995,6 +4995,36 @@ static void testSteelCarpetBombardment(Species steel) {
     CHECK(w.projectiles().empty() && countLayer(carpet::flash) == 1);
 }
 
+static void testDemonDragon() {
+    Species demon{};
+    const bool registered = speciesFromKey("demon", demon);
+    CHECK(registered);
+    if (!registered) return;
+    const auto& def = speciesDef(demon);
+    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait);
+    const auto& move = def.anims[static_cast<int>(AnimState::Move)];
+    CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
+    Game game;
+    game.init(SaveData{}, kDesk);
+    CHECK(game.screen() == Screen::Select);
+    game.chooseSpecies(demon);
+    CHECK(game.screen() == Screen::Desktop && game.dragonRecord().species == demon);
+    auto& world = game.world();
+    PlayerInput input;
+    input.moveX = -1.f;
+    world.updateCombat(.1f, CombatMode::Direct, input);
+    CHECK(world.dragon().anim == AnimState::Move && world.dragon().facing.x < 0.f);
+    world.updateCombat(.1f, CombatMode::Direct, input);
+    CHECK(world.dragon().animTime > .09f);
+    world.updateCombat(.1f, CombatMode::Direct, {});
+    CHECK(world.dragon().anim == AnimState::Idle);
+    SaveData saved;
+    CHECK(deserializeSave(serializeSave(game.snapshotForSave()), saved));
+    Game restarted;
+    restarted.init(saved, kDesk);
+    CHECK(restarted.hasDragon() && restarted.dragonRecord().species == demon);
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -5188,6 +5218,7 @@ int main(int argc, char** argv) {
         testSpectralCleave(assets);
         testBoneShot(assets);
         testSteelDragon(assets);
+    testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);

@@ -43,7 +43,7 @@ tests/                     코어 규칙 검증
 | `floors.txt` 읽는 규칙 | `src/core/DragonData.cpp` | `parseTowerText`, `loadTowerFloors` |
 | 층의 적을 실제로 세우는 곳 | `src/core/Game.cpp` | `spawnTowerFloor`, `towerFloorDef` |
 | 탑 선택창·휠·스크롤바·선택층 입장 | `src/win/Renderer.cpp`, `src/win/App.cpp`, `src/core/Game.cpp` | `drawTowerSelection`, `drawSkillBox`, `dragTowerScroll`, `openTowerSelection`, `selectTowerFloor`, `enterTower` |
-| 탑 UI 에셋 검수 캡처 | `src/win/Preview.cpp` | `captureTowerSelection` — 층 번호 선택 가능 |
+| 탑 UI 에셋 검수 캡처 | `src/win/Preview.cpp` | `captureSelection` — 층 번호 선택 가능 |
 | 층 수·층 이름을 화면에 쓰기 | `src/core/Game.cpp` | `towerFloorCount`, `towerFloorLabel` |
 | 적 변종이 그림 빌리기 | `assets/enemies/<키>/enemy.txt` 의 `art_from=` | 읽기: `parseEnemyText`, 확인: `loadEnemyFolders` 끝의 뒷검사, 쓰기: `src/win/Sprites.cpp` `load` 의 `artKey` |
 | 바탕화면·탑에 나오는 적 구성 | `src/core/Game.cpp` | `randomMelee`, `spawnTowerFloor` |
@@ -168,6 +168,7 @@ tests/                     코어 규칙 검증
 | 적 행동과 공격 예고 | `src/core/World.cpp` | `updateEnemies`, `resolveZone` |
 | 애니메이션 상태 전환 | `src/core/World.cpp` | `updateDragonAnim`, `setDragonAnim` |
 | 바탕화면 자동 행동(쉬기·걷기·날기·착지) | `src/core/World.cpp` | `pickBehavior`, `wander`, `randomRoamTarget` |
+| 캐릭터 선택 대표 그림 | src/core/DragonData.cpp, src/win/Renderer.cpp | selection_portrait 설정에 따라 drawSelect가 카드 폭에 맞춰 대표 그림을 표시한다. |
 | 상태별 그리기 크기 보정 | `src/win/Renderer.cpp` | `drawDragon`의 `render_scale` |
 | 자동 행동 확률·시간·속도 | `include/core/Config.h` | `cfg::kIdle...` |
 | 화면 흐름(선택→사냥→탑→사망) | `src/core/Game.cpp` | `Game::update`, `Screen` |
