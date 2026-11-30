@@ -5,7 +5,7 @@
 
 작업을 끝낼 때 이 문서를 같은 PR 에서 고친다. **낡은 상태 문서는 없는 것보다 해롭다.**
 
-최종 갱신: 2026-11-28 (강철룡 용광 융단폭격 V1.1 통합)
+최종 갱신: 2026-11-30 (CI 고침: clang constexpr 오류·강철룡 정적 분석 경고)
 
 ---
 
@@ -29,7 +29,7 @@
 |---|---|
 | 버전 | **v1.9** (플레이 가능) |
 | 저장소 | **공개(public)** — 2026-11-17 전환 |
-| CI | **정상** (2026-11-17 16:10 `main` build·quality 통과) |
+| CI | #129·#131 이후 `main` quality 가 clang 빌드 오류(`heatBladeTorso` constexpr)와 clang-tidy 새 지적으로 실패 → **#134 에서 고침**(`Vec2` 생성자 constexpr, 강철룡 투사체 optional 확인). 합치면 정상 |
 | 자동 작업 큐 | **없음** — 두 큐 모두 종료 (11-15 20:00, 11-17 08:00) |
 | 이전 병합 | 그림 캐시 #105, 망령룡 영혼·궁극기 #106 |
 | 알려진 문제 | **1건** — [known-issues.md](known-issues.md) 4번 `make_sheet.py` 가 칸을 꽉 채우는 그림에 안 맞는다(우회 있음). 1~3번은 고쳤다 ([#77](https://github.com/1rkdwnsgh1/dragon-tower/issues/77) → #82, [#78](https://github.com/1rkdwnsgh1/dragon-tower/issues/78) → #80, [#79](https://github.com/1rkdwnsgh1/dragon-tower/issues/79) → #83). **Windows 확인 59~78번과 그림자 가르기 타격 프레임 4개가 남아 있다** |
