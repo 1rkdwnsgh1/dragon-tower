@@ -444,7 +444,8 @@ void World::advanceHeatBladeStorm(float dt) {
     const SkillDef& skill = speciesDef(d.species).skills[static_cast<size_t>(cast.skill)];
     const float end = std::min(cast.time + dt, 4.f);
     const Vec2 torso = heatBladeTorso(d.anim);
-    const float height = cfg::kDragonRadius * 3.f * sizeScale_;
+    const auto& pose = speciesDef(d.species).anims[static_cast<int>(d.anim)];
+    const float height = cfg::kDragonRadius * 3.f * sizeScale_ * pose.renderScale;
     const float sign = d.facing.x < 0.f ? -1.f : 1.f;
     const Vec2 center = d.pos + Vec2{sign * (torso.x - 128.f) * height / 256.f,
                                    cfg::kDragonRadius + (torso.y - 240.f) * height / 256.f};

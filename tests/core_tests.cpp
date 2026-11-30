@@ -4858,7 +4858,7 @@ static void testSteelFurnaceBreath(Species steel) {
     add({660.f, 460.f}, false);
     add({800.f, 430.f}, true);
     add({650.f, 650.f}, true);
-    add({1150.f, 460.f}, false);
+    add({1250.f, 460.f}, false);
     PlayerInput fire;
     fire.skill[0] = true;
     w.updateCombat(0.f, CombatMode::Direct, fire);

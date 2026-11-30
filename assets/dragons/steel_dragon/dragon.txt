@@ -7,12 +7,14 @@ desc=주황빛 용광로 코어와 기계식 날개를 가진 강철룡이다.
 flip=yes
 
 [anim.idle]
+render_scale=1.4810
 file=idle.png
 frame_w=256
 fps=12
 loop=yes
 
 [anim.move]
+render_scale=1.5316
 file=move.png
 frame_w=256
 fps=16

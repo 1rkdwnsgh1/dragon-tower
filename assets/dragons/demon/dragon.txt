@@ -11,30 +11,30 @@ selection_portrait=yes
 demon_aura=yes
 
 [anim.idle]
-render_scale=1.45
+render_scale=1.3080
 frame_w=256
 loop=no
 
 [anim.move]
-render_scale=1.45
+render_scale=1.3080
 fps=16.666667
 loop=yes
 frame_w=256
 
 [anim.fly]
-render_scale=1.45
+render_scale=1.3080
 fps=16.666667
 loop=yes
 frame_w=256
 
 [anim.attack]
-render_scale=1.45
+render_scale=1.3080
 
 [anim.hit]
-render_scale=1.45
+render_scale=1.3080
 
 [anim.death]
-render_scale=1.45
+render_scale=1.3080
 
 [anim.rest]
-render_scale=1.45
+render_scale=1.3080
