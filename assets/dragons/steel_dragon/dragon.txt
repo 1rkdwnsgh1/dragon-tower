@@ -21,6 +21,7 @@ fps=16
 loop=yes
 
 [anim.fly]
+render_scale=1.6347
 file=fly.png
 frame_w=256
 fps=12

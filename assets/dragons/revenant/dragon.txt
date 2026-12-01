@@ -47,14 +47,14 @@ frame_w=256
 render_scale=1.0011
 
 ; fly: 2026-11-19 승인 키 기반 FLY24. 원본 8키 + 중간 16장, 24칸 x 256.
-; 기존 fps=10, render_scale=1.37 유지. 2.4초 루프(동봉 GIF는 2.88초).
+; 비행 배율은 대기 실루엣 높이에 맞춘다.
 ; Windows 실제 재생 미검증 / 이미지 품질 NEEDS_REVIEW.
 ; 원본·기존 8프레임·QA: references/revenant-dragon/fly24-2026-11-19/README.txt
 [anim.fly]
 fps=30
 loop=yes
 frame_w=256
-render_scale=1.37
+render_scale=1.3275
 
 ; rest: 바탕화면에서 오래 쉬면 엎드린다(v0.9). 원본에 동봉된 권장 타이밍 160ms/프레임을 따른다.
 ; render_scale: 누운 자세는 가로로 길어 칸에 맞추느라 작게 들어갔다. 그리는 단계에서 키워 맞춘다.
