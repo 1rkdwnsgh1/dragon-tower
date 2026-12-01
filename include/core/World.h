@@ -127,10 +127,14 @@ struct Enemy {
     // T8 lunge: 예고 끝 lungeDash 초 동안 lungeFrom → lungeTo 로 달려든다
     float lungeDash = 0.f;
     Vec2 lungeFrom, lungeTo;
+    bool lungeJump = false;   // T8-2: 뛰어오르며 달려든다(그리는 쪽이 포물선으로 띄운다)
+    int castSkill = -1;       // T8-2: 지금 예고 중인 보스 스킬 번호(-1 이면 기본 공격)
+    int nextSkill = 0;        // T8-2: 다음에 시도할 보스 스킬 번호(차례로 돈다)
 };
 
 // Fan(T8): a = 꼭짓점, b = 가운데 방향의 끝(길이 = |b - a|), arc = 전체 각도(도)
-enum class ZoneShape { Circle, Line, Fan };
+// Ring(T8-2): a = 중심, radius = 바깥 반경, inner = 안쪽(안전) 반경
+enum class ZoneShape { Circle, Line, Fan, Ring };
 
 // 적 공격 예고. windup이 끝나는 순간 판정한다.
 struct AttackZone {
@@ -143,6 +147,39 @@ struct AttackZone {
     int ownerId = 0;
     float arc = 0.f;        // Fan 전용
     float shotSpeed = 0.f;  // 0 보다 크면 판정 대신 a → b 로 투사체를 날린다(T8 shot)
+    // ---- T8-2 보스 스킬 ----
+    float inner = 0.f;          // Ring 전용
+    int summonKind = -1;        // 0 이상이면 판정 대신 그 자리에 이 적을 부른다(EnemyKind 값)
+    int summonLevel = 1;
+    float poolTime = 0.f;       // 0 보다 크면 판정 뒤 웅덩이로 남는다(EnemyPool)
+    float poolDps = 0.f;
+    std::string fxKey;          // 판정 순간 효과 fx_<key>.png (시전자 폴더)
+    std::string projectileKey;  // 투사체 그림 fx_<key>.png. 비어 있으면 projectile
+    std::string poolFxKey;      // 웅덩이 그림
+    float fxScale = 1.f;
+};
+
+// T8-2: 보스 웅덩이. 남아 있는 동안 안에 있는 드래곤이 0.5초마다 피해를 받는다.
+struct EnemyPool {
+    Vec2 pos;
+    float radius = 60.f;
+    float left = 4.f, total = 4.f;
+    float dps = 1.f;
+    float tick = 0.f;
+    int ownerId = 0;
+    EnemyKind kind{};
+    std::string fxKey;
+};
+
+// T8-2: 보스 스킬 효과 그림(판정 순간 한 번 재생). 그림이 없으면 그리지 않는다.
+struct EnemyFx {
+    EnemyKind kind{};
+    std::string key;
+    Vec2 pos;
+    bool flip = false;    // 왼쪽을 보면 뒤집는다
+    float angle = 0.f;    // 도. 줄·부채꼴 방향
+    float size = 200.f;   // 칸 한 변이 그려질 크기(px)
+    float t = 0.f, duration = 0.5f;
 };
 
 // p(닿는 여유 reach 포함)가 예고 범위 안인가. 판정과 시뮬레이션 봇이 같은 규칙을 쓴다.
@@ -158,6 +195,7 @@ struct EnemyShot {
     float damage = 1.f;
     int ownerId = 0;
     EnemyKind kind{};     // 그림(projectile.png)을 찾을 적 종류
+    std::string fxKey;    // T8-2: 보스 스킬 투사체 그림 fx_<key>.png. 비어 있으면 projectile
     float t = 0.f;
     bool alive = true;
 };
@@ -599,6 +637,8 @@ public:
     std::vector<Enemy>& enemiesMutable() { return enemies_; }
     const std::vector<AttackZone>& zones() const { return zones_; }
     const std::vector<EnemyShot>& enemyShots() const { return enemyShots_; }
+    const std::vector<EnemyPool>& enemyPools() const { return enemyPools_; }
+    const std::vector<EnemyFx>& enemyFx() const { return enemyFx_; }
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
     const std::vector<DotZone>& dots() const { return dots_; }
     const std::vector<Fx>& fx() const { return fx_; }
@@ -688,6 +728,9 @@ private:
     // 회피 규칙은 예고 판정과 같다. maxHits 마리까지 맞히고 맞힌 수를 돌려준다.
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
+    // T8-2 보스 스킬. 쓸 수 있는 스킬을 골라 예고를 깔면 true
+    bool bossSkillAttack(Enemy& e);
+    void updateEnemyPools(float dt, CombatMode mode);
     void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false);
     void damageDragon(float raw);
     float dragonDodgeChance() const;
@@ -704,6 +747,8 @@ private:
     std::vector<Enemy> enemies_;
     std::vector<AttackZone> zones_;
     std::vector<EnemyShot> enemyShots_;
+    std::vector<EnemyPool> enemyPools_;
+    std::vector<EnemyFx> enemyFx_;
     std::vector<Projectile> projectiles_;
     std::vector<DotZone> dots_;
     std::vector<Fx> fx_;

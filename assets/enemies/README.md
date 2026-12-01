@@ -90,6 +90,44 @@ shot_speed=340    ; shot 투사체 속도(px/초)
 
 `[anim.attack]` 에 `hit_frame=6` 을 적으면 **예고가 끝나는 순간 6번째 칸이 보이도록** 공격 시트를 늦춰 재생한다. 예고가 짧아 앞 칸을 다 보여 줄 수 없으면 앞 칸을 건너뛴다.
 
+### 보스 스킬 `[skill.N]` (T8-2, 2026-12-01)
+
+`role=boss` 의 스킬. 보스는 `attack_range` 안에 드래곤이 들어오고 쿨이 돌면 **쓸 수 있는 스킬을 차례로** 쓴다(`min_range`·`max_range` 에 안 맞으면 다음 것). 체력 절반 아래에서는 쿨이 25% 빨라진다. **`[skill.N]` 이 없으면 예전 수호자 패턴**(광선·낙석·내려찍기)을 쓴다. 보스별 표는 [몬스터·보스 스킬 구성](../../docs/monster-boss-skills.md).
+
+```
+[skill.1]
+name=돌진!          ; 쓸 때 머리 위에 띄울 글자(없으면 안 띄움)
+kind=charge         ; 아래 표
+windup=1.2          ; 예고 시간(판정은 끝나는 순간)
+cooldown=2.0        ; 다음 스킬까지
+power=1.3           ; 피해 = 보스 공격력 × power
+length=380          ; 줄·부채꼴 길이, 돌진 거리
+radius=46           ; 원 반경 / 줄 반폭 / 고리 바깥 반경
+min_range=140       ; 드래곤이 이보다 가까우면 안 쓴다(0 = 제한 없음)
+max_range=0         ; 드래곤이 이보다 멀면 안 쓴다
+motion=charge       ; 몸 동작 skill_charge.png (있을 때만, 예고 동안 재생)
+hit_frame=7         ; motion 의 판정 칸(1부터) — 예고 끝에 이 칸이 보인다
+motion_fps=12
+fx=cleaver_swing    ; 판정 순간 효과 fx_cleaver_swing.png (있을 때만)
+fx_scale=0.9
+```
+
+| kind | 예고 → 판정 | 쓰는 키 |
+|---|---|---|
+| `swing`·`cone` | 앞쪽 부채꼴 | `length` `arc` |
+| `slam` | 원(몸 앞 `offset`) | `radius` `offset` |
+| `thrust` | 앞쪽 줄 | `length` `radius` |
+| `shot` | 줄 `count` 개(`spread` 도 간격) → 투사체 | `count` `spread` `length` `radius` `shot_speed` `projectile`(투사체 그림 `fx_<이름>.png`) |
+| `charge` | 긴 줄 → 예고 끝 0.35초에 줄 끝까지 달려간다 | `length` `radius` |
+| `drop` | 드래곤 자리 원 1개 + 둘레 무작위(`spread` px) `count-1` 개, `interval` 초 간격. `jump=yes` 면 보스가 첫 원으로 뛰어든다 | `count` `radius` `spread` `interval` `jump` |
+| `rune` | 드래곤 자리 가운데 1개 + 둘레(`spread` px) 고르게 `count-1` 개, `interval` 간격 | 〃 |
+| `pool` | 원 → 판정 대신 웅덩이로 `duration` 초 남아 0.5초마다 `dps`(공격력 배수) 피해 | `count` `radius` `spread` `duration` `dps` `pool_fx` |
+| `wave` | 자기 자리에서 줄 `count` 개를 `spread` 도 간격으로 | `count` `spread` `length` `radius` |
+| `ring` | 도넛(`inner` 안쪽은 안전) | `radius` `inner` |
+| `summon` | 나타날 자리 원 → `summon` 적 `summon_count` 마리(레벨 = 보스 − `summon_level_drop`). 부하가 이미 `summon_count` 마리 이상이면 건너뛴다 | `summon` `summon_count` `summon_level_drop` |
+
+웅덩이는 아직 느리게 하지 않는다(드래곤 감속 기능이 없다). 회전(`spin`)·순간이동(`blink`)은 45·75층 차례에 더한다.
+
 애니메이션은 드래곤과 같습니다(`[anim.idle]` 의 `fps` `loop` `frame_w` `render_scale`).
 
 ## 그림을 빌려 변종 만들기 (v1.6)

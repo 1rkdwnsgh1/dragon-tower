@@ -1,0 +1,99 @@
+; 고블린 족장 — 5층 중간보스(T8-2, 2026-12-01). 수치는 전부 임시안이다.
+; 형식과 쓰는 법: assets/enemies/README.md · 스킬 표: docs/monster-boss-skills.md
+
+[enemy]
+name=고블린 족장
+role=boss
+desc=큰칼을 든 고블린 우두머리. 뿔피리로 부하를 부르고 돌진한다.
+color=FFB08A3C
+art_facing=right
+
+; 5층 리치(lv25)와 같은 성장값에서 시작해 balance_sim 으로 맞췄다
+hp=0
+atk=2
+def=0
+speed=82
+radius=56
+exp=40
+hp_growth=84
+atk_growth=2.0
+def_growth=0.75
+speed_growth=0.0
+exp_growth=10
+
+; 스킬을 쓰는 거리. 이 안이면 쓸 수 있는 스킬을 차례로 쓴다
+attack_range=420
+keep_ratio=0.35
+attack_cooldown=1.5
+
+; ---- 스킬(T8-2) ----
+; ① 돌진 + 부하 2마리(한 묶음을 두 칸으로 적었다) ② 단검 세 갈래 ③ 큰칼 휘두르기
+
+[skill.1]
+name=부하를 부른다!
+kind=summon
+summon=goblin
+summon_count=2
+summon_level_drop=15
+windup=1.0
+cooldown=0.6
+
+[skill.2]
+name=돌진!
+kind=charge
+length=380
+radius=46
+windup=1.2
+power=1.3
+cooldown=2.0
+min_range=140
+
+[skill.3]
+kind=shot
+count=3
+spread=18
+length=420
+radius=12
+shot_speed=420
+windup=0.9
+power=1.0
+cooldown=2.2
+min_range=110
+projectile=dagger
+
+[skill.4]
+kind=swing
+length=150
+arc=110
+windup=1.0
+power=1.5
+cooldown=2.2
+max_range=170
+fx=cleaver_swing
+fx_scale=0.9
+
+; ---- 애니메이션 ----
+[anim.idle]
+fps=6
+loop=yes
+frame_w=256
+
+[anim.move]
+fps=8
+loop=yes
+frame_w=256
+
+[anim.attack]
+fps=10
+loop=no
+frame_w=256
+
+[anim.hit]
+fps=8
+loop=no
+frame_w=256
+
+[anim.death]
+fps=6
+loop=no
+frame_w=256

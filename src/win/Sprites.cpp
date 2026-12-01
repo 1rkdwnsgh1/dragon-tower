@@ -275,6 +275,18 @@ void Sprites::load(const std::filesystem::path& assetDir) {
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) continue;
         loadSheetsFor(dir, def.anims, "enemy:" + def.key, "enemies/" + artKey);
+        // T8-2(2026-12-01): 보스 스킬 그림(있을 때만). 몸 동작 skill_<motion>.png, 효과 fx_<key>.png
+        for (const BossSkillDef& sk : def.bossSkills) {
+            const AnimDef square{};
+            const std::string k = "enemy:" + def.key;
+            if (!sk.motion.empty())
+                loadSheetFile(dir / ("skill_" + sk.motion + ".png"), square, k + "/skill_" + sk.motion,
+                              "enemies/" + artKey + "/skill_" + sk.motion + ".png");
+            for (const std::string& fx : {sk.fx, sk.projectile, sk.poolFx}) {
+                if (fx.empty()) continue;
+                loadSheetFile(dir / ("fx_" + fx + ".png"), square, k + "/fx_" + fx, "enemies/" + artKey + "/fx_" + fx + ".png");
+            }
+        }
         // T8(2026-11-25): shot 공격의 투사체 그림(있을 때만). 오른쪽으로 날아가는 가로 한 줄, 정사각 칸.
         if (def.attack.kind == EnemyAttackKind::Shot) {
             const AnimDef square{};
