@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 from zipfile import ZipFile
 
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 OUT = Path(__file__).resolve().parents[1] / "assets/dragons/demon"
 
@@ -38,6 +38,14 @@ def atlas(track, name, columns, body=False):
         if original.size != (887, 444):
             reference = original.resize((887, 444), Image.Resampling.LANCZOS)
         sprite = ImageOps.mirror(reference).resize((256, 128), Image.Resampling.LANCZOS)
+        if name == "flight/smoke.png":
+            sprite.putalpha(sprite.getchannel("A").point(lambda a: min(255, a * 3)))
+        elif name == "flight/lightning.png":
+            # One pixel of dark red expanded alpha per cell. Keep the original core above it.
+            rim = Image.new("RGBA", sprite.size, (121, 12, 34, 0))
+            rim.putalpha(sprite.getchannel("A").filter(ImageFilter.MaxFilter(3)).point(lambda a: min(230, a)))
+            rim.alpha_composite(sprite)
+            sprite = rim
         sheet.paste(sprite, (i % columns * 256, i // columns * height + (112 if body else 0)))
     sheet.save(OUT / name)
 

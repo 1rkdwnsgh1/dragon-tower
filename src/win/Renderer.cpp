@@ -1064,12 +1064,14 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         };
         const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
         const bool flyingDemon = showAura && state == AnimState::Fly && sh.frames == 8;
-        const auto flightLayer = [&](const char* key) {
+        const auto flightLayer = [&](const char* key, int phase, float scale, float dx, float dy, float opacity) {
             if (!flyingDemon) return;
             const Sheet layer = sprites.fxSheet(sp.key, key);
-            // The 256×128 layer sits at y=112 in the body cell. Use the same center and scale.
-            drawSheetFrame(g, layer, animFrame(t, 12.f, layer.frames, true),
-                           x, cyAdj + 48.f * drawH / 256.f, drawH * .5f, flip, 0.f, alpha);
+            const int frame = animFrame(t + phase / 12.f, 12.f, layer.frames, true);
+            // Both overlays share the center of the flight body reference, mirrored with the body.
+            drawSheetFrame(g, layer, frame, x + (flip ? -dx : dx) * drawH,
+                           cyAdj + (48.f / 256.f + dy) * drawH, drawH * .5f * scale,
+                           flip, 0.f, alpha * opacity);
         };
         const auto aura = [&](bool front) {
             if (!showAura || flyingDemon) return;
@@ -1103,7 +1105,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                 g.Restore(transform);
             }
         };
-        flightLayer("demon_flight_smoke");
+        flightLayer("demon_flight_smoke", 0, 1.22f, -.03f, -.02f, .68f);
         aura(false);
         orbit(false);
         if (effects && bombing && sh.frames == 24) {
@@ -1159,7 +1161,9 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         orbit(true);
         aura(true);
-        flightLayer("demon_flight_lightning");
+        flightLayer("demon_flight_smoke", 7, 1.15f, -.04f, .05f, .86f);
+        flightLayer("demon_flight_lightning", 0, 1.20f, 0.f, 0.f, 1.f);
+        flightLayer("demon_flight_lightning", 6, 1.08f, -.06f, .04f, .90f);
         if (cleave && effects) drawCleaveCast("_cast_front");
         if (soulfire && skillAnim && effects)
             drawSoulfireBodyVfx(g, d, sprites, sp.key, frame, {x, cyAdj}, drawH, flip, true);
