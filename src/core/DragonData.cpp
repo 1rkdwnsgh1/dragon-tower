@@ -487,6 +487,10 @@ EnemyParseResult parseEnemyText(const std::string& text, const std::string& fold
                 section = "enemy";
             } else if (name == "attack") {
                 section = "attack";
+            } else if (name.rfind("skill.", 0) == 0) {
+                // T8-2 보스 스킬 [skill.N]. 번호는 순서만 뜻한다(빠져도 된다)
+                section = "skill";
+                r.def.bossSkills.emplace_back();
             } else if (name.rfind("anim.", 0) == 0) {
                 AnimState st;
                 if (animStateFromName(name.substr(5), st)) { section = "anim"; animSec = st; }
@@ -561,6 +565,52 @@ EnemyParseResult parseEnemyText(const std::string& text, const std::string& fold
             else if (key == "split_level_drop") ok = parseInt(val, d.splitLevelDrop);
             else if (key == "split_guard") ok = parseFloat(val, d.splitGuard);
             else warn("모르는 키 " + key + " ([enemy])");
+        } else if (section == "skill") {
+            BossSkillDef& k = r.def.bossSkills.back();
+            if (key == "kind") {
+                static const std::pair<const char*, BossSkillKind> kinds[] = {
+                    {"swing", BossSkillKind::Swing}, {"slam", BossSkillKind::Slam}, {"thrust", BossSkillKind::Thrust},
+                    {"shot", BossSkillKind::Shot}, {"charge", BossSkillKind::Charge}, {"drop", BossSkillKind::Drop},
+                    {"rune", BossSkillKind::Rune}, {"pool", BossSkillKind::Pool}, {"wave", BossSkillKind::Wave},
+                    {"cone", BossSkillKind::Cone}, {"ring", BossSkillKind::Ring}, {"summon", BossSkillKind::Summon}};
+                const std::string v = lower(val);
+                ok = false;
+                for (const auto& kv : kinds) {
+                    if (v == kv.first) {
+                        k.kind = kv.second;
+                        ok = true;
+                    }
+                }
+            }
+            else if (key == "name") k.name = val;
+            else if (key == "windup") ok = parseFloat(val, k.windup);
+            else if (key == "cooldown") ok = parseFloat(val, k.cooldown);
+            else if (key == "power") ok = parseFloat(val, k.power);
+            else if (key == "radius") ok = parseFloat(val, k.radius);
+            else if (key == "inner") ok = parseFloat(val, k.inner);
+            else if (key == "length") ok = parseFloat(val, k.length);
+            else if (key == "arc") ok = parseFloat(val, k.arc);
+            else if (key == "offset") ok = parseFloat(val, k.offset);
+            else if (key == "count") ok = parseInt(val, k.count);
+            else if (key == "spread") ok = parseFloat(val, k.spread);
+            else if (key == "interval") ok = parseFloat(val, k.interval);
+            else if (key == "shot_speed") ok = parseFloat(val, k.shotSpeed);
+            else if (key == "duration") ok = parseFloat(val, k.duration);
+            else if (key == "dps") ok = parseFloat(val, k.dps);
+            else if (key == "jump") ok = parseBool(val, k.jump);
+            else if (key == "min_range") ok = parseFloat(val, k.minRange);
+            else if (key == "max_range") ok = parseFloat(val, k.maxRange);
+            else if (key == "summon") k.summonKey = lower(val);
+            else if (key == "summon_count") ok = parseInt(val, k.summonCount);
+            else if (key == "summon_level_drop") ok = parseInt(val, k.summonLevelDrop);
+            else if (key == "motion") k.motion = lower(val);
+            else if (key == "fx") k.fx = lower(val);
+            else if (key == "projectile") k.projectile = lower(val);
+            else if (key == "pool_fx") k.poolFx = lower(val);
+            else if (key == "hit_frame") ok = parseInt(val, k.hitFrame);
+            else if (key == "motion_fps") ok = parseFloat(val, k.motionFps);
+            else if (key == "fx_scale") ok = parseFloat(val, k.fxScale);
+            else warn("모르는 키 " + key + " ([skill])");
         } else if (section == "attack") {
             // T8: 공격 모양. 쓰는 법은 assets/enemies/README.md
             EnemyAttackDef& a = r.def.attack;
@@ -626,6 +676,27 @@ EnemyParseResult parseEnemyText(const std::string& text, const std::string& fold
     clampF("attack.offset", d.attack.offset, 0.f, 600.f);
     clampF("attack.shot_speed", d.attack.shotSpeed, 50.f, 3000.f);
     clampI("hit_frame", d.attackHitFrame, 0, 64);
+    for (BossSkillDef& k : d.bossSkills) {
+        clampF("skill.windup", k.windup, 0.3f, 6.f);
+        clampF("skill.cooldown", k.cooldown, 0.f, 30.f);
+        clampF("skill.power", k.power, 0.f, 20.f);
+        clampF("skill.radius", k.radius, 4.f, 1200.f);
+        clampF("skill.inner", k.inner, 0.f, 1200.f);
+        clampF("skill.length", k.length, 8.f, 3000.f);
+        clampF("skill.arc", k.arc, 10.f, 360.f);
+        clampF("skill.offset", k.offset, 0.f, 800.f);
+        clampI("skill.count", k.count, 1, 16);
+        clampF("skill.spread", k.spread, 0.f, 1000.f);
+        clampF("skill.interval", k.interval, 0.f, 3.f);
+        clampF("skill.shot_speed", k.shotSpeed, 50.f, 3000.f);
+        clampF("skill.duration", k.duration, 0.2f, 30.f);
+        clampF("skill.dps", k.dps, 0.f, 10.f);
+        clampI("skill.summon_count", k.summonCount, 0, 8);
+        clampI("skill.summon_level_drop", k.summonLevelDrop, 0, 500);
+        clampI("skill.hit_frame", k.hitFrame, 0, 64);
+        clampF("skill.motion_fps", k.motionFps, 1.f, 60.f);
+        clampF("skill.fx_scale", k.fxScale, 0.1f, 8.f);
+    }
     clampI("summon_count", d.summonCount, 0, 8);
     clampI("summon_level", d.summonLevel, 1, 99);
     clampI("split_count", d.splitCount, 0, 6);

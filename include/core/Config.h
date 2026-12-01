@@ -42,7 +42,14 @@ constexpr float kImpAttackRange = 72.f;
 constexpr float kImpZoneRadius = 56.f;
 constexpr float kImpWindup = 0.85f;        // 공격 예고 시간
 constexpr float kImpAttackCooldown = 2.2f;
-constexpr float kEnemyLungeDash = 0.18f;    // T8 lunge: 예고 끝에 달려드는 시간
+constexpr float kEnemyLungeDash = 0.18f;
+// T8-2 보스 스킬(임시)
+constexpr float kBossChargeDash = 0.35f;      // 돌진: 예고 끝 이 시간 동안 줄 끝까지 달린다
+constexpr float kBossJumpShare = 0.6f;        // 뛰어들기: 예고의 뒤쪽 이 비율 동안 공중에 있다
+constexpr float kBossJumpHeight = 120.f;      // 뛰어들기 꼭대기 높이(px, 그리기)
+constexpr float kBossEnrageCooldown = 0.75f;  // 체력 절반 아래 스킬 쿨 배율
+constexpr float kEnemyPoolTick = 0.5f;        // 웅덩이 피해 간격
+constexpr float kEnemyFxTime = 0.5f;          // 보스 스킬 효과 그림 재생 시간    // T8 lunge: 예고 끝에 달려드는 시간
 
 // 적: 탑의 수호자(보스)
 constexpr float kGuardianSlamRadius = 135.f;

@@ -1231,6 +1231,12 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         hopLift = std::sin(3.14159265f * p) * cfg::kSplitHopHeight * charScale;
         bob = 0.f;
     }
+    // T8-2 보스 뛰어들기: 예고 끝 lungeDash 동안 포물선으로 뜬다(판정은 착지 순간)
+    if (e.lungeJump && e.lungeDash > 0.f && e.castTimer < e.lungeDash) {
+        const float p = std::clamp(1.f - std::max(0.f, e.castTimer) / e.lungeDash, 0.f, 1.f);
+        hopLift = std::max(hopLift, std::sin(3.14159265f * p) * cfg::kBossJumpHeight * charScale);
+        bob = 0.f;
+    }
     // 분열 그림(split.png)이 있으면 그 동작을 재생하고, 없으면 크기만 움찔 키운다.
     const float splitAge = e.squashLeft > 0.f ? cfg::kSplitSquashTime - e.squashLeft : -1.f;
     const Sheet splitBody = splitAge >= 0.f ? sprites.skillSheet("enemy:" + edef.key, "split") : Sheet{};
@@ -1263,13 +1269,29 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
     else if (e.castTimer > 0.f) st = AnimState::Attack;
     else if (e.stun <= 0.f) st = AnimState::Move;
     if (forcedState) st = *forcedState;
-    const Sheet sh2 = sprites.sheet("enemy:" + ed.key, st);
+    Sheet sh2 = sprites.sheet("enemy:" + ed.key, st);
+    // T8-2: 보스 스킬 예고 중이고 그 스킬의 몸 동작(skill_<motion>.png)이 있으면 그것을 재생한다.
+    const BossSkillDef* castDef = (e.castTimer > 0.f && e.castSkill >= 0 &&
+                                   e.castSkill < static_cast<int>(ed.bossSkills.size()) && !forcedState)
+                                      ? &ed.bossSkills[static_cast<size_t>(e.castSkill)] : nullptr;
+    const Sheet motionSheet = castDef ? sprites.skillSheet("enemy:" + ed.key, castDef->motion) : Sheet{};
+    if (motionSheet.bmp) sh2 = motionSheet;
     const bool drawnBySheet = sh2.bmp != nullptr;
     const AnimDef& ad = ed.anims[static_cast<int>(st)];
     int frame = drawnBySheet ? animFrame(time, ad.fps, sh2.frames, ad.loop) : 0;
+    if (motionSheet.bmp) {
+        // 판정 칸(hit_frame)이 예고 끝에 보이도록 맞춘다. 없으면 예고 처음부터 재생
+        const float fps = castDef->motionFps;
+        const float elapsed = e.castTotal - e.castTimer;
+        const float animT = castDef->hitFrame > 0
+                                ? std::max(0.f, static_cast<float>(castDef->hitFrame - 1) / fps - e.castTimer)
+                                : elapsed;
+        frame = std::clamp(static_cast<int>(animT * fps), 0, sh2.frames - 1);
+    }
     // T8: hit_frame 을 적은 적은 예고가 끝나는 순간 그 칸이 보이도록 공격 시트를 맞춰 재생한다.
     // 예고가 짧아 앞 칸을 다 보여 줄 수 없으면 그만큼 앞 칸을 건너뛴다.
-    if (drawnBySheet && st == AnimState::Attack && !forcedState && ed.attackHitFrame > 0 && e.castTimer > 0.f) {
+    if (drawnBySheet && !motionSheet.bmp && st == AnimState::Attack && !forcedState && ed.attackHitFrame > 0 &&
+        e.castTimer > 0.f) {
         const float hitAt = static_cast<float>(ed.attackHitFrame - 1) / std::max(1.f, ad.fps);
         const float animT = std::max(0.f, hitAt - e.castTimer);
         frame = std::clamp(static_cast<int>(animT * ad.fps), 0, sh2.frames - 1);
@@ -1453,11 +1475,44 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     drawDotZones(g, w, sprites, time);
     drawSoulfire(g, w, sprites, SoulfirePass::Ground);
 
+    // T8-2 보스 웅덩이. 적 폴더의 fx_<pool_fx>.png 가 있으면 그것을(한 번 재생 뒤 마지막 칸 유지), 없으면 반투명 원.
+    for (const EnemyPool& pool : w.enemyPools()) {
+        const EnemyDef& pd = enemyDef(pool.kind);
+        const float age = pool.total - pool.left;
+        const float fade = std::clamp(pool.left / 0.4f, 0.f, 1.f);
+        const Sheet ps = sprites.fxSheet("enemy:" + pd.key, pool.fxKey);
+        if (ps.bmp) {
+            const int pf = std::min(ps.frames - 1, static_cast<int>(age * 24.f));
+            const FrameCache::Source cell{ps.bmp, pf * ps.frameW, 0, ps.frameW, ps.frameH};
+            const float size = pool.radius * 2.f / 0.55f;  // 그림의 웅덩이는 칸의 약 55%
+            drawFrameCached(g, cell, pool.pos.x, pool.pos.y, size, size, false, 0.f, fade);
+        } else {
+            const BYTE a = static_cast<BYTE>(110 * fade);
+            const Color base(a, (pd.color >> 16) & 0xFF, (pd.color >> 8) & 0xFF, pd.color & 0xFF);
+            SolidBrush pb(base);
+            g.FillEllipse(&pb, pool.pos.x - pool.radius, pool.pos.y - pool.radius * 0.6f, pool.radius * 2.f,
+                          pool.radius * 1.2f);
+            Pen pp(Color(static_cast<BYTE>(180 * fade), 255, 80, 60), 1.5f);
+            g.DrawEllipse(&pp, pool.pos.x - pool.radius, pool.pos.y - pool.radius * 0.6f, pool.radius * 2.f,
+                          pool.radius * 1.2f);
+        }
+    }
+
     // 적 공격 예고
     for (const AttackZone& z : w.zones()) {
         float p = std::clamp(z.t / std::max(0.01f, z.windup), 0.f, 1.f);
         BYTE fillA = static_cast<BYTE>(35 + 70 * p);
-        if (z.shape == ZoneShape::Fan) {
+        if (z.shape == ZoneShape::Ring) {
+            // T8-2 고리: 가운데(안쪽 반경)는 안전하다
+            GraphicsPath ring(FillModeAlternate);
+            ring.AddEllipse(z.a.x - z.radius, z.a.y - z.radius, z.radius * 2.f, z.radius * 2.f);
+            ring.AddEllipse(z.a.x - z.inner, z.a.y - z.inner, z.inner * 2.f, z.inner * 2.f);
+            SolidBrush rb(Color(fillA, 255, 60, 40));
+            g.FillPath(&rb, &ring);
+            Pen pen(Color(230, 255, 80, 60), 2.f);
+            g.DrawEllipse(&pen, z.a.x - z.radius, z.a.y - z.radius, z.radius * 2.f, z.radius * 2.f);
+            g.DrawEllipse(&pen, z.a.x - z.inner, z.a.y - z.inner, z.inner * 2.f, z.inner * 2.f);
+        } else if (z.shape == ZoneShape::Fan) {
             // T8 휘두르기: 부채꼴. 안쪽 채움이 꼭짓점에서 바깥으로 자란다
             const Vec2 axis = z.b - z.a;
             const float len = axis.length();
@@ -1493,10 +1548,32 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         }
     }
 
+    // T8-2 보스 스킬 효과(판정 순간 한 번). 그림이 없으면 그리지 않는다(예고 판정 고리가 대신 보인다).
+    for (const EnemyFx& fx : w.enemyFx()) {
+        const Sheet fs = sprites.fxSheet("enemy:" + enemyDef(fx.kind).key, fx.key);
+        if (!fs.bmp) continue;
+        const int ff = std::clamp(static_cast<int>(fx.t / std::max(0.01f, fx.duration) * fs.frames), 0, fs.frames - 1);
+        const FrameCache::Source cell{fs.bmp, ff * fs.frameW, 0, fs.frameW, fs.frameH};
+        const GraphicsState gs = g.Save();
+        g.TranslateTransform(fx.pos.x, fx.pos.y);
+        // 그림은 오른쪽을 본다. 왼쪽 방향이면 각도를 돌리는 대신 뒤집어 위아래가 거꾸로 되지 않게 한다
+        float ang = fx.angle;
+        bool flip = fx.flip;
+        if (std::fabs(ang) > 90.f) {
+            ang = ang > 0.f ? ang - 180.f : ang + 180.f;
+            flip = true;
+        } else if (ang != 0.f) {
+            flip = false;
+        }
+        g.RotateTransform(ang);
+        drawFrameCached(g, cell, 0.f, 0.f, fx.size, fx.size, flip, 0.f, 1.f);
+        g.Restore(gs);
+    }
+
     // T8 적 투사체. 적 폴더의 projectile.png(오른쪽으로 날아가는 그림)가 있으면 그것을, 없으면 빛나는 구슬을 그린다.
     for (const EnemyShot& shot : w.enemyShots()) {
         const EnemyDef& sd = enemyDef(shot.kind);
-        const Sheet ps = sprites.fxSheet("enemy:" + sd.key, "projectile");
+        const Sheet ps = sprites.fxSheet("enemy:" + sd.key, shot.fxKey.empty() ? std::string("projectile") : shot.fxKey);
         if (ps.bmp) {
             const float size = std::max(32.f, shot.radius * 5.f);
             const int pf = animFrame(shot.t, 14.f, ps.frames, true);
