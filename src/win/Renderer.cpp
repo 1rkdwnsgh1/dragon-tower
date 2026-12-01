@@ -1063,8 +1063,16 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             }
         };
         const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
+        const bool flyingDemon = showAura && state == AnimState::Fly && sh.frames == 8;
+        const auto flightLayer = [&](const char* key) {
+            if (!flyingDemon) return;
+            const Sheet layer = sprites.fxSheet(sp.key, key);
+            // The 256×128 layer sits at y=112 in the body cell. Use the same center and scale.
+            drawSheetFrame(g, layer, animFrame(t, 12.f, layer.frames, true),
+                           x, cyAdj + 48.f * drawH / 256.f, drawH * .5f, flip, 0.f, alpha);
+        };
         const auto aura = [&](bool front) {
-            if (!showAura) return;
+            if (!showAura || flyingDemon) return;
             using namespace demonAura;
             const double elapsed = effectTime >= 0.0 ? effectTime : time;
             const int tick = static_cast<int>(std::fmod(elapsed, double(period) / tickRate) * tickRate + 1e-6) % period;
@@ -1095,6 +1103,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                 g.Restore(transform);
             }
         };
+        flightLayer("demon_flight_smoke");
         aura(false);
         orbit(false);
         if (effects && bombing && sh.frames == 24) {
@@ -1150,6 +1159,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         orbit(true);
         aura(true);
+        flightLayer("demon_flight_lightning");
         if (cleave && effects) drawCleaveCast("_cast_front");
         if (soulfire && skillAnim && effects)
             drawSoulfireBodyVfx(g, d, sprites, sp.key, frame, {x, cyAdj}, drawH, flip, true);

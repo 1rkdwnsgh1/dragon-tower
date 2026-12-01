@@ -1,0 +1,551 @@
+{
+  "canvas": [
+    887,
+    444
+  ],
+  "master_image_sha256": "ef597a92fd658952b6e2eb1b2fbc0731128769b2adb079dcf004a301e468eb76",
+  "master_canvas": [
+    1774,
+    887
+  ],
+  "frame_count": 24,
+  "fps": 12,
+  "loop": true,
+  "duration_seconds": 2,
+  "sheet_grid": [
+    6,
+    4
+  ],
+  "sheet_order": "left_to_right_then_top_to_bottom",
+  "offset_from_master": [
+    0,
+    0
+  ],
+  "master_to_fx_ratio": [
+    0.5,
+    0.5005636978579482
+  ],
+  "direction": "LEFT_TO_RIGHT",
+  "layer_order": [
+    "wide_transparent_smoke_layer",
+    "mid_opaque_smoke_layer",
+    "thin_smoke_layer"
+  ],
+  "mirror_with_dragon": true,
+  "flows": [
+    {
+      "name": "horn_back",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          119,
+          107
+        ],
+        [
+          153,
+          91
+        ],
+        [
+          194,
+          78
+        ],
+        [
+          228,
+          67
+        ],
+        [
+          268,
+          58
+        ],
+        [
+          327,
+          65
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 17,
+          "lifetime_frames": 18,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 5,
+          "lifetime_frames": 16,
+          "relative_density": 0.85
+        }
+      ]
+    },
+    {
+      "name": "neck_shoulder",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          118,
+          252
+        ],
+        [
+          153,
+          240
+        ],
+        [
+          183,
+          227
+        ],
+        [
+          212,
+          225
+        ],
+        [
+          248,
+          213
+        ],
+        [
+          280,
+          217
+        ],
+        [
+          326,
+          208
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 20,
+          "lifetime_frames": 16,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 8,
+          "lifetime_frames": 17,
+          "relative_density": 0.9
+        }
+      ]
+    },
+    {
+      "name": "wing_ridge",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          329,
+          38
+        ],
+        [
+          382,
+          33
+        ],
+        [
+          434,
+          27
+        ],
+        [
+          490,
+          24
+        ],
+        [
+          535,
+          30
+        ],
+        [
+          588,
+          23
+        ],
+        [
+          648,
+          26
+        ],
+        [
+          702,
+          28
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 22,
+          "lifetime_frames": 22,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 10,
+          "lifetime_frames": 18,
+          "relative_density": 0.67
+        }
+      ]
+    },
+    {
+      "name": "under_wing",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          465,
+          198
+        ],
+        [
+          521,
+          197
+        ],
+        [
+          560,
+          187
+        ],
+        [
+          607,
+          193
+        ],
+        [
+          655,
+          172
+        ],
+        [
+          710,
+          172
+        ],
+        [
+          759,
+          157
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 15,
+          "lifetime_frames": 19,
+          "relative_density": 0.87
+        },
+        {
+          "start_frame": 4,
+          "lifetime_frames": 18,
+          "relative_density": 1
+        }
+      ]
+    },
+    {
+      "name": "belly",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          177,
+          323
+        ],
+        [
+          216,
+          330
+        ],
+        [
+          267,
+          314
+        ],
+        [
+          320,
+          315
+        ],
+        [
+          369,
+          326
+        ],
+        [
+          417,
+          313
+        ],
+        [
+          478,
+          319
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 24,
+          "lifetime_frames": 19,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 11,
+          "lifetime_frames": 15,
+          "relative_density": 0.81
+        }
+      ]
+    },
+    {
+      "name": "tail_wake",
+      "kind": "thin",
+      "guide_path_xy": [
+        [
+          452,
+          357
+        ],
+        [
+          490,
+          349
+        ],
+        [
+          542,
+          352
+        ],
+        [
+          600,
+          336
+        ],
+        [
+          658,
+          339
+        ],
+        [
+          712,
+          323
+        ],
+        [
+          771,
+          305
+        ],
+        [
+          829,
+          274
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 19,
+          "lifetime_frames": 21,
+          "relative_density": 0.88
+        },
+        {
+          "start_frame": 7,
+          "lifetime_frames": 20,
+          "relative_density": 1
+        }
+      ]
+    },
+    {
+      "name": "wing_veil",
+      "kind": "wide",
+      "guide_path_xy": [
+        [
+          366,
+          172
+        ],
+        [
+          437,
+          155
+        ],
+        [
+          492,
+          149
+        ],
+        [
+          549,
+          166
+        ],
+        [
+          604,
+          147
+        ],
+        [
+          653,
+          155
+        ],
+        [
+          721,
+          142
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 19,
+          "lifetime_frames": 23,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 8,
+          "lifetime_frames": 19,
+          "relative_density": 0.62
+        }
+      ]
+    },
+    {
+      "name": "body_veil",
+      "kind": "wide",
+      "guide_path_xy": [
+        [
+          209,
+          321
+        ],
+        [
+          276,
+          341
+        ],
+        [
+          343,
+          332
+        ],
+        [
+          413,
+          344
+        ],
+        [
+          469,
+          365
+        ],
+        [
+          526,
+          352
+        ],
+        [
+          588,
+          339
+        ],
+        [
+          648,
+          323
+        ]
+      ],
+      "emission_schedule": [
+        {
+          "start_frame": 2,
+          "lifetime_frames": 23,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 15,
+          "lifetime_frames": 19,
+          "relative_density": 0.6
+        }
+      ]
+    }
+  ],
+  "version": "2",
+  "source_v1_sha256": "e46dda26a6fbd0e2c6a1da837b59be5b75e4f31905c25685887ba854a11bbb33",
+  "mid_flows": [
+    {
+      "name": "shoulder_wake",
+      "guide_path_xy": [
+        [
+          169,
+          246
+        ],
+        [
+          211,
+          253
+        ],
+        [
+          249,
+          243
+        ],
+        [
+          279,
+          231
+        ],
+        [
+          321,
+          232
+        ],
+        [
+          360,
+          205
+        ]
+      ],
+      "movement": "rearward and slightly upward",
+      "emissions": [
+        {
+          "start_frame": 21,
+          "length_frames": 20,
+          "relative_density": 0.98
+        },
+        {
+          "start_frame": 10,
+          "length_frames": 19,
+          "relative_density": 0.63
+        }
+      ]
+    },
+    {
+      "name": "lower_torso_wake",
+      "guide_path_xy": [
+        [
+          242,
+          330
+        ],
+        [
+          294,
+          332
+        ],
+        [
+          331,
+          344
+        ],
+        [
+          382,
+          340
+        ],
+        [
+          418,
+          325
+        ],
+        [
+          476,
+          333
+        ],
+        [
+          522,
+          351
+        ]
+      ],
+      "movement": "rearward and slightly upward",
+      "emissions": [
+        {
+          "start_frame": 2,
+          "length_frames": 23,
+          "relative_density": 1
+        },
+        {
+          "start_frame": 15,
+          "length_frames": 20,
+          "relative_density": 0.65
+        }
+      ]
+    },
+    {
+      "name": "inner_wing_to_tail",
+      "guide_path_xy": [
+        [
+          460,
+          287
+        ],
+        [
+          498,
+          276
+        ],
+        [
+          545,
+          285
+        ],
+        [
+          589,
+          266
+        ],
+        [
+          628,
+          276
+        ],
+        [
+          671,
+          260
+        ],
+        [
+          718,
+          228
+        ]
+      ],
+      "movement": "rearward and slightly upward",
+      "emissions": [
+        {
+          "start_frame": 7,
+          "length_frames": 22,
+          "relative_density": 0.98
+        },
+        {
+          "start_frame": 19,
+          "length_frames": 19,
+          "relative_density": 0.6
+        }
+      ]
+    }
+  ]
+}

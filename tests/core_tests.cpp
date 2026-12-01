@@ -5103,6 +5103,8 @@ static void testDemonDragon() {
     CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
+    const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];
+    CHECK(fly.loop && fly.frameW == 256 && fly.fps == 8.f);
     Game game;
     game.init(SaveData{}, kDesk);
     CHECK(game.screen() == Screen::Select);

@@ -1,0 +1,175 @@
+{
+  "canvas": [
+    887,
+    444
+  ],
+  "origin": [
+    0,
+    0
+  ],
+  "sheet_grid": [
+    6,
+    4
+  ],
+  "sheet_order": "row-major",
+  "fps": 12,
+  "frame_count": 24,
+  "loop": true,
+  "duration_seconds": 2,
+  "strike_lifetime_seconds": 0.3333333333333333,
+  "mirror_with_dragon": true,
+  "layer_order": [
+    "dragon",
+    "fly_crimson_smoke_v2",
+    "fly_black_crimson_lightning_overlay_v1"
+  ],
+  "stage_names": [
+    "fissure",
+    "growth",
+    "discharge",
+    "collapse"
+  ],
+  "source_frames": [
+    2,
+    3,
+    4,
+    6
+  ],
+  "strikes": [
+    {
+      "start": 1,
+      "region": "horn_back",
+      "shape": "a",
+      "xy": [
+        218,
+        93
+      ],
+      "scale": 0.75,
+      "angle": -15,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 4,
+      "region": "wing_ridge",
+      "shape": "b",
+      "xy": [
+        549,
+        70
+      ],
+      "scale": 0.81,
+      "angle": -16,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 7,
+      "region": "lower_torso",
+      "shape": "c",
+      "xy": [
+        393,
+        347
+      ],
+      "scale": 1.04,
+      "angle": 6,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 9,
+      "region": "outer_wing",
+      "shape": "b",
+      "xy": [
+        685,
+        176
+      ],
+      "scale": 0.84,
+      "angle": 8,
+      "flip": true,
+      "duration_frames": 4
+    },
+    {
+      "start": 10,
+      "region": "shoulder",
+      "shape": "a",
+      "xy": [
+        307,
+        233
+      ],
+      "scale": 0.78,
+      "angle": -12,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 13,
+      "region": "mid_tail",
+      "shape": "a",
+      "xy": [
+        645,
+        326
+      ],
+      "scale": 0.8,
+      "angle": -22,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 16,
+      "region": "chest_flank",
+      "shape": "c",
+      "xy": [
+        171,
+        304
+      ],
+      "scale": 0.91,
+      "angle": -15,
+      "flip": true,
+      "duration_frames": 4
+    },
+    {
+      "start": 18,
+      "region": "inner_wing",
+      "shape": "b",
+      "xy": [
+        497,
+        206
+      ],
+      "scale": 0.81,
+      "angle": 6,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 19,
+      "region": "tail_root",
+      "shape": "c",
+      "xy": [
+        521,
+        320
+      ],
+      "scale": 1.02,
+      "angle": 11,
+      "flip": false,
+      "duration_frames": 4
+    },
+    {
+      "start": 22,
+      "region": "wing_root",
+      "shape": "a",
+      "xy": [
+        347,
+        145
+      ],
+      "scale": 0.78,
+      "angle": 32,
+      "flip": true,
+      "duration_frames": 4
+    }
+  ],
+  "sources_sha256": {
+    "DEMON_DRAGON_FLY_CRIMSON_SMOKE_V2.zip": "f1979b2883fb84a7cde0eea39d23a565412b27785c9565f0c9fa8e444e345e83",
+    "DEMON_DRAGON_BLACK_CRIMSON_LIGHTNING_V1_3.zip": "b1c01fe134d3b97626ec9cc20606eeb007ec132db0e0ccbe81fd002d4c7fbd36",
+    "master.png": "ef597a92fd658952b6e2eb1b2fbc0731128769b2adb079dcf004a301e468eb76"
+  }
+}
