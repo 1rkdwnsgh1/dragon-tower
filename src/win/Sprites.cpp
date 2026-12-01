@@ -481,11 +481,11 @@ const std::string& soulfireLayerKey(int variant, SoulfirePass pass) {
 void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& def, const std::string& label) {
     if (def.demonAura) {
         const auto loadAura = [&](const char* file, const char* key, int width, int height, int frames) {
-            auto image = loadPng(dir / "aura" / file, detachFiles_);
+            auto image = loadPng(dir / file, detachFiles_);
             constexpr int columns = 4;
             if (!image || image->GetWidth() != static_cast<unsigned>(columns * width) ||
                 image->GetHeight() != static_cast<unsigned>(frames / columns * height)) {
-                warnings_.push_back(label + "/aura/" + file + ": invalid approved aura atlas");
+                warnings_.push_back(label + "/" + file + ": invalid approved aura atlas");
                 return;
             }
             SheetData data;
@@ -497,10 +497,14 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             sheets_[def.key + "/fx_" + key] = std::move(data);
         };
         using namespace demonAura;
-        loadAura("miasma.png", "demon_miasma", miasmaWidth, miasmaHeight, miasmaFrames);
-        constexpr const char* files[] = {"lightning_a.png", "lightning_b.png", "lightning_c.png"};
+        loadAura("aura/miasma.png", "demon_miasma", miasmaWidth, miasmaHeight, miasmaFrames);
+        constexpr const char* files[] = {"aura/lightning_a.png", "aura/lightning_b.png", "aura/lightning_c.png"};
         for (int i = 0; i < 3; ++i)
             loadAura(files[i], bolts[i], boltWidth, boltHeight, lifetime);
+        if (std::filesystem::exists(dir / "fly.png")) {
+            loadAura("flight/smoke.png", "demon_flight_smoke", 256, 128, 24);
+            loadAura("flight/lightning.png", "demon_flight_lightning", 256, 128, 24);
+        }
     }
     if (def.key == "steel_dragon") {
         const auto load = [&](const char* layer, int cell, float fps = 12.f) {

@@ -297,7 +297,7 @@ void PreviewWindow::reset() {
 
     if (!sk) {
         if (def.demonAura && state != AnimState::Death)
-            duration_ = 8.4f;  // 검수에서 8초 반복 경계를 지나갈 수 있다.
+            duration_ = state == AnimState::Fly ? 2.1f : 8.4f;
         if (def.key == "steel_dragon" && state == AnimState::Idle && body.frames == steel::idleFrames &&
             sprites_.fxSheet(def.key, "idle_vent_body").frames == steel::ventBodyFrames &&
             sprites_.fxSheet(def.key, "idle_vent").frames == steel::ventFrames)
