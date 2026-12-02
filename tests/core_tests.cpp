@@ -863,7 +863,7 @@ static void testBossSkills() {
     PlayerInput none;
     const float dt = 1.f / 30.f;
     const auto run = [&](float sec) {
-        const int frames = static_cast<int>(sec / dt + 0.5f);
+        const int frames = static_cast<int>(std::lround(sec / dt));
         for (int i = 0; i < frames; ++i) w.updateCombat(dt, CombatMode::Direct, none);
     };
     // 1) 소환: 나타날 자리를 먼저 보여 준 뒤 2마리
