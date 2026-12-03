@@ -62,7 +62,7 @@ tests/                     코어 규칙 검증
 | 노심 과열파 시전·범위·갑주 냉각 | `src/core/World.cpp`, `src/win/Renderer.cpp`, `src/win/Sprites.cpp` | `advanceCoreOverheat`의 단발 원형 판정과 앞뒤 시트, `drawDragon`의 프레임별 적열 합성 |
 | 용광 폭렬탄 시전·추적·이중 충격파 | `src/core/World.cpp`, `src/win/Renderer.cpp`, `src/win/Sprites.cpp` | `castSkill`, `advanceSteelAttack`, 지정 표적 투사체 분기, 명중 시 표적 중심 반경 및 독립 충격파 시트 |
 | 강철룡 기본공격·F06 발사·명중 | `src/core/World.cpp`, `src/win/Renderer.cpp`, `src/win/Preview.cpp` | `basicAttack`, `advanceSteelAttack`, `advanceSteelBasicFlight`, `drawDragon`, `drawProjectiles`, `drawFx`, 강철룡 공격 미리보기 |
-| 강철룡 패시브 용철 퇴적 | src/core/World.cpp, src/win/Renderer.cpp, src/win/Preview.cpp | 성공한 일반 스킬의 발밑 용철 생성, 적별 노출 틱·이동 둔화, drawDotZones에서 낮은 쇳물과 냉각 표시 |
+| 강철룡 패시브 용철 퇴적 | src/core/World.cpp, include/core/MoltenDepositArt.h, src/win/Sprites.cpp, src/win/Renderer.cpp, src/win/Preview.cpp | 성공한 일반 스킬의 발밑 용철 생성, 노출 피해·둔화, 전용 시트와 접지점·냉각 재생 |
 | 강철룡 궁극기 용광 개문 | `include/core/FurnaceGate.h`, `src/core/World.cpp`, `src/win/Sprites.cpp`, `src/win/Renderer.cpp` | `FurnaceGateCast` 표적별 추적 앵커, `resolveFurnaceGate` 이동 후 기둥별 중첩 피해, `drawFx` 투명 레이어 |
 | 강철룡 용광 융단폭격 V1.1 | include/core/CarpetBombardment.h, src/core/World.cpp, src/win/Sprites.cpp, src/win/Renderer.cpp | FLY 복부 앵커 및 승인 시트 설정, advanceCarpetCast·advanceCarpetFlight에서 투하와 피해, drawCarpetSprite에서 포탄 방향과 착탄 FX |
 | 강철룡 용광로 브레스 V3.1 | src/core/World.cpp, src/win/Sprites.cpp, src/win/Renderer.cpp | BreathCast·hitBreathTick으로 지속 피해, loadBreathSheets에서 L1~L3 사전 합성 및 L4 여백 제거, drawBreath에서 입 위치 기준 재생 |

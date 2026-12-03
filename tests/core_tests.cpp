@@ -1,4 +1,5 @@
 #include "core/FurnaceGate.h"
+#include "core/MoltenDepositArt.h"
 #include "core/CarpetBombardment.h"
 // 핵심 규칙 검증. Windows 없이도 빌드·실행된다.
 #include <cstdio>
@@ -5128,6 +5129,18 @@ static void testDemonDragon() {
 }
 
 static void testMoltenDeposit(Species steel) {
+    CHECK(moltenArt::sample(0.0, -1.0, kMoltenFade).frame == 0);
+    CHECK(moltenArt::sample(.09, -1.0, kMoltenFade).drop > 49.f);
+    CHECK(moltenArt::sample(.10, -1.0, kMoltenFade).frame == 1);
+    CHECK(moltenArt::sample(.20, -1.0, kMoltenFade).frame == 2);
+    CHECK(moltenArt::sample(.24, -1.0, kMoltenFade).frame == 3);
+    const int lastHot = moltenArt::sample(4.999, -.001, kMoltenFade).frame;
+    CHECK(lastHot >= 3 && lastHot <= 7);
+    CHECK(moltenArt::sample(5.0, 0.0, kMoltenFade).frame == 8);
+    CHECK(moltenArt::sample(1.2, 0.0, kMoltenFade).frame == 8);  // 상한으로 조기 냉각
+    const auto cooled = moltenArt::sample(5.5, .50, kMoltenFade);
+    CHECK(cooled.frame == 11 && cooled.opacity < 0.4f);
+    CHECK(moltenArt::sample(5.55, kMoltenFade, kMoltenFade).opacity == 0.f);
     World w;
     w.setBounds(kDesk);
     w.setupDragon(steel, 15, 0.f, {700.f, 450.f});

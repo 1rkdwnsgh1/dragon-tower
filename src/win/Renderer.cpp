@@ -2,6 +2,7 @@
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/MoltenDepositArt.h"
 #include "Renderer.h"
 
 #include <algorithm>
@@ -2042,9 +2043,53 @@ static void drawMoltenPool(Graphics& g, const MoltenPool& p) {
 }
 
 void Renderer::drawDotZones(Graphics& g, const World& w, const Sprites& sprites, float time) {
-    for (const MoltenPool& pool : w.dragon().moltenPools) drawMoltenPool(g, pool);
-    for (const auto& member : w.party())
-        for (const MoltenPool& pool : member.actor.moltenPools) drawMoltenPool(g, pool);
+    const auto coolingAge = [](const MoltenPool& pool) {
+        return pool.cooling ? std::max(0.0, static_cast<double>(kMoltenFade - pool.coolingFor))
+             : pool.age - kMoltenLifetime;
+    };
+    struct PoolDraw { const MoltenPool* pool; const Sheet* sheet; };
+    // 쌓인 동일 위치의 그림만 한 장으로 보여준다. 피해·둔화 판정은 독립적으로 유지된다.
+    std::vector<PoolDraw> pools;
+    std::vector<Sheet> loaded;
+    loaded.reserve(w.party().size() + 1);
+    const auto gather = [&](const DragonActor& d) {
+        if (d.moltenPools.empty()) return;
+        loaded.push_back(sprites.fxSheet(speciesDef(d.species).key, moltenArt::key));
+        for (const MoltenPool& p : d.moltenPools) {
+            const auto same = std::find_if(pools.begin(), pools.end(), [&](const PoolDraw& entry) {
+                const auto& q = *entry.pool;
+                return p.foot.x == q.foot.x && p.foot.y == q.foot.y && p.rx == q.rx && p.ry == q.ry;
+            });
+            if (same == pools.end()) pools.push_back({&p, &loaded.back()});
+            else {
+                const auto oldCool = coolingAge(*same->pool);
+                const auto newCool = coolingAge(p);
+                if ((newCool < 0.0 && (oldCool >= 0.0 || p.age < same->pool->age)) ||
+                    (oldCool >= 0.0 && newCool >= 0.0 && newCool < oldCool))
+                    *same = {&p, &loaded.back()};
+            }
+        }
+    };
+    gather(w.dragon());
+    for (const auto& member : w.party()) gather(member.actor);
+    for (const bool cold : {true, false}) for (const auto& entry : pools) {
+        const auto& pool = *entry.pool;
+        const double coolAge = coolingAge(pool);
+        if ((coolAge >= 0.0) != cold) continue;
+        if (!entry.sheet->bmp) {
+            drawMoltenPool(g, pool);
+            continue;
+        }
+        const auto pose = moltenArt::sample(pool.age, coolAge, kMoltenFade);
+        const auto transform = g.Save();
+        // 규격 시트의 접지 앵커를 판정 타원의 중심에 맞춘다.
+        g.TranslateTransform(pool.foot.x, pool.foot.y);
+        g.ScaleTransform(pool.rx / moltenArt::paintedRadiusX, pool.ry / moltenArt::paintedRadiusY);
+        drawSheetFrame(g, *entry.sheet, pose.frame, moltenArt::width * .5f - moltenArt::anchorX,
+                       moltenArt::height * .5f - moltenArt::anchorY + pose.drop, moltenArt::height,
+                       false, 0.f, pose.opacity);
+        g.Restore(transform);
+    }
     const SpeciesDef& species = speciesDef(w.dragon().species);
     const uint32_t spColor = species.color;
     // 지속 피해 장판

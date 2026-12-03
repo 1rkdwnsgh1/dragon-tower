@@ -4,6 +4,7 @@
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/MoltenDepositArt.h"
 
 #include "core/World.h"
 
@@ -480,6 +481,21 @@ const std::string& soulfireLayerKey(int variant, SoulfirePass pass) {
 }
 
 void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& def, const std::string& label) {
+    if (def.moltenDeposit) {
+        auto image = loadPng(dir / moltenArt::file, detachFiles_);
+        if (image && image->GetWidth() == moltenArt::width * moltenArt::columns &&
+            image->GetHeight() == moltenArt::height * moltenArt::rows) {
+            SheetData data;
+            data.bmp = std::move(image);
+            data.frames = moltenArt::frames;
+            data.frameW = moltenArt::width;
+            data.frameH = moltenArt::height;
+            data.columns = moltenArt::columns;
+            sheets_[def.key + "/fx_" + moltenArt::key] = std::move(data);
+        } else {
+            warnings_.push_back(label + "/" + moltenArt::file + ": invalid molten deposit atlas");
+        }
+    }
     if (def.demonAura) {
         const auto loadAura = [&](const char* file, const char* key, int width, int height, int frames) {
             auto image = loadPng(dir / file, detachFiles_);
