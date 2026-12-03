@@ -359,8 +359,17 @@ void PreviewWindow::reset() {
         target.hp = target.maxHp = 1e20f;
         target.stun = 10000.f;
         if (sk->coreOverheat && def.moltenDeposit && captureGateCluster_) {
-            target.pos = {origin.x + direction * 31.f, kFloorY - target.radius};
+            target.pos = {origin.x + direction * 65.f, kFloorY - target.radius};
             target.maxHp = target.hp = dragon.attack() * 15.f;
+            for (int i = 0; i < 2; ++i) {
+                const float dx = 166.f + 98.f * i;
+                const float dy = i == 0 ? -52.f : 31.f;
+                Enemy& extra = world_.spawnEnemy(kind, 1, {origin.x + direction * dx,
+                    kFloorY + dy - enemyDef(kind).radius}, false);
+                extra.hp = extra.maxHp = dragon.attack() * 15.f;
+                extra.stun = 10000.f;
+                extra.facing = -direction;
+            }
         }
     }
     if (sk->kind == SkillKind::PassiveOnKill) {
@@ -414,8 +423,8 @@ void PreviewWindow::reset() {
     if (sk->furnaceBurst)
         duration_ = std::max(duration_, kSteelBasicLaunch + sk->range / (cfg::kProjectileSpeed * 1.1f) + sk->duration);
     if (sk->coreOverheat) duration_ = std::max(duration_, kCoreOverheatWindup + sk->duration);
-    if (!dragon.moltenPools.empty() && captureGateCluster_)
-        duration_ = std::max(duration_, kMoltenLifetime + kMoltenFade);
+    if (sk->coreOverheat && def.moltenDeposit && captureGateCluster_)
+        duration_ = std::max(duration_, kCoreOverheatWindup + kMoltenLifetime + kMoltenFade);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
     if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);

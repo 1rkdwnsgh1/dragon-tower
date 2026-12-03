@@ -462,7 +462,7 @@ void World::advanceHeatBladeStorm(float dt) {
         if (pulse < launch) {
             for (auto& enemy : enemies_)
                 if (inSkillCircle(enemy, center, skillRadius(skill), sizeScale_))
-                    damageEnemy(enemy, d.attack() * skill.power);
+                    damageEnemy(enemy, d.attack() * skill.power, true, false, cast.molten);
             ++cast.nextPulse;
             continue;
         }
@@ -487,6 +487,7 @@ void World::advanceHeatBladeStorm(float dt) {
             shot.speed = 780.f;
             shot.damage = d.attack() * skill.extra;
             shot.heatBlade = HeatBladeFlight{aim, skill.range, std::max(0.f, cast.time + dt - launch), sizeScale_, {}};
+            shot.molten = cast.molten;
             projectiles_.push_back(std::move(shot));
         }
         addFx(FxType::Hit, center, center, 51.2f * sizeScale_, .4f, 0);
@@ -516,7 +517,7 @@ void World::advanceHeatBladeFlight(Projectile& shot, float dt) {
         if (along + chord < 0.f || along - chord > step) continue;
         const Vec2 contact = shot.pos + flight.aim * std::max(0.f, along - chord);
         flight.hitIds.push_back(enemy.id);
-        damageEnemy(enemy, shot.damage);
+        damageEnemy(enemy, shot.damage, true, false, shot.molten);
         addFx(FxType::Hit, contact, contact, 51.2f * flight.scale, .4f, 0);
         fx_.back().key = "heat_blade_contact";
         fx_.back().t = -dt;
@@ -579,6 +580,7 @@ void World::advanceCarpetCast(float dt, Vec2 recoveryInput) {
         projectile.damage = d.attack() * skill.power;
         projectile.carpetBomb = CarpetFlight{start, target, aim, timing.flight, std::max(0.f, end - timing.launch),
                                              scale, timing.impactScale, skillRadius(skill)};
+        projectile.molten = cast.molten;
         projectiles_.push_back(std::move(projectile));
     }
     const float autoTime = std::min(end, carpet::lastDrop) - cursor;
@@ -605,7 +607,7 @@ void World::advanceCarpetFlight(Projectile& projectile, float dt) {
     if (!bounds_.contains(f.target.x, f.target.y)) return;
     for (Enemy& enemy : enemies_) {
         if (!enemy.hopping() && inSkillCircle(enemy, f.target, f.radius, sizeScale_))
-            damageEnemy(enemy, projectile.damage);
+            damageEnemy(enemy, projectile.damage, true, false, projectile.molten);
     }
     const float endTimeSinceImpact = projectile.t - f.duration;
     for (int layer = carpet::smoke; layer <= carpet::explosion; ++layer) {
@@ -623,6 +625,7 @@ void World::advanceCoreOverheat(float dt) {
     if (d.overheatSkill < 0) return;
     if (!d.alive || d.held) {
         d.overheatSkill = -1;
+        d.overheatMolten.reset();
         return;
     }
     d.overheatWindup -= dt;
@@ -631,11 +634,12 @@ void World::advanceCoreOverheat(float dt) {
     const SpeciesDef& sp = speciesDef(d.species);
     const SkillDef& skill = sp.skills[static_cast<size_t>(d.overheatSkill)];
     d.overheatSkill = -1;
+    const MoltenCastRef molten = std::move(d.overheatMolten);
     d.overheatResidual = kCoreOverheatResidual + dt;
     const Vec2 center = d.pos;
     for (Enemy& enemy : enemies_) {
         if (inSkillCircle(enemy, center, skillRadius(skill), sizeScale_))
-            damageEnemy(enemy, d.attack() * skill.power);
+            damageEnemy(enemy, d.attack() * skill.power, true, false, molten);
     }
     // 뒤의 원형 파동과 앞의 불꽃은 같은 월드 좌표와 수명을 사용한다.
     const float height = 2.4f * skillRadius(skill);
@@ -682,7 +686,8 @@ void World::advanceSteelAttack(float dt) {
         shot.skill = cast.skill;
         shot.speed = cfg::kProjectileSpeed * 1.1f;
         shot.damage = d.attack() * skill.power;
-        shot.furnace = FurnaceFlight{travelStep, skill.range};
+        shot.furnace = FurnaceFlight{travelStep, skill.range, d.species};
+        shot.molten = cast.molten;
         projectiles_.push_back(shot);
         return;
     }
@@ -818,17 +823,6 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
 }
 
 bool World::castSkill(int i, bool aiChoice) {
-    const SpeciesDef& species = speciesDef(dragon_.species);
-    const bool deposit = species.moltenDeposit && dragon_.alive && i >= 0 &&
-        i < static_cast<int>(species.skills.size()) && !species.skills[static_cast<size_t>(i)].ultimate &&
-        !skillIsPassive(species.skills[static_cast<size_t>(i)].kind);
-    const Vec2 origin = dragon_.pos;
-    const bool cast = castSkillImpl(i, aiChoice);
-    if (cast && deposit) addMoltenPool(origin);
-    return cast;
-}
-
-bool World::castSkillImpl(int i, bool aiChoice) {
     DragonActor& d = dragon_;
     if (d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
@@ -899,7 +893,7 @@ bool World::castSkillImpl(int i, bool aiChoice) {
             if (s.furnaceBurst) {
                 d.skillMotion = -1;
                 setDragonAnim(AnimState::Attack, kSteelBasicDuration);
-                d.steelAttack = SteelAttackCast{t->id, i, true};
+                d.steelAttack = SteelAttackCast{t->id, i, true, newMoltenCast(s)};
                 d.skillCd[static_cast<size_t>(i)] = s.cooldown;
                 addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
                 return true;
@@ -923,6 +917,7 @@ bool World::castSkillImpl(int i, bool aiChoice) {
             if (s.coreOverheat) {
                 if (d.overheatSkill >= 0) return false;
                 d.overheatSkill = i;
+                d.overheatMolten = newMoltenCast(s);
                 d.overheatWindup = kCoreOverheatWindup;
                 d.skillCd[static_cast<size_t>(i)] = s.cooldown;
                 return true;
@@ -965,7 +960,7 @@ bool World::castSkillImpl(int i, bool aiChoice) {
                     return enemy.alive && !enemy.hopping() && (enemy.pos.x - d.pos.x) * direction >= 0.f &&
                            distance(enemy.pos, d.pos) <= s.range;
                 })) return false;
-                d.carpetCast = CarpetCast{i, direction};
+                d.carpetCast = CarpetCast{i, direction, 0.f, 0, newMoltenCast(s)};
                 d.dashTime = 0.f;
                 d.facing = {direction, 0.f};
                 d.flying = true;
@@ -977,7 +972,7 @@ bool World::castSkillImpl(int i, bool aiChoice) {
             }
             if (s.heatBladeStorm) {
                 if (d.heatBladeStorm || (aiChoice && !nearestEnemy(d.pos, s.range))) return false;
-                d.heatBladeStorm = HeatBladeStorm{i};
+                d.heatBladeStorm = HeatBladeStorm{i, 1, 0, 0.f, newMoltenCast(s)};
                 d.skillCd[static_cast<size_t>(i)] = s.cooldown;
                 return true;
             }
@@ -1010,12 +1005,12 @@ bool World::castSkillImpl(int i, bool aiChoice) {
                 dir = dir.normalized();
                 d.breath = BreathCast{i, d.pos, dir, 0.f, s.range, skillRadius(s),
                                       d.attack() * s.power, s.breathInputLock, false, false,
-                                      s.sustainedBreath, 0, {}};
+                                      s.sustainedBreath, 0, {}, newMoltenCast(s)};
                 if (s.sustainedBreath && !s.usesFurnaceBreath()) d.breath->inputLock = std::max(d.breath->inputLock, d.breath->length());
                 d.breath->facingLeft = std::fabs(dir.x) > 0.01f ? dir.x < 0.f : d.facing.x < 0.f;
                 if (!s.breathDeferHit && !s.sustainedBreath) {
                     d.breath->hit = true;
-                    hitLine(d.pos, d.pos + dir * s.range, d.breath->radius, d.breath->damage, s.detonatesCurse);
+                    hitLine(d.pos, d.pos + dir * s.range, d.breath->radius, d.breath->damage, s.detonatesCurse, d.breath->molten);
                 }
                 if (s.usesFurnaceBreath() && std::fabs(dir.x) > 0.01f)
                     d.facing = {dir.x < 0.f ? -1.f : 1.f, 0.f};
@@ -1138,8 +1133,23 @@ bool World::castSkillImpl(int i, bool aiChoice) {
     return true;
 }
 
-void World::addMoltenPool(Vec2 origin) {
-    auto& pools = dragon_.moltenPools;
+MoltenCastRef World::newMoltenCast(const SkillDef& skill) {
+    if (skill.ultimate || !speciesDef(dragon_.species).moltenDeposit || !dragon_.alive) return {};
+    if (dragon_.moltenOwner == 0) dragon_.moltenOwner = nextMoltenOwner_++;
+    return std::make_shared<MoltenCast>(MoltenCast{dragon_.moltenOwner, dragon_.attack() * kMoltenDamage, {}});
+}
+
+void World::addMoltenPool(const MoltenCastRef& cast, const Enemy& target) {
+    if (!cast || std::find(cast->hitIds.begin(), cast->hitIds.end(), target.id) != cast->hitIds.end()) return;
+    DragonActor* actor = dragon_.moltenOwner == cast->owner ? &dragon_ : nullptr;
+    if (!actor) for (auto& member : party_) {
+        if (member.actor.moltenOwner != cast->owner) continue;
+        actor = &member.actor;
+        break;
+    }
+    if (!actor || !actor->alive) return;
+    cast->hitIds.push_back(target.id);
+    auto& pools = actor->moltenPools;
     const int active = static_cast<int>(std::count_if(pools.begin(), pools.end(), [](const MoltenPool& p) {
         return !p.cooling && p.age < kMoltenLifetime;
     }));
@@ -1156,11 +1166,11 @@ void World::addMoltenPool(Vec2 origin) {
         });
         if (cooling != pools.end()) pools.erase(cooling);
     }
-    const float footY = std::min(origin.y + cfg::kDragonRadius, bounds_.bottom());
-    const int pattern = dragon_.nextMoltenPattern;
-    dragon_.nextMoltenPattern = (pattern + 1) % 1024;
-    pools.push_back({{origin.x, footY}, 51.f * sizeScale_, 24.f * sizeScale_,
-                     dragon_.attack() * kMoltenDamage, 0.0, kMoltenFade, false, pattern});
+    const float footY = std::min(target.pos.y + target.radius, bounds_.bottom());
+    const int pattern = actor->nextMoltenPattern;
+    actor->nextMoltenPattern = (pattern + 1) % 1024;
+    pools.push_back({{target.pos.x, footY}, 51.f * sizeScale_, 24.f * sizeScale_,
+                     cast->damage, 0.0, kMoltenFade, false, pattern});
 }
 
 World::MoltenContact World::moltenContact(const Enemy& e, float after) const {
@@ -1230,7 +1240,11 @@ void World::advanceMoltenDeposit(float dt) {
 
 void World::clearMoltenDeposit() {
     dragon_.moltenPools.clear();
-    for (auto& member : party_) member.actor.moltenPools.clear();
+    dragon_.overheatMolten.reset();
+    for (auto& member : party_) {
+        member.actor.moltenPools.clear();
+        member.actor.overheatMolten.reset();
+    }
     for (Enemy& enemy : enemies_) enemy.moltenExposure = 0.0;
     fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) { return fx.key == "molten_tick"; }), fx_.end());
 }
@@ -1413,10 +1427,10 @@ void World::advanceProcession(float dt) {
         (cast.launched == skill.processionShots && cast.waves.empty())) cancelProcession();
 }
 
-void World::hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse) {
+void World::hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse, const MoltenCastRef& molten) {
     for (Enemy& e : enemies_) {
         if (e.alive && distancePointSegment(e.pos, start, end) <= radius + scaledBody(e.radius, sizeScale_))
-            damageEnemy(e, damage, true, detonatesCurse);
+            damageEnemy(e, damage, true, detonatesCurse, molten);
     }
 }
 
@@ -1432,7 +1446,7 @@ void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
         const bool firstHit = skill.detonatesCurse &&
             std::find(cast.curseChecked.begin(), cast.curseChecked.end(), enemy.id) == cast.curseChecked.end();
         if (firstHit) cast.curseChecked.push_back(enemy.id);
-        damageEnemy(enemy, cast.damage / BreathCast::sustainedTicks, true, firstHit);
+        damageEnemy(enemy, cast.damage / BreathCast::sustainedTicks, true, firstHit, cast.molten);
         if (skill.usesFurnaceBreath() || !enemy.alive || enemyDef(enemy.kind).role == EnemyRole::Boss) continue;
         const int gap = enemy.level - dragon_.level;
         enemy.breathSlowLeft = BreathCast::tickInterval;
@@ -1475,7 +1489,7 @@ void World::advanceBreath(float dt, bool combatEnded) {
         }
     } else if (!cast.hit && cast.elapsed + epsilon >= BreathCast::impactTime) {
         cast.hit = true;
-        hitLine(cast.origin, cast.origin + cast.aim * cast.range, cast.radius, cast.damage, skill.detonatesCurse);
+        hitLine(cast.origin, cast.origin + cast.aim * cast.range, cast.radius, cast.damage, skill.detonatesCurse, cast.molten);
     }
     if (cast.elapsed + epsilon >= cast.length()) {
         const bool animateClosing = !skill.usesUmbralBreath() && !skill.usesFurnaceBreath();
@@ -2212,7 +2226,7 @@ void World::updateEnemies(float dt) {
     }
 }
 
-void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse) {
+void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten) {
     if (!e.alive || e.hopping()) return;  // 분열해 날아가는 중에는 맞지 않는다
     const int consumed = detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
     const bool exploded = consumed > 0;
@@ -2224,6 +2238,7 @@ void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
     const EnemyDef& edef = enemyDef(e.kind);
     const bool guarded = edef.splitGuard > 0.f && aliveChildren(e.id) > 0;
     if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
+    if (molten && raw > 0.f && dmg > 0.f) addMoltenPool(molten, e);
     e.hp -= dmg;
     // 분열: 체력이 정해진 만큼 깎일 때마다(죽는 타격이면 낳지 않는다)
     if (edef.splitEvery > 0.f && edef.splitCount > 0 && e.hp > 0.f) {
@@ -2635,14 +2650,14 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
         const float step = p.furnace ? std::min(p.speed * flightDt, p.furnace->remaining) : p.speed * dt;
         if (to.length() <= step + t->radius * 0.6f) {
             if (p.furnace) {
-                const SpeciesDef& sp = speciesDef(d.species);
+                const SpeciesDef& sp = speciesDef(p.furnace->species);
                 const SkillDef& skill = sp.skills[static_cast<size_t>(p.skill)];
                 const Vec2 center = t->pos;
                 for (Enemy& enemy : enemies_) {
                     if (!enemy.alive) continue;
-                    if (enemy.id == p.targetId) damageEnemy(enemy, p.damage);
+                    if (enemy.id == p.targetId) damageEnemy(enemy, p.damage, true, false, p.molten);
                     else if (distance(enemy.pos, center) <= skillRadius(skill))
-                        damageEnemy(enemy, p.damage * skill.extra);
+                        damageEnemy(enemy, p.damage * skill.extra, true, false, p.molten);
                 }
                 addFx(FxType::Ring, center, center, 200.f * sizeScale_, skill.duration, sp.color);
                 fx_.back().key = skill.fxImpact;

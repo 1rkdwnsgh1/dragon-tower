@@ -3,7 +3,7 @@
 key=steel_dragon
 name=강철룡
 role=미정
-desc=주황빛 용광로 코어와 기계식 날개를 가진 강철룡이다. 일반 스킬을 쓰면 발밑에 쇳물이 고인다.
+desc=주황빛 용광로 코어와 기계식 날개를 가진 강철룡이다. 일반 스킬에 피격된 적의 발밑에 쇳물이 고인다.
 flip=yes
 molten_deposit=yes
 

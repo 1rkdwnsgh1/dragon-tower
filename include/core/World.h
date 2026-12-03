@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -207,15 +208,24 @@ struct SteelBasicFlight {
     float firstStep = 0.f;
 };
 
+struct MoltenCast {
+    unsigned owner;
+    float damage;
+    std::vector<int> hitIds;
+};
+using MoltenCastRef = std::shared_ptr<MoltenCast>;
+
 struct FurnaceFlight {
     float firstStep;
     float remaining;
+    Species species = Species::Fire;
 };
 
 struct SteelAttackCast {
     int targetId;
     int skill = -1;
     bool startsThisStep = false;
+    MoltenCastRef molten{};
 };
 
 inline Vec2 heatBladeTorso(AnimState state) {
@@ -236,6 +246,7 @@ struct HeatBladeStorm {
     int nextPulse = 1;
     int nextVolley = 0;
     float time = 0.f;
+    MoltenCastRef molten{};
 };
 
 struct CarpetFlight {
@@ -261,6 +272,7 @@ struct CarpetCast {
     float direction;
     float time = 0.f;
     int nextShot = 0;
+    MoltenCastRef molten{};
 };
 
 struct Projectile {
@@ -281,6 +293,7 @@ struct Projectile {
     std::optional<FurnaceFlight> furnace;
     std::optional<HeatBladeFlight> heatBlade;
     std::optional<CarpetFlight> carpetBomb;
+    MoltenCastRef molten{};
 };
 
 // Standing source aligned to the standard 256px revenant cell at 126% scale.
@@ -404,6 +417,7 @@ struct BreathCast {
     bool sustained = false;
     int ticksApplied = 0;
     std::vector<int> curseChecked;
+    MoltenCastRef molten{};
 
     float tailStart() const { return sustained ? impactTime + sustainedTicks * tickInterval : endTime; }
     float length() const { return tailStart() + (duration - endTime); }
@@ -463,6 +477,8 @@ struct MoltenPool {
 struct DragonActor {
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
+    unsigned moltenOwner = 0;
+    MoltenCastRef overheatMolten{};
     bool awakened = false;
     int souls = 0;  // Current combat session only.
     std::optional<ProcessionCast> procession;
@@ -693,13 +709,15 @@ private:
     bool ultimateRequested_ = false;
     void autoFillSlots();  // 빈 칸을 해제된 액티브로 채운다(이미 든 칸은 그대로)
     bool castSkill(int i, bool aiChoice);  // i = 스킬 목록 번호
-    bool castSkillImpl(int i, bool aiChoice);
-    void addMoltenPool(Vec2 origin);
+    MoltenCastRef newMoltenCast(const SkillDef& skill);
+    void addMoltenPool(const MoltenCastRef& cast, const Enemy& target);
+    unsigned nextMoltenOwner_ = 1;
     struct MoltenContact { float activeTime = 0.f, damage = 0.f; int owner = -1; };
     MoltenContact moltenContact(const Enemy& e, float after = 0.f) const;
     void advanceMoltenDeposit(float dt);
     void clearMoltenDeposit();
-    void hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse = false);
+    void hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse = false,
+                 const MoltenCastRef& molten = {});
     void hitBreathTick(BreathCast& cast, const SkillDef& skill);
     void advanceBreath(float dt, bool combatEnded = false);
     // 2026-11-18: 타격 프레임 스킬. 타격 전에 끊기면 쿨타임의 일부를 돌려준다.
@@ -734,7 +752,8 @@ private:
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
     void resolveFurnaceGate(float dt);
-    void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false);
+    void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
+                     const MoltenCastRef& molten = {});
     void damageDragon(float raw);
     float dragonDodgeChance() const;
 
