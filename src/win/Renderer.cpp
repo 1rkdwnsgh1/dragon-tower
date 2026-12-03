@@ -1232,22 +1232,16 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         };
         const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
         const bool flyingDemon = showAura && state == AnimState::Fly && (c03 || sh.frames == 8);
-        const auto flightC03 = [&](const char* key) {
-            if (!flyingDemon || !c03) return;
-            const Sheet sheet = sprites.fxSheet(sp.key, key);
-            // Both use the Work preview origin; the runtime sprite begins at y=75 in the 256px body cell.
-            constexpr float displayH = 173.f;
-            constexpr float centerY = 75.f + displayH * .5f - 128.f;
-            drawSheetFrame(g, sheet, demonFlight::effectFrame(t), x, cyAdj + drawH * centerY / 256.f,
-                           drawH * displayH / 256.f, flip, 0.f, alpha);
-        };
+        // The new wing sprite has a different render scale. Keep the original FX scale and
+        // virtual body anchor so the two smoke and two lightning passes are unchanged.
+        const float fxDrawH = c03 ? height * demonFlight::legacyFxScale : drawH;
+        const float fxCy = c03 ? cy - (kAnchorFrac - 0.5f) * height * (demonFlight::legacyFxScale - 1.f) : cyAdj;
         const auto flightLayer = [&](const char* key, int phase, float scale, float dx, float dy, float opacity) {
-            if (!flyingDemon || c03) return;
+            if (!flyingDemon) return;
             const Sheet layer = sprites.fxSheet(sp.key, key);
             const int frame = animFrame(t + phase / 12.f, 12.f, layer.frames, true);
-            // Both overlays share the center of the flight body reference, mirrored with the body.
-            drawSheetFrame(g, layer, frame, x + (flip ? -dx : dx) * drawH,
-                           cyAdj + (48.f / 256.f + dy) * drawH, drawH * .5f * scale,
+            drawSheetFrame(g, layer, frame, x + (flip ? -dx : dx) * fxDrawH,
+                           fxCy + (48.f / 256.f + dy) * fxDrawH, fxDrawH * .5f * scale,
                            flip, 0.f, alpha * opacity);
         };
         const auto aura = [&](bool front) {
@@ -1282,7 +1276,6 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                 g.Restore(transform);
             }
         };
-        flightC03("demon_c03_rear");
         flightLayer("demon_flight_smoke", 0, 1.22f, -.03f, -.02f, .68f);
         aura(false);
         orbit(false);
@@ -1366,8 +1359,6 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         orbit(true);
         aura(true);
-        flightC03("demon_c03_front");
-        flightC03("demon_c03_lightning");
         flightLayer("demon_flight_smoke", 7, 1.15f, -.04f, .05f, .86f);
         flightLayer("demon_flight_lightning", 0, 1.20f, 0.f, 0.f, 1.f);
         flightLayer("demon_flight_lightning", 6, 1.08f, -.06f, .04f, .90f);

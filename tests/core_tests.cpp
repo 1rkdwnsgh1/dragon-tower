@@ -5117,8 +5117,6 @@ static void testDemonDragon() {
     CHECK(demonFlight::bodyFrame(.5599) == 7 && demonFlight::bodyFrame(.5601) == 8);
     CHECK(demonFlight::bodyFrame(.8799) == 9 && demonFlight::bodyFrame(.8801) == 10);
     CHECK(demonFlight::bodyFrame(1.5999) == 15 && demonFlight::bodyFrame(1.6001) == 0);
-    CHECK(demonFlight::effectFrame(1.6001) == 38 && demonFlight::effectFrame(2.) == 48);
-    CHECK(demonFlight::effectFrame(7.999) == demonFlight::fxFrames - 1 && demonFlight::effectFrame(8.) == 0);
     for (int i = 0; i < static_cast<int>(demonFlight::endsMs.size()); ++i) {
         const int start = i == 0 ? 0 : demonFlight::endsMs[static_cast<size_t>(i - 1)];
         const double middle = (start + demonFlight::endsMs[static_cast<size_t>(i)]) / 2000.0;

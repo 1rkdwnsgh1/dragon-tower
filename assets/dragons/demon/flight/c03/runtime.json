@@ -7,12 +7,5 @@
   ],
   "body_preview_base_y": 75,
   "render_scale": 1.5743348416289593,
-  "fx_cell": [
-    192,
-    130
-  ],
-  "fx_frames": 192,
-  "fx_fps": 24,
-  "fx_center_y_from_body_center_px": 33.5,
-  "note": "FX layers reconstruct preset C at 24 Hz; original APNG event timing is not baked into the body."
+  "fx": "Legacy flight/smoke.png and flight/lightning.png are retained unchanged."
 }

@@ -1,4 +1,4 @@
-"""Build Demon C03 flight layers from the approved body and C reactive preview ZIPs."""
+"""Build only the Demon C03 flight body from the approved body and integrated preview ZIPs."""
 import argparse
 from hashlib import sha256
 import io
@@ -8,14 +8,11 @@ from pathlib import Path
 from statistics import median
 from zipfile import ZipFile
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets/dragons/demon"
-CELL = 256
 PHOTO = (608, 410)
-FX_CELL = (192, 130)
-FPS = 24
 DURATIONS = [100, 60, 60, 70, 60, 70, 70, 70, 150, 170, 100, 120, 130, 120, 130, 120]
 RESAMPLE = Image.Resampling.LANCZOS
 
@@ -32,22 +29,6 @@ def decode(data, size):
     return im
 
 
-def strength(im, gain):
-    alpha = im.getchannel("A").point([round(255 * (1 - (1 - a / 255)**gain)) for a in range(256)])
-    out = im.copy()
-    out.putalpha(alpha)
-    return out
-
-
-def envelope(points, time):
-    time %= 1600
-    for (start, a), (end, b) in zip(points, points[1:]):
-        if time < end:
-            x = (time - start) / (end - start)
-            return a + (b - a) * x*x*(3 - 2*x)
-    raise ValueError(time)
-
-
 def atlas(frames, cell, columns, path):
     w, h = cell
     out = Image.new("RGBA", (w * columns, h * math.ceil(len(frames) / columns)))
@@ -61,17 +42,6 @@ def rgba_at_origin(im, size, point):
     canvas = Image.new("RGBA", size)
     canvas.alpha_composite(im, point)
     return canvas
-
-
-def transform(im, pos, alpha_gain, xscale, reaction, motion, affinity, pivot, size):
-    x, y = pos
-    spread = motion["horizontal_stretch"] * reaction * affinity
-    dx = motion["x_px"] * reaction * affinity
-    dy = motion["y_px"] * reaction * affinity
-    im = strength(im, alpha_gain)
-    im = im.resize((round(im.width * xscale * (1 + spread)), size[1]), RESAMPLE)
-    pt = (round(x + dx - (pivot - x) * spread), round(y + dy))
-    return rgba_at_origin(im, PHOTO, pt)
 
 
 def main():
@@ -110,86 +80,16 @@ def main():
         text = text[:start] + f"[anim.fly]\nfile=fly.png\nrender_scale={scale:.6f}\nfps=10\nloop=yes\nframe_w=256\n\n" + text[end:]
         config.write_text(text, encoding="utf-8")
 
-        preset_doc = json.loads(read("metadata/fx_presets.json"))
-        preset = preset_doc["presets"]["C_reactive_boost"]
-        align = json.loads(read("metadata/fx_alignment.json"))
-        timing = json.loads(read("metadata/reactive_timing.json"))
-        layers = json.loads(read("metadata/layer_order.json"))
-        assert timing["common_loop_ms"] == 8000 and (align["fx_period_ms"], align["fx_fps"]) == (2000, 12)
-        assert sha256(args.body.read_bytes()).hexdigest() == layers["archive_sha256"]["body"]
-        src = {}
-        for key in ("wide", "thin", "mid", "lightning"):
-            src[key] = []
-            names = sorted(layers["fx_source_hashes"][key])
-            assert len(names) == 24
-            for name in names:
-                data = read(name)
-                assert sha256(data).hexdigest() == layers["fx_source_hashes"][key][name]
-                src[key].append(decode(data, (887, 444)))
-        ox, oy = align["fx_absolute_origin"]
-        sx, sy = align["fx_scale"]
-        size = (round(887 * sx), round(444 * sy))
-        points = timing["envelope_points_ms"]
-        pivot = layers["pivot_fx_stretch_x"]
-        edge_base, edge_reaction = preset_doc["lightning_edge_gains"][2]
-        tracks = [[], [], []]
-        for tick in range(FPS * 8):
-            t = tick * 1000 / FPS
-            index = (tick // 2) % 24
-            smoke = {}
-            for key in ("wide", "thin", "mid"):
-                motion = timing["smoke"][key]
-                k = envelope(points, t - motion["reaction_delay_ms"])
-                base_gain, gain_step = preset[key]
-                smoke[key] = transform(src[key][index], (ox, oy), base_gain + gain_step * k, sx,
-                                       k, motion, preset["wind"], pivot, size)
-
-            front_k = envelope(points, t - timing["front_smoke_reaction_delay_ms"])
-            front_base, front_reaction = preset["front"]
-            center_y = oy + size[1] * .5
-            mid = smoke["mid"]
-            a = mid.getchannel("A")
-            front, back = bytearray(), bytearray()
-            data = a.tobytes()
-            for y in range(PHOTO[1]):
-                weight = max(0, min(1, front_base + front_reaction * front_k +
-                                    (y - center_y) * layers["mid_vertical_weight_slope_per_pixel"]))
-                for total in data[y*PHOTO[0]:(y+1)*PHOTO[0]]:
-                    f = round(total * weight)
-                    front.append(f)
-                    back.append(round((total - f) * 255 / (255 - f)) if f < 255 else 0)
-            front_im, back_im = mid.copy(), mid.copy()
-            front_im.putalpha(Image.frombytes("L", PHOTO, bytes(front)))
-            back_im.putalpha(Image.frombytes("L", PHOTO, bytes(back)))
-            rear = smoke["wide"]
-            rear.alpha_composite(back_im)
-            rear.alpha_composite(smoke["thin"])
-
-            k = envelope(points, t - timing["lightning_delay_ms"])
-            gain, peak = preset["bolt"]
-            bolt = strength(src["lightning"][index].resize(size, RESAMPLE), gain + peak * k)
-            edge = Image.new("RGBA", size, (121, 12, 34, 0))
-            # Preserve the original black centers and enhance only the two-pixel rim.
-            kernel = 2 * preset_doc["lightning_rim_radius_px"] + 1
-            edge.putalpha(bolt.getchannel("A").filter(ImageFilter.MaxFilter(kernel)).point(
-                lambda a: round(a * (edge_base + edge_reaction * k))))
-            edge.alpha_composite(bolt)
-            bolt = rgba_at_origin(edge, PHOTO, (ox, oy))
-            for dst, im in zip(tracks, (rear, front_im, bolt)):
-                dst.append(ImageOps.mirror(im).resize(FX_CELL, RESAMPLE))
-
         folder = OUT / "flight/c03"
         folder.mkdir(exist_ok=True)
-        for name, frames in zip(("rear", "front", "lightning"), tracks):
-            atlas(frames, FX_CELL, 8, folder / f"{name}.png")
-        for name in ("body_animation", "fx_alignment", "fx_presets", "layer_order", "reactive_timing"):
-            (folder / f"{name}.json").write_bytes(read(f"metadata/{name}.json"))
-        record = {"body_archive_sha256": sha256(args.body.read_bytes()).hexdigest(),
+        manifest = json.loads(read("metadata/layer_order.json"))
+        body_hash = sha256(args.body.read_bytes()).hexdigest()
+        assert body_hash == manifest["archive_sha256"]["body"]
+        (folder / "body_animation.json").write_bytes(read("metadata/body_animation.json"))
+        record = {"body_archive_sha256": body_hash,
                   "preview_archive_sha256": sha256(args.integration.read_bytes()).hexdigest(),
                   "body_cell": [256, 256], "body_preview_base_y": top, "render_scale": scale,
-                  "fx_cell": list(FX_CELL), "fx_frames": FPS * 8, "fx_fps": FPS,
-                  "fx_center_y_from_body_center_px": top + 173/2 - 128,
-                  "note": "FX layers reconstruct preset C at 24 Hz; original APNG event timing is not baked into the body."}
+                  "fx": "Legacy flight/smoke.png and flight/lightning.png are retained unchanged."}
         (folder / "runtime.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(record))
 
