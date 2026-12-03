@@ -346,7 +346,16 @@ struct DotZone {
     std::optional<BloodsealZone> bloodseal;
 };
 
-enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink };
+struct DemonRecallAnchor {
+    int skill = -1;
+    Vec2 origin;
+    float elapsed = 0.f;
+    float duration = 0.f;
+    float scale = 1.f;
+    bool manual = true;
+};
+
+enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink, RecallTransit };
 
 // v1.6: 효과는 발동 → 지속 → 잔류 세 단계를 지난다.
 // 도형으로 그리던 기존 효과도 같은 세 단계를 가진다(전체 길이는 그대로, 비율로 나눈다).
@@ -577,6 +586,7 @@ struct DragonActor {
     // 지금 재생 중인 스킬 전용 본체 모션의 스킬 번호. -1이면 공용 attack 시트를 쓴다.
     int skillMotion = -1;
     std::optional<BreathCast> breath;
+    std::optional<DemonRecallAnchor> recallAnchor;
     std::optional<SkillCast> skillCast;  // 2026-11-18: 타격 프레임 스킬 진행 중
     float dodgeCd = 0.f;
     float dashTime = 0.f;
@@ -792,7 +802,7 @@ private:
     bool updateEnemy(Enemy& e, float dt);   // true 면 enemies_ 가 바뀌었으니 이번 프레임은 멈춘다
     bool ultimateRequested_ = false;
     void autoFillSlots();  // 빈 칸을 해제된 액티브로 채운다(이미 든 칸은 그대로)
-    bool castSkill(int i, bool aiChoice);  // i = 스킬 목록 번호
+    bool castSkill(int i, bool aiChoice, Vec2 moveInput = {});  // i = 스킬 목록 번호
     MoltenCastRef newMoltenCast(const SkillDef& skill);
     void addMoltenPool(const MoltenCastRef& cast, const Enemy& target);
     unsigned nextMoltenOwner_ = 1;

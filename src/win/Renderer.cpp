@@ -4,6 +4,7 @@
 #include "DemonSkyRiftArt.h"
 #include "DemonTwinShearArt.h"
 #include "DemonBackdraftArt.h"
+#include "core/DemonRecall.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -2887,9 +2888,87 @@ static void drawRiftboltLink(Graphics& g, const Fx& f) {
         fillCircle(g, f.b.x, f.b.y, f.radius * (1.0f - q), Color(opacity(220.f * (1.f - 2.f * q)), 255, 109, 65));
 }
 
+static void drawRecallGate(Graphics& g, Vec2 center, float height, float open,
+                           float opacity, float angle, bool active) {
+    using Gdiplus::PointF;
+    const float h = height * .49f;
+    const float w = height * (.055f + .16f * open);
+    const auto alpha = [&](float a) { return static_cast<BYTE>(std::clamp(a * opacity, 0.f, 255.f)); };
+    const PointF rim[] = {
+        {center.x + w * .10f, center.y - h}, {center.x + w * .76f, center.y - h * .68f},
+        {center.x + w, center.y - h * .24f}, {center.x + w * .76f, center.y + h * .59f},
+        {center.x, center.y + h}, {center.x - w * .74f, center.y + h * .66f},
+        {center.x - w, center.y + h * .12f}, {center.x - w * .67f, center.y - h * .60f}
+    };
+    SolidBrush depth(Color(alpha(230.f), 90, 16, 14));
+    g.FillPolygon(&depth, rim, 8);
+    const PointF fold[] = {
+        {center.x + w * .1f, center.y - h * .96f}, {center.x + w * .43f, center.y - h * .41f},
+        {center.x + w * .20f, center.y + h * .56f}, {center.x, center.y + h * .96f},
+        {center.x - w * .72f, center.y + h * .65f}, {center.x - w * .93f, center.y + h * .12f},
+        {center.x - w * .63f, center.y - h * .58f}
+    };
+    SolidBrush abyss(Color(alpha(235.f), 19, 15, 19));
+    g.FillPolygon(&abyss, fold, 7);
+    Pen outline(Color(alpha(active ? 255.f : 213.f), 226, 41, 26), std::max(1.f, height * .027f));
+    outline.SetLineJoin(LineJoinBevel);
+    g.DrawPolygon(&outline, rim, 8);
+    Pen stripe(Color(alpha(205.f), 247, 56, 31), std::max(1.f, height * .017f));
+    for (int i = 0; i < 5; ++i) {
+        const float phase = angle + static_cast<float>(i) * 1.256637f;
+        const float x = center.x + std::cos(phase) * w * 1.38f;
+        const float y = center.y + std::sin(phase) * h * .80f;
+        const float d = (i % 2 == 0 ? 1.f : -1.f) * height * .067f;
+        g.DrawLine(&stripe, x, y, x + d, y - d * .7f);
+    }
+}
+
+static void drawRecallTransit(Graphics& g, const Fx& fx) {
+    const float q = std::clamp(fx.t / fx.duration, 0.f, 1.f);
+    const float open = std::clamp(q * 7.f + .2f, 0.f, 1.f) *
+                       (1.f - std::clamp((q - .53f) / .47f, 0.f, 1.f));
+    const float a = std::clamp(1.f - q * q, 0.f, 1.f);
+    const Vec2 aPos = fx.a - Vec2{0.f, fx.radius * .14f};
+    const Vec2 bPos = fx.b - Vec2{0.f, fx.radius * .14f};
+    const Vec2 aim = (fx.b - fx.a).normalized();
+    const Vec2 normal{-aim.y, aim.x};
+    const float phase = q * 9.f;
+    // Short tapering strokes indicate a route, not a hitbox or beam.
+    for (int i = 0; i < 7; ++i) {
+        const float u = .09f + i * .125f;
+        const Vec2 base = aPos + (bPos - aPos) * u;
+        const float decay = 1.f - std::clamp(q * 1.35f - u * .28f, 0.f, 1.f);
+        const Vec2 o = normal * (std::sin(i * 1.8f + phase) * fx.radius * .054f);
+        const Vec2 wing = aim * (fx.radius * (.045f + .065f * decay));
+        Pen mist(Color(static_cast<BYTE>(150.f * decay), 67, 55, 59), std::max(1.f, fx.radius * .033f));
+        Pen trace(Color(static_cast<BYTE>(216.f * decay), 208, 31, 21), std::max(1.f, fx.radius * .015f));
+        g.DrawLine(&mist, base.x + o.x - wing.x, base.y + o.y - wing.y,
+                   base.x + o.x + wing.x, base.y + o.y + wing.y);
+        g.DrawLine(&trace, base.x - wing.x, base.y - wing.y, base.x + wing.x, base.y + wing.y);
+    }
+    drawRecallGate(g, aPos, fx.radius, open, a * .83f, phase, false);
+    drawRecallGate(g, bPos, fx.radius, open, a, -phase, true);
+}
+
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront) {
     // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
+    if (!inFront) {
+        const auto drawAnchor = [&](const DragonActor& caster) {
+            if (!caster.alive || !caster.recallAnchor || !caster.recallAnchor->manual) return;
+            const auto& portal = *caster.recallAnchor;
+            const float progress = std::clamp(portal.elapsed / portal.duration, 0.f, 1.f);
+            const float grow = std::clamp((portal.elapsed - .13f) * 8.f, 0.f, 1.f);
+            const float shrink = std::clamp((portal.duration - portal.elapsed) * 3.f, 0.f, 1.f);
+            if (grow <= 0.f || shrink <= 0.f) return;
+            const float height = 65.f * portal.scale;
+            drawRecallGate(g, portal.origin - Vec2{0.f, height * .12f}, height,
+                           grow * shrink * .55f, grow * shrink * (.85f - .27f * progress),
+                           portal.elapsed * 3.3f, portal.elapsed >= demonRecall::armTime);
+        };
+        drawAnchor(w.dragon());
+        for (const auto& member : w.party()) drawAnchor(member.actor);
+    }
     const auto drawGate = [&](const DragonActor& dragon) {
         if (!dragon.alive || !dragon.furnaceGate) return;
         const auto& cast = *dragon.furnaceGate;
@@ -3022,6 +3101,9 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 strokeCircle(g, f.a.x, f.a.y, r, col(f.color, fade), 4.f * fade + 1.f);
                 break;
             }
+            case FxType::RecallTransit:
+                drawRecallTransit(g, f);
+                break;
             case FxType::RiftboltLink:
                 drawRiftboltLink(g, f);
                 break;
@@ -3168,7 +3250,14 @@ void Renderer::drawSkillBox(Graphics& g, const Sprites& sprites, const SpeciesDe
              0xFF8A8FA0, 1, true);
     }
     // 패시브는 대기시간이 없다. 액티브만 남은 시간을 덮어 그린다.
-    if (unlocked && !passive && skillIndex < static_cast<int>(d.skillCd.size())) {
+    const bool canRecall = d.recallAnchor && d.recallAnchor->skill == skillIndex && d.recallAnchor->manual;
+    if (canRecall) {
+        const float remain = (d.recallAnchor->duration - d.recallAnchor->elapsed) / d.recallAnchor->duration;
+        fillRound(g, RectF(b.X + 3.f, b.Y + b.Height - 5.f, (b.Width - 6.f) * remain, 3.f),
+                  1.f, Color(255, 235, 49, 28));
+        text(g, "귀환", b.X + b.Width * .5f, b.Y + 1.f, 10.f, 0xFFFF7C62, 1, true, true);
+    }
+    if (!canRecall && unlocked && !passive && skillIndex < static_cast<int>(d.skillCd.size())) {
         float cd = d.skillCd[static_cast<size_t>(skillIndex)];
         if (cd > 0.f && s.cooldown > 0.f) {
             float ratio = std::min(1.f, cd / s.cooldown);

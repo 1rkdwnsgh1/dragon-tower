@@ -5643,11 +5643,111 @@ static void testDemonTwinShear(Species demon) {
 
 #include "demon_backdraft_tests.inc"
 
+static void testDemonRecall(Species demon) {
+    const auto& def = speciesDef(demon);
+    CHECK(def.skills.size() >= 7);
+    if (def.skills.size() < 7) return;
+    const auto& skill = def.skills[6];
+    CHECK(skill.demonRecall && skill.kind == SkillKind::Dash && skill.unlockLevel == 13);
+    const Vec2 start{520.f, 400.f};
+    auto setup = [&](World& w, Vec2 location = {520.f, 400.f}, int level = 13, float scale = 1.f) {
+        w.setBounds(kDesk);
+        w.setSizeScale(scale);
+        w.setupDragon(demon, level, 0.f, location);
+        w.setSlots({6, -1, -1, -1});
+        w.dragon().facing = {1.f, 0.f};
+        w.dragon().basicCd = 1000.f;
+    };
+    auto tap = [](World& w, Vec2 dir = {}, float dt = 0.f, CombatMode mode = CombatMode::Direct) {
+        PlayerInput in;
+        in.skill[0] = true;
+        in.moveX = dir.x;
+        in.moveY = dir.y;
+        w.updateCombat(dt, mode, in);
+    };
+    auto tick = [](World& w, float dt) { w.updateCombat(dt, CombatMode::Direct, {}); };
+    World w;
+    setup(w);
+    auto& nearby = w.spawnEnemy(defaultMelee(), 1, {600.f, 460.f}, false);
+    nearby.hp = nearby.maxHp = 1000.f;
+    nearby.stun = 1000.f;
+    tap(w);
+    CHECK(w.dragon().recallAnchor && distance(w.dragon().recallAnchor->origin, start) < .01f);
+    CHECK(distance(w.dragon().pos, {start.x + skill.range, start.y}) < .01f);
+    CHECK(w.dragon().invuln == 0.f && w.dragon().dashTime == 0.f);
+    CHECK(w.enemies().front().hp == 1000.f);
+    CHECK(!w.fx().empty() && w.fx().back().type == FxType::RecallTransit);
+    CHECK(!w.skillReady(6));
+    tap(w, {}, .15f);
+    CHECK(w.dragon().recallAnchor && distance(w.dragon().pos, start) > 100.f);
+    tap(w, {}, .015f);
+    CHECK(!w.dragon().recallAnchor && distance(w.dragon().pos, start) < .01f);
+    CHECK(w.dragon().invuln == 0.f && w.enemies().front().hp == 1000.f);
+    const size_t transits = w.fx().size();
+    tap(w);
+    CHECK(w.fx().size() == transits && !w.skillReady(6));
+
+    World vertical;
+    setup(vertical, start, 13, 1.5f);
+    tap(vertical, {0.f, -1.f});
+    CHECK(distance(vertical.dragon().pos, {start.x, start.y - skill.range * 1.5f}) < .01f);
+    const Vec2 elsewhere = vertical.dragon().pos;
+    tick(vertical, skill.duration + .01f);
+    tap(vertical);
+    CHECK(!vertical.dragon().recallAnchor && distance(vertical.dragon().pos, elsewhere) < .01f);
+
+    World edge;
+    setup(edge, {cfg::kDragonRadius, start.y});
+    tap(edge, {-1.f, 0.f});
+    CHECK(!edge.dragon().recallAnchor && edge.skillReady(6));
+    CHECK(distance(edge.dragon().pos, {cfg::kDragonRadius, start.y}) < .01f);
+
+    World locked;
+    setup(locked, start, 12);
+    tap(locked);
+    CHECK(!locked.dragon().recallAnchor && distance(locked.dragon().pos, start) < .01f);
+
+    World blocked;
+    setup(blocked);
+    auto& body = blocked.spawnEnemy(defaultMelee(), 1, {start.x + skill.range, start.y}, false);
+    body.hp = body.maxHp = 1000.f;
+    body.stun = 1000.f;
+    tap(blocked);
+    CHECK(blocked.dragon().recallAnchor && blocked.dragon().pos.x < start.x + skill.range);
+    CHECK(blocked.enemies().front().hp == 1000.f);
+    blocked.updateFx(0.f, true);
+    CHECK(!blocked.dragon().recallAnchor);
+    const Vec2 afterEnd = blocked.dragon().pos;
+    tap(blocked);
+    CHECK(distance(blocked.dragon().pos, afterEnd) < .01f);
+
+    World manualSkill;
+    setup(manualSkill);
+    manualSkill.spawnEnemy(defaultMelee(), 1, {760.f, 570.f}, false).stun = 1000.f;
+    tap(manualSkill, {-1.f, 0.f}, 0.f, CombatMode::SkillManual);
+    CHECK(manualSkill.dragon().recallAnchor && manualSkill.dragon().pos.x < start.x);
+    tap(manualSkill, {}, .18f, CombatMode::SkillManual);
+    CHECK(!manualSkill.dragon().recallAnchor && distance(manualSkill.dragon().pos, start) < .01f);
+
+    World autoFight;
+    setup(autoFight);
+    auto& threat = autoFight.spawnEnemy(defaultMelee(), 1, {start.x + 60.f, start.y}, false);
+    threat.hp = threat.maxHp = 1000.f;
+    threat.stun = 1000.f;
+    autoFight.updateCombat(0.f, CombatMode::Auto, {});
+    CHECK(autoFight.dragon().recallAnchor && !autoFight.dragon().recallAnchor->manual &&
+          autoFight.dragon().pos.x < start.x);
+    const Vec2 retreat = autoFight.dragon().pos;
+    tap(autoFight, {}, .18f);
+    CHECK(autoFight.dragon().recallAnchor && distance(autoFight.dragon().pos, retreat) < .01f);
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
     CHECK(registered);
     if (!registered) return;
+    testDemonRecall(demon);
     testDemonRiftLash(demon);
     testDemonBlackwind(demon);
     testDemonRiftbolt(demon);
@@ -5656,7 +5756,7 @@ static void testDemonDragon() {
     testDemonTwinShear(demon);
     testDemonBackdraft(demon);
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() >= 5 && !def.idleBob && def.selectionPortrait && def.demonAura);
+    CHECK(def.name == "악마룡" && def.skills.size() >= 7 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];

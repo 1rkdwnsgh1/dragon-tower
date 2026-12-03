@@ -4,6 +4,7 @@
 #include "core/DemonBloodseal.h"
 #include "core/DemonSkyRift.h"
 #include "core/DemonTwinShear.h"
+#include "core/DemonRecall.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -239,6 +240,8 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    dragon_.recallAnchor.reset();
+    for (auto& member : party_) member.actor.recallAnchor.reset();
     dragon_.riftLash.reset();
     for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
@@ -870,7 +873,7 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
     return dx * dx + dy * dy <= reach * reach;
 }
 
-bool World::castSkill(int i, bool aiChoice) {
+bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
     DragonActor& d = dragon_;
     if (d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
@@ -916,6 +919,63 @@ bool World::castSkill(int i, bool aiChoice) {
         if (aiChoice) return false;  // 자동 선택은 변신을 해제하지 않는다.
         d.awakened = false;
         addText("각성 해제", d.pos - Vec2{0.f, 78.f}, sp.color, 15.f, 0.9f);
+        return true;
+    }
+    if (s.demonRecall) {
+        if (sp.key != "demon" || !d.alive || d.held || d.flying || d.dashTime > 0.f ||
+            (d.riftLash && !d.riftLash->hit) || s.ultimate) return false;
+        const Vec2 start = d.pos;
+        Vec2 landing;
+        if (d.recallAnchor) {
+            const auto& anchor = *d.recallAnchor;
+            if (aiChoice || !anchor.manual || anchor.skill != i ||
+                anchor.elapsed + 1e-6f < demonRecall::armTime || anchor.elapsed >= anchor.duration)
+                return false;
+            landing = bounds_.clampPoint(anchor.origin, cfg::kDragonRadius);
+            d.recallAnchor.reset();
+        } else {
+            if (d.skillCd[static_cast<size_t>(i)] > 0.f || s.range <= 0.f ||
+                s.duration <= demonRecall::armTime) return false;
+            Vec2 dir = moveInput;
+            if (aiChoice) {
+                const Enemy* threat = nearestEnemy(start, demonRecall::autoThreatRadius * sizeScale_);
+                if (!threat) return false;
+                dir = start - threat->pos;
+            }
+            if (dir.length() < .01f) dir = d.facing;
+            if (dir.length() < .01f) dir = {1.f, 0.f};
+            dir = dir.normalized();
+            const float range = s.range * (s.scaleWithSize ? sizeScale_ : 1.f);
+            const float minimum = demonRecall::minimumTravel * sizeScale_;
+            bool viable = false;
+            // Shrink travel rather than land directly inside a solid enemy body.
+            // No attack invulnerability is granted on either route.
+            for (float fraction : {1.f, .8f, .6f, .4f, .2f}) {
+                const Vec2 probe = bounds_.clampPoint(start + dir * (range * fraction), cfg::kDragonRadius);
+                if (distance(start, probe) < minimum) break;
+                const bool occupied = std::any_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
+                    return enemy.alive && !enemy.hopping() && distance(enemy.pos, probe) <
+                        scaledBody(enemy.radius, sizeScale_) + cfg::kDragonRadius;
+                });
+                if (!occupied) {
+                    landing = probe;
+                    viable = true;
+                    break;
+                }
+            }
+            if (!viable) return false;
+            d.recallAnchor = DemonRecallAnchor{i, start, 0.f, s.duration, sizeScale_, !aiChoice};
+            d.skillCd[static_cast<size_t>(i)] = s.cooldown;
+        }
+        d.pos = landing;
+        d.moving = false;
+        if (std::fabs(landing.x - start.x) > .01f)
+            d.facing = {landing.x < start.x ? -1.f : 1.f, 0.f};
+        d.skillMotion = -1;
+        d.animTime = 0.f;
+        setDragonAnim(AnimState::Attack, demonRecall::armTime);
+        const float portalHeight = 88.f * sizeScale_;
+        addFx(FxType::RecallTransit, start, landing, portalHeight, demonRecall::transitLife, 0xFFD4291D);
         return true;
     }
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return false;
@@ -2738,6 +2798,11 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     // 전투 중에는 자동 행동(날기)을 쓰지 않는다. 적이 없어 wander가 돌면 그 안에서 다시 켜진다.
     d.flying = d.carpetCast.has_value();
     const bool carpetAlreadyActive = d.carpetCast.has_value();
+    if (d.recallAnchor) {
+        d.recallAnchor->elapsed += std::max(0.f, dt);
+        if (!d.alive || d.held || d.recallAnchor->elapsed + 1e-6f >= d.recallAnchor->duration)
+            d.recallAnchor.reset();
+    }
     // 타이머
     d.basicCd = std::max(0.f, d.basicCd - dt);
     const float cdStep = dt * (d.swiftTime > 0.f ? cfg::kSwiftCdMul : 1.f);  // T6 신속의 물약
@@ -2820,7 +2885,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
                     addText("빈 칸", d.pos - Vec2{0.f, 60.f}, 0xFFCCCCCC, 14.f, 0.6f);
                     continue;
                 }
-                castSkill(i, false);
+                castSkill(i, false, Vec2{in.moveX, in.moveY});
             }
         }
         if (!d.procession) basicAttack(dt);
@@ -3177,6 +3242,8 @@ void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
         skyRifts_.clear();
         twinShears_.clear();
+        dragon_.recallAnchor.reset();
+        for (auto& member : party_) member.actor.recallAnchor.reset();
         advanceRiftLash(dt, true);
         for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
             if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;

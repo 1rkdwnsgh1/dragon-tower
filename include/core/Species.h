@@ -143,6 +143,7 @@ struct SkillDef {
     bool demonBloodseal = false;
     bool demonSkyRift = false;
     bool demonTwinShear = false;
+    bool demonRecall = false;
     bool coreOverheat = false;
     bool carpetBombardment = false;
     bool heatBladeStorm = false;
