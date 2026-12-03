@@ -1,5 +1,6 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
+#include "core/DemonBloodseal.h"
 #include "Platform.h"
 #include "Renderer.h"
 #include "core/TowerData.h"
@@ -321,9 +322,10 @@ void PreviewWindow::reset() {
     const float aim = captureAim_ * kPi / 180.f;
     target_ = origin + Vec2{direction * std::cos(aim), -std::sin(aim)} * distance;
     // 고정 표적에 생존과 무행동만 설정하고 스킬 발동은 게임의 수동 입력 경로를 쓴다.
-    if (sk->demonBlackwind) {
+    if (sk->demonBlackwind || sk->demonBloodseal) {
         const float rx = world_.skillRadius(*sk);
-        const float ry = rx * demonBlackwind::radiusY / demonBlackwind::radiusX;
+        const float ry = rx * (sk->demonBloodseal ? demonBloodseal::depthRatio :
+                              demonBlackwind::radiusY / demonBlackwind::radiusX);
         const float center = origin.x + direction * std::clamp(165.f * captureScale_, 125.f, 230.f);
         for (int i = 0; i < 3; ++i) {
             constexpr float dx[] = {0.f, .53f, 1.24f}, dy[] = {0.f, .33f, .08f};
@@ -672,8 +674,8 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         // Keep the framing fixed across directions, layers and frames at each size.
         const float extraRoom = std::clamp((scale - 1.f) / 2.f, 0.f, 1.f);
         const SkillDef* sk = enemy ? nullptr : skill();
-        const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->usesFurnaceBreath());
-        const float camera = sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt) ? .94f / std::max(1.f, scale)
+        const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath());
+        const float camera = sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal) ? .94f / std::max(1.f, scale)
             : longBreath ? .48f / std::max(1.f, scale)
             : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
         canvas.TranslateTransform(width * 0.5f, height * (longBreath ? 0.5f : 0.65f - 0.10f * extraRoom));
@@ -682,7 +684,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
-                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->usesFurnaceBreath())),
+                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit);
     }
     CLSID png{};
@@ -803,7 +805,7 @@ void PreviewWindow::paint() {
             if (!folder_.empty()) {
                 constexpr float zoom[] = {0.5f, 1.f, 1.5f, 2.f, 3.f};
                 const SkillDef* sk = skill();
-                const float framing = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->usesFurnaceBreath()) ? 0.60f : 1.f;
+                const float framing = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath()) ? 0.60f : 1.f;
                 const float scale = std::min(width / kWorldWidth, height / kWorldHeight) *
                                     zoom[std::clamp(selected(Zoom), 0, 4)] * framing;
                 canvas.TranslateTransform(width * 0.5f, height * 0.5f);
@@ -814,14 +816,14 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->usesFurnaceBreath())));
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath())));
             }
         }
         Graphics screen(dc);

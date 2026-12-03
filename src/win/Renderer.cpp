@@ -7,6 +7,7 @@
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
 #include "Renderer.h"
+#include "DemonBloodsealArt.h"
 #include "core/DemonFlight.h"
 
 #include <algorithm>
@@ -1811,7 +1812,9 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     };
     const bool blackwind = hasBlackwind(w.dragon()) ||
         std::any_of(w.party().begin(), w.party().end(), [&](const PartyMember& m) { return hasBlackwind(m.actor); });
-    const bool deferHealth = layeredFlames || cleaveImpact || blackwind;
+    const bool bloodseal = std::any_of(w.dots().begin(), w.dots().end(),
+                                      [](const DotZone& zone) { return zone.bloodseal.has_value(); });
+    const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal;
     if (deferHealth) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
     drawBlackwind(g, w, sprites, cs, false);
@@ -1827,6 +1830,9 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, true);
     drawBlackwind(g, w, sprites, cs, true);
+    if (bloodseal) {
+        for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
+    }
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
 
@@ -2181,6 +2187,10 @@ void Renderer::drawDotZones(Graphics& g, const World& w, const Sprites& sprites,
     const uint32_t spColor = species.color;
     // 지속 피해 장판
     for (const DotZone& z : w.dots()) {
+        if (z.bloodseal) {
+            bloodsealArt::ground(g, z);
+            continue;
+        }
         if (z.soulfireCastId) continue;
         if (z.spriteSkill >= 0 && z.spriteSkill < static_cast<int>(species.skills.size())) {
             const SkillDef& skill = species.skills[static_cast<size_t>(z.spriteSkill)];
@@ -2424,6 +2434,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
     }
     if (effects) {
         drawBlackwind(g, w, sprites, charScale, true);
+        for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
         drawRiftLash(g, w, sprites, charScale, true);
     }
     const bool steelMotionFx = species.key == "steel_dragon" &&

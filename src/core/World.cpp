@@ -1,6 +1,7 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
+#include "core/DemonBloodseal.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -1143,6 +1144,20 @@ bool World::castSkill(int i, bool aiChoice) {
         }
         case SkillKind::Zone: {
             Enemy* t = nearestEnemy(d.pos, skillRange(s));
+            if (s.demonBloodseal) {
+                if (sp.key != "demon" || !t || d.held || d.flying || d.dashTime > 0.f ||
+                    (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
+                DotZone z;
+                z.pos = furnaceFoot(*t);
+                z.radius = skillRadius(s);
+                z.duration = z.remaining = demonBloodseal::duration;
+                z.bloodseal = BloodsealZone{d.attack() * s.power, 0, {},
+                    d.pos + Vec2{0.f, cfg::kDragonRadius}};
+                dots_.push_back(std::move(z));
+                if (t->pos.x != d.pos.x) d.facing = {t->pos.x < d.pos.x ? -1.f : 1.f, 0.f};
+                d.animTime = 0.f;
+                break;
+            }
             if (s.demonBlackwind) {
                 if (sp.key != "demon" || !t || d.held || d.flying || d.dashTime > 0.f ||
                     (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
@@ -2904,6 +2919,26 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     // 지속 피해 장판
     std::vector<std::pair<const DotZone*, float>> trail;
     for (DotZone& z : dots_) {
+        if (z.bloodseal) {
+            auto& seal = *z.bloodseal;
+            z.remaining = std::max(0.f, z.remaining - dt);
+            if (z.remaining < 1.e-6f) z.remaining = 0.f;
+            const float age = z.duration - z.remaining;
+            while (seal.nextPulse < demonBloodseal::pulses.size() &&
+                   age + 1.e-6f >= demonBloodseal::pulses[seal.nextPulse]) {
+                ++seal.nextPulse;
+                seal.hits.clear();
+                // A pulse uses current foot positions, never the original target list.
+                for (Enemy& e : enemies_) {
+                    if (!e.alive || e.hopping()) continue;
+                    const Vec2 foot = furnaceFoot(e);
+                    if (!demonBloodseal::inside(foot.x - z.pos.x, foot.y - z.pos.y, z.radius)) continue;
+                    seal.hits.push_back(foot);
+                    damageEnemy(e, seal.pulseDamage);
+                }
+            }
+            continue;
+        }
         float damageDt = dt;
         if (z.soulfireCastId) {
             if (!d.alive) {
@@ -3015,7 +3050,7 @@ void World::updateFx(float dt, bool combatEnded) {
             [](const Projectile& projectile) { return projectile.boneShot.has_value() || projectile.steelBasic.has_value() || projectile.furnace.has_value() || projectile.heatBlade.has_value(); }), projectiles_.end());
         for (Enemy& enemy : enemies_) enemy.soulfireHit = {};
         cancelProcession();
-        dots_.erase(std::remove_if(dots_.begin(), dots_.end(), [](const DotZone& z) { return z.soulfireCastId != 0; }),
+        dots_.erase(std::remove_if(dots_.begin(), dots_.end(), [](const DotZone& z) { return z.soulfireCastId != 0 || z.bloodseal.has_value(); }),
                     dots_.end());
     }
     if (combatEnded && dragon_.breath) {

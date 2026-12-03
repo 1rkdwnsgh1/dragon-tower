@@ -1,5 +1,6 @@
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
+#include "core/DemonBloodseal.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
@@ -5372,6 +5373,103 @@ static void testDemonRiftbolt(Species demon) {
     CHECK(!locked.dragon().skillCast && !locked.skillReady(2));
 }
 
+static void testDemonBloodseal(Species demon) {
+    const auto& skill = speciesDef(demon).skills[1];
+    CHECK(skill.demonBloodseal && skill.kind == SkillKind::Zone && skill.unlockLevel == 3);
+    const auto setup = [&](World& w, int level = 3, float scale = 1.f) {
+        w.setBounds(kDesk);
+        w.setSizeScale(scale);
+        w.setupDragon(demon, level, 0.f, {520.f, 400.f});
+        w.setSlots({1, -1, -1, -1});
+        w.dragon().basicCd = 999.f;
+    };
+    const auto add = [](World& w, Vec2 foot) {
+        auto& enemy = w.spawnEnemy(defaultMelee(), 1, foot, false);
+        enemy.radius = 5.f;  // Keep the dummy geometry independent of enemy separation.
+        enemy.pos.y -= enemy.radius;
+        enemy.maxHp = enemy.hp = 1000.f;
+        enemy.def = 0.f;
+        enemy.stun = 99.f;
+        return enemy.id;
+    };
+    PlayerInput cast;
+    cast.skill[0] = true;
+    const auto tick = [](World& w, float dt, PlayerInput input = {}) {
+        w.updateCombat(dt, CombatMode::Direct, input);
+    };
+    const Vec2 center{690.f, 415.f};
+    for (float scale : {.5f, 1.f, 1.5f}) {
+        World w;
+        setup(w, 3, scale);
+        const float rx = skill.radius * scale;
+        const float ry = rx * demonBloodseal::depthRatio;
+        const int nearest = add(w, center);
+        const int enters = add(w, center + Vec2{rx * 1.01f, 0.f});
+        const int outside = add(w, center + Vec2{rx * .48f, ry * 1.01f});
+        const auto at = [&](int id) -> Enemy& {
+            return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(),
+                                 [&](const Enemy& e) { return e.id == id; });
+        };
+        tick(w, 0.f, cast);
+        CHECK(w.dots().size() == 1);
+        if (w.dots().size() != 1) continue;
+        const auto& seal = w.dots().front();
+        CHECK(seal.bloodseal.has_value());
+        if (!seal.bloodseal) continue;
+        CHECK(distance(seal.pos, center) < .01f && std::fabs(seal.radius - rx) < .01f);
+        CHECK(!w.dragon().skillCast && !w.skillReady(1));
+        const float damage = mitigate(w.dragon().attack() * skill.power, 0.f);
+        tick(w, .449f);
+        CHECK(seal.bloodseal->nextPulse == 0 && at(nearest).hp == 1000.f);
+        tick(w, .001f);
+        CHECK(seal.bloodseal->nextPulse == 1 && seal.bloodseal->hits.size() == 1);
+        CHECK(std::fabs(at(nearest).hp - (1000.f - damage)) < .01f);
+        at(nearest).pos.x = center.x - rx * 1.5f;
+        at(enters).pos.x = center.x + rx * .95f;
+        tick(w, .749f);
+        CHECK(at(enters).hp == 1000.f);
+        tick(w, .001f);
+        CHECK(seal.bloodseal->nextPulse == 2 && seal.bloodseal->hits.size() == 1);
+        CHECK(distance(seal.pos, center) < .01f);
+        CHECK(std::fabs(at(nearest).hp - (1000.f - damage)) < .01f);
+        CHECK(std::fabs(at(enters).hp - (1000.f - damage)) < .01f);
+        tick(w, .75f);
+        CHECK(seal.bloodseal->nextPulse == 3 && at(outside).hp == 1000.f);
+        CHECK(std::fabs(at(enters).hp - (1000.f - 2.f * damage)) < .01f);
+        tick(w, .37f);
+        CHECK(w.dots().empty() && std::fabs(at(enters).hp - (1000.f - 2.f * damage)) < .01f);
+    }
+
+    World noTarget;
+    setup(noTarget);
+    tick(noTarget, 0.f, cast);
+    CHECK(noTarget.dots().empty() && noTarget.skillReady(1));
+
+    World locked;
+    setup(locked, 2);
+    add(locked, center);
+    tick(locked, 0.f, cast);
+    CHECK(locked.dots().empty());
+
+    World teardown;
+    setup(teardown);
+    add(teardown, center);
+    tick(teardown, 0.f, cast);
+    CHECK(!teardown.dots().empty());
+    teardown.updateFx(.1f, true);
+    CHECK(teardown.dots().empty() && teardown.enemies().front().hp == 1000.f);
+
+    World coarse;
+    setup(coarse);
+    add(coarse, center);
+    tick(coarse, 0.f, cast);
+    tick(coarse, 2.0f);
+    const float total = 3.f * mitigate(coarse.dragon().attack() * skill.power, 0.f);
+    CHECK(std::fabs(coarse.enemies().front().hp - (1000.f - total)) < .01f);
+    CHECK(coarse.dots().size() == 1 &&
+          coarse.dots().front().bloodseal->nextPulse == demonBloodseal::pulses.size());
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5380,6 +5478,7 @@ static void testDemonDragon() {
     testDemonRiftLash(demon);
     testDemonBlackwind(demon);
     testDemonRiftbolt(demon);
+    testDemonBloodseal(demon);
     const auto& def = speciesDef(demon);
     CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];

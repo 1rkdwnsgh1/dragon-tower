@@ -323,6 +323,13 @@ struct SoulfireFlame {
     bool flip = false;
 };
 
+struct BloodsealZone {
+    float pulseDamage = 0.f;
+    std::size_t nextPulse = 0;
+    std::vector<Vec2> hits;
+    Vec2 source;
+};
+
 struct DotZone {
     Vec2 pos;
     float radius = 80.f;
@@ -335,6 +342,7 @@ struct DotZone {
     unsigned soulfireCastId = 0;
     float flameHeight = 0.f;
     float startDelay = 0.f;  // Time before impact within the first simulation step.
+    std::optional<BloodsealZone> bloodseal;
 };
 
 enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink };

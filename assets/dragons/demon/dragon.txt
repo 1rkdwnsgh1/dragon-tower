@@ -54,6 +54,20 @@ scale_with_size=yes
 demon_blackwind=yes
 fx_fps=30
 
+; Lv.3 ordinary skill. Three fixed-time pulses, power listed per pulse.
+[skill.2]
+name=혈인 봉쇄
+desc=가까운 적의 발밑에 혈인 마법진을 새긴다. 마법진이 세 번 뛰며, 매번 범위 안의 적에게 피해를 준다.
+kind=Zone
+level=3
+cooldown=12
+power=0.95
+range=315
+radius=108
+scale_with_size=yes
+demon_bloodseal=yes
+fx_fps=30
+
 ; Playtest tuning. Earlier jumps never repeat a target.
 [skill.3]
 name=흑뢰 도약
