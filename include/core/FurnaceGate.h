@@ -10,6 +10,9 @@ inline constexpr int basePillars = 3;
 inline constexpr int maxPillars = 10;
 inline constexpr int windupFrames = 9;
 inline constexpr int volleyGap = 5;
+inline constexpr int castPoseEnd = 15;
+inline constexpr int hitFxFrames = 7;
+inline constexpr const char* hitFxKey = "gate_hit_steel";
 inline constexpr float artScale = 0.6f;
 inline constexpr float previewHeight = 252.f;
 constexpr int ignitionFrame(int slot) { return windupFrames + volleyGap * (slot % variants); }

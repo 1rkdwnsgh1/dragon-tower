@@ -702,7 +702,7 @@ private:
     // 회피 규칙은 예고 판정과 같다. maxHits 마리까지 맞히고 맞힌 수를 돌려준다.
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
-    void resolveFurnaceGate();
+    void resolveFurnaceGate(float dt);
     void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false);
     void damageDragon(float raw);
     float dragonDodgeChance() const;

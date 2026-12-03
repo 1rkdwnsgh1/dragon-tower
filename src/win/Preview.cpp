@@ -87,6 +87,7 @@ private:
     float stepFps_ = 8.f;
     float captureScale_ = 1.f;
     bool steelBasicPreview_ = false;
+    int captureGateCluster_ = 0;  // 배치 검수: 0은 표적 이동, 1은 10기둥 중첩.
     float captureAim_ = 0.f;  // Degrees above the horizontal.
     Clock::time_point lastTick_{};
 };
@@ -223,7 +224,7 @@ bool PreviewWindow::load(const fs::path& path) {
     auto parsed = parseDragonText(contents, name.empty() ? "preview" : name, nullptr);
     const EnemyDef* targetArt = nullptr;
     if (std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
-                    [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment; })) {
+                    [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment || sk.furnaceGate; })) {
         loadEnemyFolders(dir.parent_path().parent_path() / "enemies");
         if (!enemyFromKey("goblin", cleaveTargetKind_)) cleaveTargetKind_ = defaultMelee();
         targetArt = &enemyDef(cleaveTargetKind_);
@@ -268,7 +269,10 @@ void PreviewWindow::reset() {
     const Vec2 origin{left ? 650.f : 350.f, kFloorY - cfg::kDragonRadius - (raised ? 92.f : 0.f)};
     const SpeciesDef& def = speciesDef(species_);
     const SkillDef* sk = skill();
-    world_.setupDragon(species_, sk && sk->furnaceGate ? sk->unlockLevel : cfg::kMaxLevel, 0.f, origin);
+    const int previewLevel = sk && sk->furnaceGate
+        ? sk->unlockLevel + (captureGateCluster_ ? furnaceGate::maxPillars - furnaceGate::basePillars : 0)
+        : cfg::kMaxLevel;
+    world_.setupDragon(species_, previewLevel, 0.f, origin);
     DragonActor& dragon = world_.dragon();
     dragon.facing = {direction, 0.f};
     dragon.basicCd = 10000.f;
@@ -313,14 +317,15 @@ void PreviewWindow::reset() {
     if (sk->furnaceGate) {
         // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
         for (int i = 0; i < furnaceGate::variants; ++i) {
-            const EnemyKind kind = defaultMelee();
-            const Vec2 foot{origin.x + direction * (100.f + 145.f * i), kFloorY};
+            const EnemyKind kind = cleaveTargetKind_;
+            const float offset = captureGateCluster_ ? (i == 2 ? 375.f : 175.f) : 100.f + 145.f * i;
+            const Vec2 foot{origin.x + direction * offset, kFloorY};
             Enemy& enemy = world_.spawnEnemy(kind, 1, {foot.x, foot.y - enemyDef(kind).radius}, false);
             enemy.hp = enemy.maxHp = 1e20f;
             enemy.stun = 10000.f;
             enemy.facing = -direction;
             if (i == 0) target_ = enemy.pos;
-            if (i == 1) {
+            if (i == 1 && !captureGateCluster_) {
                 // 예고 중 뛰는 적을 따라가는 모습도 미리보기에서 확인한다.
                 enemy.stun = 0.f;
                 enemy.speed = 0.f;
@@ -425,7 +430,8 @@ void PreviewWindow::seek(float time) {
         for (float remaining = time - time_; remaining > 0.f; remaining -= kStep) {
             const float dt = std::min(kStep, remaining);
             if (steelBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
-                                                    skill()->heatBladeStorm || skill()->carpetBombardment))) {
+                                                    skill()->heatBladeStorm || skill()->carpetBombardment ||
+                                                    skill()->furnaceGate))) {
                 PlayerInput input;
                 if (const auto& cast = world_.dragon().carpetCast;
                     cast && cast->time > carpet::lastDrop + .3f && cast->time < carpet::lastDrop + 1.f)
@@ -601,8 +607,9 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const float extraRoom = std::clamp((scale - 1.f) / 2.f, 0.f, 1.f);
         const SkillDef* sk = enemy ? nullptr : skill();
         const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->usesFurnaceBreath());
-        const float camera = longBreath ? 0.48f / std::max(1.f, scale)
-            : (0.85f - 0.20f * extraRoom) / std::max(1.f, scale * 0.50f);
+        const float camera = sk && sk->furnaceGate ? .94f / std::max(1.f, scale)
+            : longBreath ? .48f / std::max(1.f, scale)
+            : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
         canvas.TranslateTransform(width * 0.5f, height * (longBreath ? 0.5f : 0.65f - 0.10f * extraRoom));
         canvas.ScaleTransform(camera, camera);
         canvas.TranslateTransform(-kWorldWidth * 0.5f, -kFloorY);
@@ -650,7 +657,12 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
         // Optional angle and backdrop keep the original six-field job format valid.
         float aim = 0.f;
         char backdrop = 'D';
-        if (!(job >> std::ws).eof() && (!(job >> aim >> backdrop) || !(job >> std::ws).eof())) return 2;
+        int gateCluster = 0;
+        if (!(job >> std::ws).eof()) {
+            if (!(job >> aim >> backdrop)) return 2;
+            if (!(job >> std::ws).eof() &&
+                (!(job >> gateCluster) || (gateCluster != 0 && gateCluster != 1) || !(job >> std::ws).eof())) return 2;
+        }
         if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
                 std::string::npos || fs::path(name).extension() != ".png" ||
             (direction != 'L' && direction != 'R') || !std::isfinite(time) || time < 0.f || time > 60.f ||
@@ -671,6 +683,7 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
             if (selectedItem >= SendMessageW(item(Motion), CB_GETCOUNT, 0, 0)) return 2;
             captureScale_ = scale;
             captureAim_ = aim;
+            captureGateCluster_ = gateCluster;
             select(Motion, selectedItem);
             CheckDlgButton(hwnd_, Flip, direction == 'L' ? BST_CHECKED : BST_UNCHECKED);
             reset();

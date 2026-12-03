@@ -1126,7 +1126,7 @@ bool World::castSkill(int i, bool aiChoice) {
     return true;
 }
 
-void World::resolveFurnaceGate() {
+void World::resolveFurnaceGate(float dt) {
     auto& active = dragon_.furnaceGate;
     if (!active) return;
     if (!dragon_.alive) {
@@ -1177,6 +1177,16 @@ void World::resolveFurnaceGate() {
                 ++hits;
             }
             if (hits > 0) {
+                const float age = std::max(0.f, cast.elapsed - furnaceGate::seconds(furnaceGate::ignitionFrame(phase)));
+                const float fxLength = furnaceGate::seconds(furnaceGate::hitFxFrames);
+                if (age < fxLength) {
+                    // 한 파동에서 같은 적이 여러 번 맞아도 그림은 한 번만 만든다.
+                    addFx(FxType::Hit, e.pos, e.pos, e.radius, fxLength, 0xFFFFD17C);
+                    Fx& impact = fx_.back();
+                    impact.key = furnaceGate::hitFxKey;
+                    impact.scale = static_cast<float>(std::min(hits, 4));
+                    impact.t = age - dt;  // 프레임 끝의 FX 시계가 이번 dt를 한 번만 더한다.
+                }
                 const std::string total = intText(before - e.hp);
                 addText(hits > 1 ? total + " x" + std::to_string(hits) : total,
                         e.pos - Vec2{0.f, e.radius + 14.f + 13.f * phase}, kColorDamageToEnemy, 16.f, 0.8f);
@@ -2434,11 +2444,11 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
-    resolveFurnaceGate();
+    resolveFurnaceGate(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         if (!party_[static_cast<size_t>(k)].actor.furnaceGate) continue;
         swapAlly(k);
-        resolveFurnaceGate();
+        resolveFurnaceGate(dt);
         swapAlly(k);
     }
 
@@ -2648,7 +2658,7 @@ void World::updateFx(float dt, bool combatEnded) {
         dragon_.heatBladeStorm.reset();
         for (auto& member : party_) member.actor.heatBladeStorm.reset();
         fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) {
-            return fx.key.rfind("heat_blade_", 0) == 0;
+            return fx.key.rfind("heat_blade_", 0) == 0 || fx.key == furnaceGate::hitFxKey;
         }), fx_.end());
     }
     if (combatEnded || !dragon_.alive) dragon_.overheatSkill = -1;

@@ -5236,11 +5236,26 @@ static void testSteelFurnaceGate(Species steel) {
     CHECK(maxed.castUltimate(false));
     const auto& maxGate = maxed.dragon().furnaceGate;
     CHECK(maxGate && maxGate->pillars.size() == 10);
-    maxed.updateCombat(.8f, CombatMode::Direct, {});
+    const float firstWave = furnaceGate::seconds(furnaceGate::windupFrames);
+    maxed.updateCombat(firstWave, CombatMode::Direct, {});
+    maxed.updateFx(firstWave);
+    int impacts = 0;
+    for (const Fx& fx : maxed.fx()) {
+        if (fx.key != furnaceGate::hitFxKey) continue;
+        ++impacts;
+        CHECK(fx.scale == 4.f);
+        CHECK(std::fabs(fx.t) < .001f);
+        CHECK(fx.a.x == maxed.enemies()[0].pos.x && fx.a.y == maxed.enemies()[0].pos.y);
+    }
+    CHECK(impacts == 1);  // 첫 파동의 겹친 네 기둥은 한 피격 그림으로 표시
+    maxed.updateCombat(.425f, CombatMode::Direct, {});
+    maxed.updateFx(.425f);
     if (maxGate) for (const auto& pillar : maxGate->pillars) CHECK(pillar.ignited);
     const float allDamage = 1e8f - maxed.enemies()[0].hp;
     const float expected = mitigate(maxed.dragon().attack() * skill.power, 0.f) * 10.f;
     CHECK(std::fabs(allDamage - expected) <= 10.f * 4.f);  // 큰 체력의 float 반올림 오차
+    maxed.updateFx(0.f, true);
+    CHECK(std::none_of(maxed.fx().begin(), maxed.fx().end(), [](const Fx& fx) { return fx.key == furnaceGate::hitFxKey; }));
     CHECK(furnaceGate::pillarCount(16, 15) == 4);
 }
 

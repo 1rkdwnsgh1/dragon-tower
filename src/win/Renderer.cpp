@@ -83,6 +83,112 @@ void strokeCircle(Graphics& g, float cx, float cy, float r, const Color& c, floa
     g.DrawEllipse(&pen, cx - r, cy - r, r * 2.f, r * 2.f);
 }
 
+// 금속 파편의 달군 모서리와 어두운 면을 따로 그리고, 이동 벡터를 따라 눕힌다.
+void gateFlake(Graphics& g, Vec2 p, Vec2 axis, float len, float width, float fuel, float opacity) {
+    const Vec2 side{-axis.y, axis.x};
+    const Vec2 tip = p + axis * len;
+    const PointF face[]{{p.x - side.x * width, p.y - side.y * width}, {tip.x, tip.y},
+                        {p.x + side.x * width, p.y + side.y * width},
+                        {p.x - axis.x * len * .38f, p.y - axis.y * len * .38f}};
+    const auto a = static_cast<BYTE>(255.f * std::clamp(opacity, 0.f, 1.f));
+    SolidBrush body(Color(a, 62, 38, 43));
+    g.FillPolygon(&body, face, 4);
+    Pen edge(Color(a, static_cast<BYTE>(132.f + 123.f * fuel),
+                   static_cast<BYTE>(37.f + 158.f * fuel), static_cast<BYTE>(25.f + 86.f * fuel)),
+             std::max(1.f, width * .62f));
+    g.DrawLine(&edge, face[0], face[1]);
+}
+
+void gateMark(Graphics& g, Vec2 p, float scale, int countdown, int stack) {
+    if (countdown < -furnaceGate::windupFrames || countdown >= 0) return;
+    const float q = (countdown + furnaceGate::windupFrames + 1.f) / furnaceGate::windupFrames;
+    const float pressure = q * q;
+    const float heat = std::min(1.f, .28f + .66f * pressure + .02f * (stack - 1));
+    const float k = scale / furnaceGate::artScale;
+    // 열린 균열만 남긴다. 회피 장판처럼 읽히는 닫힌 원은 그리지 않는다.
+    const float reach = (14.f + 20.f * q) * k;
+    const PointF seam[]{{p.x - reach, p.y + 4.f * k}, {p.x - reach * .52f, p.y + 2.f * k},
+                         {p.x - reach * .18f, p.y - 3.f * k}, {p.x + 2.f * k, p.y},
+                         {p.x + reach * .48f, p.y - 3.f * k}, {p.x + reach, p.y + k}};
+    Pen glow(Color(static_cast<BYTE>(74.f * heat), 255, 63, 13), (4.f + pressure * 4.f) * k);
+    Pen edge(Color(static_cast<BYTE>(226.f * heat), 255, 144, 44), (1.4f + pressure * 1.8f) * k);
+    g.DrawLines(&glow, seam, 6);
+    g.DrawLines(&edge, seam, 6);
+    if (countdown >= -2) {
+        Pen highlight(Color(238, 255, 233, 146), 1.8f * k);
+        g.DrawLine(&highlight, seam[2], seam[3]);
+        g.DrawLine(&highlight, seam[3], seam[4]);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const float sign = i == 1 ? -1.f : 1.f;
+        const float start = 39.f + 11.f * i;
+        const float dist = (start * (1.f - q * .89f)) * k;
+        const float y = (4.f + 5.f * i) * k + 5.f * k * std::sin(q * 3.14159f);
+        gateFlake(g, {p.x - sign * dist, p.y - y}, {sign * .94f, .34f},
+                  (4.5f - i * .65f) * k, 1.8f * k, heat, .4f + pressure * .53f);
+    }
+}
+
+void gateCore(Graphics& g, Vec2 origin, float size, float facing, float f, float alpha) {
+    const float charge = std::clamp((f + 1.f) / 9.f, 0.f, 1.f);
+    const float release = std::clamp((f - 9.f) / 6.f, 0.f, 1.f);
+    const float fade = (1.f - release) * alpha;
+    for (int slat = 0; slat < 3; ++slat) {
+        const float x = origin.x + facing * (slat * .054f - .045f) * size;
+        const float y = origin.y + (slat * .022f + release * .016f) * size;
+        const float w = size * (.054f + charge * .04f);
+        const float h = size * (.018f + charge * .013f);
+        const PointF plate[]{{x - facing * w, y - h}, {x + facing * w * .43f, y - h * .8f},
+                             {x + facing * w, y + h * .2f}, {x - facing * w * .47f, y + h}};
+        const BYTE a = static_cast<BYTE>(235.f * fade * (.25f + .75f * charge));
+        SolidBrush tunnel(Color(a, 117, 38, 25));
+        g.FillPolygon(&tunnel, plate, 4);
+        Pen rim(Color(a, 255, static_cast<BYTE>(88.f + 130.f * charge), 64),
+                std::max(1.f, size * .019f));
+        g.DrawLine(&rim, plate[0], plate[1]);
+    }
+}
+
+void gateSteam(Graphics& g, Vec2 origin, float size, float facing, float f, float alpha) {
+    for (int i = 0; i < 3; ++i) {
+        const float p = (f - 8.f - i * .65f) / (6.2f - i * .35f);
+        if (p < 0.f || p >= 1.f) continue;
+        const float opacity = (1.f - p) * (.9f - .11f * i) * alpha;
+        const Vec2 a{origin.x - facing * size * (.035f * i + .06f * p), origin.y - size * .032f * i};
+        const float length = size * (.09f + p * (.26f + .05f * i));
+        const Vec2 b{a.x - facing * length, a.y - size * (.07f + p * .22f)};
+        const float w = size * (.022f + p * .035f);
+        GraphicsPath plume;
+        plume.AddBezier(a.x, a.y, a.x - facing * length * .38f, a.y - w * 2.f,
+                        b.x + facing * length * .24f, b.y - w * 1.7f, b.x, b.y - w);
+        plume.AddBezier(b.x, b.y - w, b.x + facing * length * .08f, b.y + w * 1.3f,
+                        a.x - facing * length * .45f, a.y + w, a.x, a.y);
+        plume.CloseFigure();
+        SolidBrush vapor(Color(static_cast<BYTE>(174.f * opacity), 245, 240, 226));
+        g.FillPath(&vapor, &plume);
+    }
+}
+
+void gateImpact(Graphics& g, const Fx& fx, float charScale) {
+    const float p = std::clamp(fx.t / fx.duration, 0.f, 1.f);
+    const float s = std::clamp(fx.radius, 13.f, 48.f) * charScale;
+    if (p < .36f) {
+        const float opacity = 1.f - p / .36f;
+        Pen rim(Color(static_cast<BYTE>(223.f * opacity), 255, 230, 156), std::max(1.4f, s * .115f));
+        const float r = s * (.72f + p * .95f);
+        g.DrawArc(&rim, fx.a.x - r, fx.a.y - r, r * 2.f, r * 2.f, 194.f, 94.f);
+        g.DrawArc(&rim, fx.a.x - r, fx.a.y - r, r * 2.f, r * 2.f, 20.f, 85.f);
+    }
+    const Vec2 axes[]{{-.88f, -.48f}, {.76f, -.65f}, {-.36f, -.93f}, {.98f, -.18f}, {.40f, -.91f}};
+    for (int i = 0; i < std::min(5, 2 + static_cast<int>(fx.scale)); ++i) {
+        const float reach = s * (.55f + p * (1.42f + .18f * i));
+        Vec2 pos = fx.a + axes[i] * reach;
+        pos.y += s * p * p * .79f;
+        gateFlake(g, pos, axes[i], s * (.33f - .024f * i) * (1.f - .52f * p),
+                  std::max(1.3f, s * .115f), 1.f - p, 1.f - p * p);
+    }
+}
+
 std::string fmtInt(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(std::ceil(v)));
@@ -908,6 +1014,11 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     const SkillDef* breath = !preview && d.breath ? &sp.skills[static_cast<size_t>(d.breath->skill)] : nullptr;
     const Sheet breathBody = breath ? sprites.breathBody(sp, *breath) : Sheet{};
     const bool breathing = breathBody.bmp != nullptr;
+    const float gateFrame = d.furnaceGate ? d.furnaceGate->elapsed * furnaceGate::fps : -1.f;
+    const bool gateCast = !preview && d.alive && !breathing && !bombing &&
+        state != AnimState::Hit && state != AnimState::Death &&
+        gateFrame >= 0.f && gateFrame < furnaceGate::castPoseEnd;
+    if (gateCast) state = AnimState::Attack;
     if (breathing) state = AnimState::Attack;
     Sheet sh = breathing ? breathBody : sprites.sheet(sp.key, state);
     // v1.4: 스킬 전용 본체 모션이 재생 중이고 그 시트가 있으면 공용 attack 대신 그것을 쓴다.
@@ -1010,6 +1121,11 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         if (!preview)
             markRegion(RectF(x - drawH * 0.5f, cyAdj - drawH * 0.5f, drawH, drawH), 4.f);
         int frame = breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
+        if (gateCast && !skillAnim) {
+            // 승인된 ATTACK 시트에서 압축하고 버틴 뒤 첫 점화에 빠르게 푸는 시전 포즈.
+            constexpr int poses[]{0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 7, 8, 8, 9};
+            frame = std::min(sh.frames - 1, poses[static_cast<int>(gateFrame)]);
+        }
         const bool steelMotion = !preview && !skillAnim && !breathing && sp.key == "steel_dragon";
         int idleVentFrame = -1;
         if (steelMotion && state == AnimState::Idle && sh.frames == steel::idleFrames) {
@@ -1118,7 +1234,26 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                                  height / (cfg::kDragonRadius * 3.f), 0.f, flip);
             }
         }
-        if (showBody) drawSheetFrame(g, sh, frame, x, cyAdj, drawH, flip, flash, alpha);
+        const float push = gateCast ? std::clamp(gateFrame / 8.f, 0.f, 1.f) : 0.f;
+        const float recoil = gateCast ? std::clamp((gateFrame - 9.f) / 5.f, 0.f, 1.f) : 0.f;
+        const float squat = gateCast ? (gateFrame < 9.f ? .10f * push * push : -.045f * (1.f - recoil)) : 0.f;
+        const float drawY = cyAdj + squat * drawH * .44f;
+        const float dir = flip ? -1.f : 1.f;
+        if (effects && gateCast)
+            gateSteam(g, {x - dir * .08f * drawH, drawY + .07f * drawH}, drawH, dir, gateFrame, alpha);
+        if (showBody) {
+            const auto transform = g.Save();
+            if (gateCast) {
+                // 세로 압축은 발 앵커를 기준으로 한다. 이동과 충돌 판정은 건드리지 않는다.
+                g.TranslateTransform(x, cyAdj + .4375f * drawH);
+                g.ScaleTransform(1.f, 1.f - squat);
+                g.TranslateTransform(-x, -(cyAdj + .4375f * drawH));
+            }
+            drawSheetFrame(g, sh, frame, x, cyAdj, drawH, flip, flash, alpha);
+            g.Restore(transform);
+        }
+        if (effects && gateCast)
+            gateCore(g, {x + dir * .12f * drawH, drawY + .18f * drawH}, drawH, dir, gateFrame, alpha);
         if (steelMotion && effects && (d.overheatSkill >= 0 || d.overheatResidual > 0.f)) {
             const char* mask = nullptr;
             if (state == AnimState::Idle) mask = idleVentFrame >= 0 ? "overheat_idle_vent" : "overheat_idle";
@@ -1149,7 +1284,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                     if (fx.frames == sh.frames && fx.frameW == sh.frameW && fx.frameH == sh.frameH)
                         drawSheetFrame(g, fx, frame, x, cyAdj, drawH, flip, 0.f, alpha);
                 }
-            } else if (state == AnimState::Attack && sh.frames == 10) {
+            } else if (!gateCast && state == AnimState::Attack && sh.frames == 10) {
                 const Sheet heat = sprites.fxSheet(sp.key, "basic_heat");
                 if (heat.frames == sh.frames && heat.frameW == sh.frameW && heat.frameH == sh.frameH)
                     drawSheetFrame(g, heat, frame, x, cyAdj, drawH, flip, 0.f, alpha);
@@ -2349,6 +2484,12 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 draw(4 + variant * 3, t, foot);
             } else {
                 draw(0, t + furnaceGate::windupFrames, foot);
+                if (t < 0) {
+                    int stack = 0;
+                    for (size_t j = static_cast<size_t>(variant); j < cast.pillars.size(); j += furnaceGate::variants)
+                        if (cast.pillars[j].foot.x == foot.x && cast.pillars[j].foot.y == foot.y) ++stack;
+                    gateMark(g, foot, cast.scale, t, stack);
+                }
                 draw(1, t, foot);
                 draw(2 + variant * 3, t, foot);
             }
@@ -2368,6 +2509,10 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         if (f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
         if (f.inFront != inFront) continue;  // 이 층이 아니다
+        if (f.key == furnaceGate::hitFxKey) {
+            gateImpact(g, f, charScale);
+            continue;
+        }
         if (f.key.rfind("heat_blade_", 0) == 0) {
             const int index = f.key == "heat_blade_launch" ? heatBlade::launch :
                 f.key == "heat_blade_contact" ? heatBlade::contact : heatBlade::disappear;
