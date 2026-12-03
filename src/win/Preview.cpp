@@ -439,6 +439,10 @@ void PreviewWindow::seek(float time) {
                                                     skill()->heatBladeStorm || skill()->carpetBombardment ||
                                                     skill()->furnaceGate))) {
                 PlayerInput input;
+                const float stepTime = time - remaining;
+                if (captureGateCluster_ && skill() && skill()->coreOverheat &&
+                    speciesDef(species_).moltenDeposit && stepTime > .52f && stepTime < 1.28f)
+                    input.moveX = checked(Flip) ? 1.f : -1.f;
                 if (const auto& cast = world_.dragon().carpetCast;
                     cast && cast->time > carpet::lastDrop + .3f && cast->time < carpet::lastDrop + 1.f)
                     input.moveX = -cast->direction;
