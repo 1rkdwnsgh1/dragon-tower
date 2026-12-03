@@ -337,7 +337,7 @@ struct DotZone {
     float startDelay = 0.f;  // Time before impact within the first simulation step.
 };
 
-enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact };
+enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink };
 
 // v1.6: 효과는 발동 → 지속 → 잔류 세 단계를 지난다.
 // 도형으로 그리던 기존 효과도 같은 세 단계를 가진다(전체 길이는 그대로, 비율로 나눈다).
@@ -449,6 +449,16 @@ struct BlackwindCast {
     std::vector<Vec2> impacts;
 };
 
+struct RiftboltCast {
+    int firstId = 0;
+    Vec2 from;
+    float jumpRange = 0.f;
+    float damage = 0.f;
+    int count = 0;
+    std::array<int, 4> hitIds{};
+    bool stopped = false;
+};
+
 struct SkillCast {
     int skill = -1;
     Vec2 aim;                // 시전할 때 정한 방향. 준비 중 대상이 죽어도 이 방향으로 나간다
@@ -461,6 +471,7 @@ struct SkillCast {
     bool facingLeft = false;
     unsigned soulfireCastId = 0;
     std::optional<BlackwindCast> blackwind;
+    std::optional<RiftboltCast> riftbolt;
     std::optional<Vec2> boneShotOrigin;
     bool boneShotBasic = false;
     int boneShotTargetId = 0;

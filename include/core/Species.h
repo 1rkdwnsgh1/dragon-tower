@@ -139,6 +139,7 @@ struct SkillDef {
     bool furnaceBurst = false;
     bool furnaceGate = false;
     bool demonBlackwind = false;
+    bool demonRiftbolt = false;
     bool coreOverheat = false;
     bool carpetBombardment = false;
     bool heatBladeStorm = false;

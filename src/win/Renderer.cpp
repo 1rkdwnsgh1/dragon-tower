@@ -1,5 +1,6 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
+#include "core/DemonRiftbolt.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -2797,6 +2798,57 @@ void Renderer::drawRiftLash(Graphics& g, const World& w, const Sprites& sprites,
     for (const auto& member : w.party()) render(member.actor);
 }
 
+// Main link: charcoal key line and a narrow scarlet rim. Points remain in
+// world-space at contact; as it fades, the tail collapses toward the hit.
+static void drawRiftboltLink(Graphics& g, const Fx& f) {
+    const float q = std::clamp(f.t / f.duration, 0.f, 1.f);
+    const float fade = std::pow(1.f - q, 1.15f);
+    const Vec2 delta = f.b - f.a;
+    const Vec2 unit = delta.normalized();
+    const Vec2 n{-unit.y, unit.x};
+    const int phase = static_cast<int>(f.t * 60.f) / 2;
+    const float seed = std::sin(f.b.x * .15f + f.b.y * .25f);
+    const auto opacity = [&](float a) { return static_cast<BYTE>(std::clamp(a * fade, 0.f, 255.f)); };
+    const auto point = [&](float along, float lateral) {
+        const Vec2 p = f.a + delta * along + n * lateral;
+        return PointF(p.x, p.y);
+    };
+    PointF poly[9];
+    for (int i = 0; i < 9; ++i) {
+        const float a = q * q * .58f + (1.f - q * q * .58f) * i / 8.f;
+        const float s = (i == 0 || i == 8) ? 0.f : std::sin(i * 7.1f + phase * 1.7f + seed) *
+            f.radius * (1.65f - .5f * q);
+        poly[i] = point(a, s);
+    }
+    Pen outer(Color(opacity(150.f), 65, 65, 73), f.radius * (1.85f - .45f * q));
+    Pen rim(Color(opacity(245.f), 222, 41, 28), f.radius * (1.43f - .45f * q));
+    Pen core(Color(opacity(255.f), 18, 18, 20), f.radius * (.91f - .25f * q));
+    for (Pen* p : {&outer, &rim, &core}) {
+        p->SetLineJoin(LineJoinBevel);
+        g.DrawLines(p, poly, 9);
+    }
+    if (q < .65f && delta.length() > f.radius * 5.f) {
+        Pen fork(Color(opacity(190.f), 240, 40, 28), f.radius * .19f);
+        for (int i : {2, 5}) {
+            const float sign = i == 2 ? 1.f : -1.f;
+            const PointF branch[3] = {poly[i], point(i / 8.f + .11f, sign * f.radius * (2.3f + q)),
+                point(i / 8.f + .24f, sign * f.radius * (.8f + q))};
+            g.DrawLines(&fork, branch, 3);
+        }
+    }
+    const float spread = f.radius * (1.1f + q * 3.4f);
+    Pen strike(Color(opacity(210.f), 255, 50, 31), std::max(1.f, f.radius * .23f));
+    for (int i = 0; i < 5; ++i) {
+        const float a = i * 1.256637f + seed;
+        const Vec2 ray{std::cos(a), std::sin(a)};
+        const Vec2 start = f.b + ray * spread * .55f;
+        const Vec2 end = f.b + ray * spread;
+        g.DrawLine(&strike, start.x, start.y, end.x, end.y);
+    }
+    if (q < .36f)
+        fillCircle(g, f.b.x, f.b.y, f.radius * (1.0f - q), Color(opacity(220.f * (1.f - 2.f * q)), 255, 109, 65));
+}
+
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront) {
     // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
@@ -2866,6 +2918,26 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             }
         }
     }
+    if (inFront) {
+        const auto drawCharge = [&](const DragonActor& caster) {
+            if (!caster.alive || !caster.skillCast || !caster.skillCast->riftbolt ||
+                caster.skillCast->riftbolt->stopped || caster.skillCast->hitDone) return;
+            const auto& cast = *caster.skillCast;
+            const auto& origin = cast.riftbolt->from;
+            const float scale = std::max(.1f, charScale);
+            const float q = std::clamp(cast.elapsed / demonRiftbolt::release, 0.f, 1.f);
+            const float r = (20.f - 8.f * q) * scale;
+            const auto a = static_cast<BYTE>(std::clamp(25.f + q * 190.f, 0.f, 255.f));
+            Pen line(Color(a, 224, 39, 28), 1.8f * scale);
+            for (int i = 0; i < 3; ++i) {
+                const float start = 100.f * i - 130.f * q;
+                g.DrawArc(&line, origin.x - r, origin.y - r, 2.f * r, 2.f * r, start, 22.f + 50.f * q);
+            }
+            fillCircle(g, origin.x, origin.y, (2.f + q * 4.f) * scale, Color(a, 147, 23, 18));
+        };
+        drawCharge(w.dragon());
+        for (const auto& member : w.party()) drawCharge(member.actor);
+    }
     for (const Fx& f : w.fx()) {
         if (f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
@@ -2912,6 +2984,9 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 strokeCircle(g, f.a.x, f.a.y, r, col(f.color, fade), 4.f * fade + 1.f);
                 break;
             }
+            case FxType::RiftboltLink:
+                drawRiftboltLink(g, f);
+                break;
             case FxType::LineBlast: {
                 Pen pen(col(f.color, 0.7f * fade), f.radius * 2.f * (0.7f + 0.3f * fade));
                 pen.SetStartCap(LineCapRound);

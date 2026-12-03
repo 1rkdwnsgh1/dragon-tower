@@ -1,5 +1,6 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
+#include "core/DemonRiftbolt.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -973,6 +974,35 @@ bool World::castSkill(int i, bool aiChoice) {
             break;
         }
         case SkillKind::Line: {
+            if (s.demonRiftbolt) {
+                const float range = skillRange(s);
+                Enemy* target = nullptr;
+                float nearest = range * range;
+                for (Enemy& e : enemies_) {
+                    if (!e.alive || e.hopping()) continue;
+                    const Vec2 delta = e.pos - d.pos;
+                    const float len2 = delta.x * delta.x + delta.y * delta.y;
+                    if (len2 < nearest || (len2 == nearest && (!target || e.id < target->id))) {
+                        target = &e;
+                        nearest = len2;
+                    }
+                }
+                if (sp.key != "demon" || !target || d.held || d.flying || d.dashTime > 0.f ||
+                    (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
+                SkillCast cast;
+                cast.skill = i;
+                cast.facingLeft = target->pos.x == d.pos.x ? d.facing.x < 0.f : target->pos.x < d.pos.x;
+                cast.aim = {cast.facingLeft ? -1.f : 1.f, 0.f};
+                cast.hitTime = demonRiftbolt::release;
+                cast.lockTime = demonRiftbolt::duration;
+                cast.riftbolt = RiftboltCast{target->id, d.pos + Vec2{cast.aim.x * 27.f * sizeScale_, -18.f * sizeScale_},
+                    skillRadius(s), d.attack() * s.power};
+                d.facing = cast.aim;
+                d.moving = false;
+                d.animTime = 0.f;
+                d.skillCast = std::move(cast);
+                break;
+            }
             if (s.furnaceGate) {
                 if (!s.ultimate || s.radius <= 0.f ||
                     d.furnaceGate || d.flying || d.dashTime > 0.f) return false;
@@ -1185,7 +1215,7 @@ bool World::castSkill(int i, bool aiChoice) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
-    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind) && d.skillCast) hold = d.skillCast->lockTime;
+    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
@@ -1646,6 +1676,49 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                 zone.impacts.push_back(foot);
                 damageEnemy(e, zone.damage);
             }
+        }
+        if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
+        return;
+    }
+    if (c.riftbolt) {
+        if (combatEnded) {
+            d.skillCast.reset();
+            d.animHold = 0.f;
+            return;
+        }
+        auto& bolt = *c.riftbolt;
+        while (!bolt.stopped && bolt.count < demonRiftbolt::maxHits &&
+               c.elapsed + epsilon >= c.hitTime + bolt.count * demonRiftbolt::interval) {
+            Enemy* target = nullptr;
+            if (bolt.count == 0) {
+                target = findEnemy(bolt.firstId);
+                if (target && (!target->alive || target->hopping())) target = nullptr;
+            } else {
+                float nearest = bolt.jumpRange * bolt.jumpRange;
+                for (Enemy& e : enemies_) {
+                    if (!e.alive || e.hopping() ||
+                        std::find(bolt.hitIds.begin(), bolt.hitIds.begin() + bolt.count, e.id) != bolt.hitIds.begin() + bolt.count)
+                        continue;
+                    const Vec2 delta = e.pos - bolt.from;
+                    const float len2 = delta.x * delta.x + delta.y * delta.y;
+                    if (len2 < nearest || (len2 == nearest && (!target || e.id < target->id))) {
+                        target = &e;
+                        nearest = len2;
+                    }
+                }
+            }
+            if (!target) {
+                bolt.stopped = true;
+                break;
+            }
+            const Vec2 contact = target->pos;
+            const float width = (bolt.count == 0 ? 8.f : 6.f) * sizeScale_;
+            addFx(FxType::RiftboltLink, bolt.from, contact, width, demonRiftbolt::linkLife, 0xFFEF2A20);
+            bolt.from = contact;
+            bolt.hitIds[static_cast<size_t>(bolt.count++)] = target->id;
+            c.hitDone = true;
+            damageEnemy(*target, bolt.damage, false);
+            bolt.damage *= demonRiftbolt::damageFalloff;
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
@@ -2611,7 +2684,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
             }
         }
     }
-    if (!d.skillCast || !d.skillCast->blackwind) advanceSkillCast(dt);
+    if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt)) advanceSkillCast(dt);
     if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast && !d.skillCast->hitDone)
@@ -2693,11 +2766,11 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
-    // Blackwind samples actual positions after movement, not its original target list.
-    if (d.skillCast && d.skillCast->blackwind) advanceSkillCast(dt);
+    // Blackwind and Riftbolt sample actual positions after movement.
+    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt)) advanceSkillCast(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& member = party_[static_cast<size_t>(k)].actor;
-        if (!member.skillCast || !member.skillCast->blackwind) continue;
+        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt)) continue;
         swapAlly(k);
         advanceSkillCast(dt);
         swapAlly(k);

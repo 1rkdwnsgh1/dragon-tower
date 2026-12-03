@@ -1,4 +1,5 @@
 #include "core/DemonBlackwind.h"
+#include "core/DemonRiftbolt.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
@@ -5275,6 +5276,102 @@ static void testDemonBlackwind(Species demon) {
     CHECK(!natural.dragon().skillCast && natural.enemies().front().hp == 1000.f && natural.skillReady(0));
 }
 
+static void testDemonRiftbolt(Species demon) {
+    const auto& skill = speciesDef(demon).skills[2];
+    CHECK(skill.demonRiftbolt && skill.kind == SkillKind::Line && skill.unlockLevel == 6);
+    const auto setup = [&](World& w, int level = 6) {
+        w.setBounds(kDesk);
+        w.setupDragon(demon, level, 0.f, {520.f, 400.f});
+        w.setSlots({2, -1, -1, -1});
+        w.dragon().basicCd = 999.f;
+    };
+    const auto add = [](World& w, Vec2 pos) {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, pos, false);
+        e.hp = e.maxHp = 1000.f;
+        e.def = 0.f;
+        e.stun = 99.f;
+        return e.id;
+    };
+    PlayerInput input;
+    input.skill[0] = true;
+    const auto tap = [&](World& w) { w.updateCombat(0.f, CombatMode::Direct, input); };
+    const auto tick = [](World& w, float dt) { w.updateCombat(dt, CombatMode::Direct, {}); };
+    World w;
+    setup(w);
+    const int first = add(w, {700.f, 400.f});
+    const int second = add(w, {795.f, 400.f});
+    const int third = add(w, {890.f, 400.f});
+    const int fourth = add(w, {985.f, 400.f});
+    const int fifth = add(w, {1080.f, 400.f});
+    auto at = [&](int id) -> Enemy& {
+        return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(), [&](const Enemy& e) { return e.id == id; });
+    };
+    tap(w);
+    CHECK(w.dragon().skillCast && w.dragon().skillCast->riftbolt);
+    if (!w.dragon().skillCast || !w.dragon().skillCast->riftbolt) return;
+    CHECK(w.dragon().skillCast->riftbolt->firstId == first);
+    at(first).pos.y += 20.f;
+    tick(w, .319f);
+    CHECK(at(first).hp == 1000.f && !w.dragon().skillCast->hitDone);
+    const float raw = w.dragon().attack() * skill.power;
+    tick(w, .0011f);
+    CHECK(std::fabs(at(first).hp - (1000.f - mitigate(raw, 0.f))) < .01f && at(second).hp == 1000.f);
+    CHECK(std::any_of(w.fx().begin(), w.fx().end(), [&](const Fx& f) {
+        return f.type == FxType::RiftboltLink && distance(f.b, at(first).pos) < .01f;
+    }));
+    tick(w, .105f);
+    CHECK(std::fabs(at(second).hp - (1000.f - mitigate(raw * demonRiftbolt::damageFalloff, 0.f))) < .01f);
+    tick(w, .21f);
+    CHECK(at(third).hp < 1000.f && at(fourth).hp < 1000.f && at(fifth).hp == 1000.f);
+    CHECK(w.dragon().skillCast && w.dragon().skillCast->riftbolt &&
+        (w.dragon().skillCast->riftbolt->hitIds == std::array<int, 4>{first, second, third, fourth}));
+    tick(w, .20f);
+    CHECK(!w.dragon().skillCast && !w.skillReady(2));
+
+    World tie;
+    setup(tie);
+    add(tie, {700.f, 400.f});
+    const int earlier = add(tie, {800.f, 400.f});
+    add(tie, {700.f, 500.f});
+    std::reverse(tie.enemiesMutable().begin(), tie.enemiesMutable().end());
+    tap(tie);
+    tick(tie, .426f);
+    CHECK(tie.dragon().skillCast && tie.dragon().skillCast->riftbolt &&
+          tie.dragon().skillCast->riftbolt->hitIds[1] == earlier);
+
+    World lost;
+    setup(lost);
+    const int missing = add(lost, {690.f, 400.f});
+    add(lost, {720.f, 400.f});
+    tap(lost);
+    auto& lostEnemies = lost.enemiesMutable();
+    lostEnemies.erase(std::remove_if(lostEnemies.begin(), lostEnemies.end(),
+        [&](const Enemy& e) { return e.id == missing; }), lostEnemies.end());
+    tick(lost, .64f);
+    CHECK(lost.enemies().front().hp == 1000.f);
+    CHECK(lost.dragon().skillCast && lost.dragon().skillCast->riftbolt && lost.dragon().skillCast->riftbolt->stopped);
+
+    World dodge;
+    setup(dodge);
+    add(dodge, {700.f, 400.f});
+    tap(dodge);
+    PlayerInput roll;
+    roll.dodge = true;
+    dodge.updateCombat(.4f, CombatMode::Direct, roll);
+    CHECK(dodge.enemies().front().hp == 1000.f && !dodge.dragon().skillCast);
+
+    World noRange;
+    setup(noRange);
+    add(noRange, {900.f, 400.f});
+    tap(noRange);
+    CHECK(!noRange.dragon().skillCast && noRange.skillReady(2));
+    World locked;
+    setup(locked, 5);
+    add(locked, {690.f, 400.f});
+    tap(locked);
+    CHECK(!locked.dragon().skillCast && !locked.skillReady(2));
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5282,6 +5379,7 @@ static void testDemonDragon() {
     if (!registered) return;
     testDemonRiftLash(demon);
     testDemonBlackwind(demon);
+    testDemonRiftbolt(demon);
     const auto& def = speciesDef(demon);
     CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];

@@ -53,3 +53,16 @@ radius=88
 scale_with_size=yes
 demon_blackwind=yes
 fx_fps=30
+
+; Playtest tuning. Earlier jumps never repeat a target.
+[skill.3]
+name=흑뢰 도약
+desc=검은 번개가 한 적을 치고 주변의 다른 적에게 차례로 최대 세 번 도약한다. 도약할수록 위력이 감소한다.
+kind=Line
+level=6
+cooldown=12
+power=1.65
+range=315
+radius=150
+scale_with_size=yes
+demon_riftbolt=yes
