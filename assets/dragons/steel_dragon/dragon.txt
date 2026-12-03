@@ -127,3 +127,16 @@ power=2.85
 range=520
 radius=74
 carpet_bombardment=yes
+
+; 궁극기 검수용 임시 밸런스. 패시브와 별도 자원은 적용하지 않는다.
+[skill.6]
+name=용광 개문
+desc=전장 전체에서 적을 찾아 폭발까지 추적한다. 불기둥은 레벨 15에 3개로 시작해 레벨마다 1개씩 최대 10개까지 늘고, 겹치는 기둥의 피해는 중첩된다.
+kind=Line
+level=15
+cooldown=32
+power=8
+radius=63
+ultimate=yes
+furnace_gate=yes
+fx_fps=24

@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "core/TowerData.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 #include "core/Config.h"
 #include "core/DragonData.h"
 #include "core/EnemyData.h"
@@ -86,6 +87,7 @@ private:
     float stepFps_ = 8.f;
     float captureScale_ = 1.f;
     bool steelBasicPreview_ = false;
+    int captureGateCluster_ = 0;  // 배치 검수: 0은 표적 이동, 1은 10기둥 중첩.
     float captureAim_ = 0.f;  // Degrees above the horizontal.
     Clock::time_point lastTick_{};
 };
@@ -222,7 +224,7 @@ bool PreviewWindow::load(const fs::path& path) {
     auto parsed = parseDragonText(contents, name.empty() ? "preview" : name, nullptr);
     const EnemyDef* targetArt = nullptr;
     if (std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
-                    [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment; })) {
+                    [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment || sk.furnaceGate; })) {
         loadEnemyFolders(dir.parent_path().parent_path() / "enemies");
         if (!enemyFromKey("goblin", cleaveTargetKind_)) cleaveTargetKind_ = defaultMelee();
         targetArt = &enemyDef(cleaveTargetKind_);
@@ -266,11 +268,14 @@ void PreviewWindow::reset() {
     const bool raised = skill() && (skill()->coreOverheat || skill()->heatBladeStorm || skill()->usesFurnaceBreath()) && captureAim_ < 0.f;
     const Vec2 origin{left ? 650.f : 350.f, kFloorY - cfg::kDragonRadius - (raised ? 92.f : 0.f)};
     const SpeciesDef& def = speciesDef(species_);
-    world_.setupDragon(species_, cfg::kMaxLevel, 0.f, origin);
+    const SkillDef* sk = skill();
+    const int previewLevel = sk && sk->furnaceGate
+        ? sk->unlockLevel + (captureGateCluster_ ? furnaceGate::maxPillars - furnaceGate::basePillars : 0)
+        : cfg::kMaxLevel;
+    world_.setupDragon(species_, previewLevel, 0.f, origin);
     DragonActor& dragon = world_.dragon();
     dragon.facing = {direction, 0.f};
     dragon.basicCd = 10000.f;
-    const SkillDef* sk = skill();
     const auto state = sk ? (skillIsPassive(sk->kind) ? AnimState::Idle : AnimState::Attack)
                           : static_cast<AnimState>(std::max(0, selected(Motion)));
     dragon.anim = state;
@@ -309,7 +314,28 @@ void PreviewWindow::reset() {
     const float aim = captureAim_ * kPi / 180.f;
     target_ = origin + Vec2{direction * std::cos(aim), -std::sin(aim)} * distance;
     // 고정 표적에 생존과 무행동만 설정하고 스킬 발동은 게임의 수동 입력 경로를 쓴다.
-    if (!sk->soulfire) {
+    if (sk->furnaceGate) {
+        // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
+        for (int i = 0; i < furnaceGate::variants; ++i) {
+            const EnemyKind kind = cleaveTargetKind_;
+            const float offset = captureGateCluster_ ? (i == 2 ? 375.f : 175.f) : 100.f + 145.f * i;
+            const Vec2 foot{origin.x + direction * offset, kFloorY};
+            Enemy& enemy = world_.spawnEnemy(kind, 1, {foot.x, foot.y - enemyDef(kind).radius}, false);
+            enemy.hp = enemy.maxHp = 1e20f;
+            enemy.stun = 10000.f;
+            enemy.facing = -direction;
+            if (i == 0) target_ = enemy.pos;
+            if (i == 1 && !captureGateCluster_) {
+                // 예고 중 뛰는 적을 따라가는 모습도 미리보기에서 확인한다.
+                enemy.stun = 0.f;
+                enemy.speed = 0.f;
+                enemy.attackCd = 10000.f;
+                enemy.castTotal = enemy.castTimer = enemy.lungeDash = .54f;
+                enemy.lungeFrom = enemy.pos;
+                enemy.lungeTo = enemy.pos + Vec2{direction * 40.f, -85.f};
+            }
+        }
+    } else if (!sk->soulfire) {
         if (sk->spectralCleave) {
             target_.x = origin.x + direction * std::clamp(sk->range * 0.55f * captureScale_, 58.f, 290.f);
             target_.y = kFloorY - enemyDef(cleaveTargetKind_).radius;
@@ -386,10 +412,12 @@ void PreviewWindow::reset() {
     if (sk->coreOverheat) duration_ = std::max(duration_, kCoreOverheatWindup + sk->duration);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
+    if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);
     duration_ += 0.15f;
     if (selected(Layer) == 2 || !body.bmp || skillIsPassive(sk->kind)) stepFps_ = std::max(1.f, sk->fxAnim.fps);
     if (layered) stepFps_ = 1.f / BreathCast::frameSeconds;
     if (sk->usesFurnaceBreath()) stepFps_ = 25.f;
+    if (sk->furnaceGate) stepFps_ = furnaceGate::fps;
 }
 
 void PreviewWindow::seek(float time) {
@@ -402,7 +430,8 @@ void PreviewWindow::seek(float time) {
         for (float remaining = time - time_; remaining > 0.f; remaining -= kStep) {
             const float dt = std::min(kStep, remaining);
             if (steelBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
-                                                    skill()->heatBladeStorm || skill()->carpetBombardment))) {
+                                                    skill()->heatBladeStorm || skill()->carpetBombardment ||
+                                                    skill()->furnaceGate))) {
                 PlayerInput input;
                 if (const auto& cast = world_.dragon().carpetCast;
                     cast && cast->time > carpet::lastDrop + .3f && cast->time < carpet::lastDrop + 1.f)
@@ -577,14 +606,15 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         // Keep the framing fixed across directions, layers and frames at each size.
         const float extraRoom = std::clamp((scale - 1.f) / 2.f, 0.f, 1.f);
         const SkillDef* sk = enemy ? nullptr : skill();
-        const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->usesFurnaceBreath());
-        const float camera = longBreath ? 0.48f / std::max(1.f, scale)
-            : (0.85f - 0.20f * extraRoom) / std::max(1.f, scale * 0.50f);
+        const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->usesFurnaceBreath());
+        const float camera = sk && sk->furnaceGate ? .94f / std::max(1.f, scale)
+            : longBreath ? .48f / std::max(1.f, scale)
+            : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
         canvas.TranslateTransform(width * 0.5f, height * (longBreath ? 0.5f : 0.65f - 0.10f * extraRoom));
         canvas.ScaleTransform(camera, camera);
         canvas.TranslateTransform(-kWorldWidth * 0.5f, -kFloorY);
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
-        else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->usesFurnaceBreath())));
+        else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())));
     }
     CLSID png{};
     if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png))) return false;
@@ -627,7 +657,12 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
         // Optional angle and backdrop keep the original six-field job format valid.
         float aim = 0.f;
         char backdrop = 'D';
-        if (!(job >> std::ws).eof() && (!(job >> aim >> backdrop) || !(job >> std::ws).eof())) return 2;
+        int gateCluster = 0;
+        if (!(job >> std::ws).eof()) {
+            if (!(job >> aim >> backdrop)) return 2;
+            if (!(job >> std::ws).eof() &&
+                (!(job >> gateCluster) || (gateCluster != 0 && gateCluster != 1) || !(job >> std::ws).eof())) return 2;
+        }
         if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
                 std::string::npos || fs::path(name).extension() != ".png" ||
             (direction != 'L' && direction != 'R') || !std::isfinite(time) || time < 0.f || time > 60.f ||
@@ -648,6 +683,7 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
             if (selectedItem >= SendMessageW(item(Motion), CB_GETCOUNT, 0, 0)) return 2;
             captureScale_ = scale;
             captureAim_ = aim;
+            captureGateCluster_ = gateCluster;
             select(Motion, selectedItem);
             CheckDlgButton(hwnd_, Flip, direction == 'L' ? BST_CHECKED : BST_UNCHECKED);
             reset();
@@ -697,7 +733,7 @@ void PreviewWindow::paint() {
             if (!folder_.empty()) {
                 constexpr float zoom[] = {0.5f, 1.f, 1.5f, 2.f, 3.f};
                 const SkillDef* sk = skill();
-                const float framing = sk && (sk->layeredBreath == "bonestorm" || sk->usesFurnaceBreath()) ? 0.60f : 1.f;
+                const float framing = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->usesFurnaceBreath()) ? 0.60f : 1.f;
                 const float scale = std::min(width / kWorldWidth, height / kWorldHeight) *
                                     zoom[std::clamp(selected(Zoom), 0, 4)] * framing;
                 canvas.TranslateTransform(width * 0.5f, height * 0.5f);
@@ -708,14 +744,14 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->usesFurnaceBreath())));
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())));
             }
         }
         Graphics screen(dc);

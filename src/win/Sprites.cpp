@@ -3,6 +3,7 @@
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 
 #include "core/World.h"
 
@@ -555,6 +556,24 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
                 data.columns = atlas.columns;
                 data.bmp = std::move(image);
                 sheets_[def.key + "/fx_" + atlas.key] = std::move(data);
+            }
+        }
+        if (std::any_of(def.skills.begin(), def.skills.end(), [](const SkillDef& sk) { return sk.furnaceGate; })) {
+            for (const auto& atlas : furnaceGate::atlases) {
+                const auto file = dir / "furnace_gate" / (std::string(atlas.key) + ".png");
+                auto image = loadPng(file, detachFiles_);
+                if (!image || image->GetWidth() != static_cast<unsigned>(atlas.width * atlas.columns) ||
+                    image->GetHeight() != static_cast<unsigned>(atlas.height * atlas.rows)) {
+                    warnings_.push_back(label + "/furnace_gate/" + atlas.key + ": atlas mismatch");
+                    continue;
+                }
+                SheetData data;
+                data.frames = atlas.frames;
+                data.frameW = atlas.width;
+                data.frameH = atlas.height;
+                data.columns = atlas.columns;
+                data.bmp = std::move(image);
+                sheets_[def.key + "/fx_gate_" + atlas.key] = std::move(data);
             }
         }
         for (const char* mask : {"overheat_idle", "overheat_idle_vent", "overheat_move", "overheat_fly", "overheat_attack"})

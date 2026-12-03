@@ -1,3 +1,4 @@
+#include "core/FurnaceGate.h"
 #include "core/CarpetBombardment.h"
 // 핵심 규칙 검증. Windows 없이도 빌드·실행된다.
 #include <cstdio>
@@ -5126,6 +5127,139 @@ static void testDemonDragon() {
     CHECK(restarted.hasDragon() && restarted.dragonRecord().species == demon);
 }
 
+static void testSteelFurnaceGate(Species steel) {
+    const auto& skill = speciesDef(steel).skills[5];
+    CHECK(skill.furnaceGate && skill.ultimate && !skill.ultimateUsesSouls && skill.unlockLevel == 15);
+    const auto setup = [&](World& w, int level) {
+        w.setBounds(kDesk);
+        w.setupDragon(steel, level, 0.f, {800.f, 460.f});
+        w.dragon().basicCd = 100.f;
+    };
+    const auto add = [](World& w, float x, float y = 460.f) {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, {x, y}, false);
+        e.hp = e.maxHp = 10000.f;
+        e.def = 0.f;
+        e.stun = 100.f;
+        return e.id;
+    };
+    World w;
+    setup(w, 15);
+    auto& d = w.dragon();
+    CHECK(w.ultimateSkill() == 5);
+    w.setSlots({5, -1, -1, -1});
+    CHECK(w.slotSkill(0) != 5);
+    const int close = add(w, 1000.f);
+    const int behind = add(w, 70.f);
+    const int far = add(w, 1550.f, 140.f);
+    PlayerInput fire;
+    fire.ultimate = true;
+    w.updateCombat(0.f, CombatMode::Direct, fire);
+    CHECK(d.furnaceGate && d.souls == 0 && d.skillCd[5] == skill.cooldown);
+    if (!d.furnaceGate || d.furnaceGate->pillars.size() != 3) { CHECK(false); return; }
+    auto& gates = d.furnaceGate->pillars;
+    CHECK(gates[0].targetId == close && gates[1].targetId == behind && gates[2].targetId == far);
+    CHECK(gates[1].foot.x == 70.f && gates[2].foot.y < gates[0].foot.y);
+    w.updateCombat(.374f, CombatMode::Direct, {});
+    CHECK(!gates[0].ignited && w.enemies()[0].hp == 10000.f);
+    // 폭발하는 틱에 적이 원래 불기둥 폭보다 멀리, X와 Y 모두 움직인다.
+    auto& moving = w.enemiesMutable()[0];
+    moving.stun = 0.f;
+    moving.castTimer = moving.lungeDash = .002f;
+    moving.lungeFrom = moving.pos;
+    moving.lungeTo = {1300.f, 335.f};
+    w.updateCombat(.002f, CombatMode::Direct, {});
+    CHECK(gates[0].ignited && gates[0].foot.x == 1300.f && gates[0].foot.y == moving.pos.y + moving.radius);
+    const float hit = mitigate(d.attack() * skill.power, 0.f);
+    CHECK(std::fabs(w.enemies()[0].hp - (10000.f - hit)) < .01f);
+    CHECK(w.enemies()[1].hp == 10000.f && w.enemies()[2].hp == 10000.f);
+
+    // 뒤쪽 표적에 첫 표적까지 모이면 둘 다 두 번째 불기둥에 맞는다. 첫 기둥은 옛 위치에 남는다.
+    moving.pos = w.enemies()[1].pos;
+    moving.stun = 100.f;
+    d.facing = {-1.f, 0.f};
+    w.updateCombat(.25f, CombatMode::Direct, {});
+    CHECK(gates[1].ignited && gates[0].foot.x == 1300.f);
+    CHECK(std::fabs(w.enemies()[0].hp - (10000.f - 2.f * hit)) < .01f);
+    CHECK(std::fabs(w.enemies()[1].hp - (10000.f - hit)) < .01f);
+    w.updateCombat(.20f, CombatMode::Direct, {});
+    CHECK(gates[2].ignited && w.enemies()[2].hp < 10000.f);
+    const float afterHit = w.enemies()[0].hp;
+    w.updateCombat(2.20f, CombatMode::Direct, {});
+    CHECK(!d.furnaceGate && w.enemies()[0].hp == afterHit && w.dots().empty());
+    CHECK(!w.castUltimate(false));
+    d.skillCd[5] = 0.f;
+    CHECK(w.castUltimate(false));
+    w.clearEnemies(false);
+    CHECK(!d.furnaceGate && !w.castUltimate(false));
+
+    World locked;
+    setup(locked, 14);
+    add(locked, 100.f);
+    CHECK(!locked.castUltimate(false));
+
+    World clustered;
+    setup(clustered, 15);
+    add(clustered, 1100.f);
+    add(clustered, 1100.f);
+    CHECK(clustered.castUltimate(false));
+    clustered.updateCombat(.8f, CombatMode::Direct, {});
+    // 대상이 둘뿐이어도 세 기둥이 생기고, 같은 자리에 있는 두 적이 모두 세 번 맞는다.
+    for (const Enemy& e : clustered.enemies())
+        CHECK(std::fabs(e.hp - (10000.f - 3.f * hit)) < .01f);
+
+    World advanced;
+    setup(advanced, 17);
+    add(advanced, 750.f);
+    const int replacement = add(advanced, 60.f, 200.f);
+    advanced.updateCombat(0.f, CombatMode::Auto, {});
+    auto& high = advanced.dragon().furnaceGate;
+    CHECK(high && high->pillars.size() == 5);
+    if (high) {
+        advanced.enemiesMutable()[0].alive = false;
+        advanced.updateCombat(.2f, CombatMode::Direct, {});
+        CHECK(high->pillars[0].targetId == replacement && high->pillars[0].foot.x == 60.f);
+        advanced.updateCombat(.6f, CombatMode::Direct, {});
+        for (const auto& pillar : high->pillars) CHECK(pillar.ignited);
+    }
+    for (const int level : {21, 22, 23}) {
+        World boundary;
+        setup(boundary, level);
+        add(boundary, 20.f);
+        CHECK(boundary.castUltimate(false));
+        const auto& gate = boundary.dragon().furnaceGate;
+        CHECK(gate && gate->pillars.size() == (level == 21 ? 9u : 10u));
+    }
+    World maxed;
+    setup(maxed, cfg::kMaxLevel);
+    add(maxed, 20.f);
+    maxed.enemiesMutable()[0].hp = maxed.enemiesMutable()[0].maxHp = 1e8f;
+    CHECK(maxed.castUltimate(false));
+    const auto& maxGate = maxed.dragon().furnaceGate;
+    CHECK(maxGate && maxGate->pillars.size() == 10);
+    const float firstWave = furnaceGate::seconds(furnaceGate::windupFrames);
+    maxed.updateCombat(firstWave, CombatMode::Direct, {});
+    maxed.updateFx(firstWave);
+    int impacts = 0;
+    for (const Fx& fx : maxed.fx()) {
+        if (fx.key != furnaceGate::hitFxKey) continue;
+        ++impacts;
+        CHECK(fx.scale == 4.f && fx.gateShadow && fx.gateShadow->kind == maxed.enemies()[0].kind);
+        CHECK(fx.gateShadow && fx.gateShadow->facing == maxed.enemies()[0].facing);
+        CHECK(std::fabs(fx.t) < .001f);
+        CHECK(fx.a.x == maxed.enemies()[0].pos.x && fx.a.y == maxed.enemies()[0].pos.y);
+    }
+    CHECK(impacts == 1);  // 첫 파동의 겹친 네 기둥은 한 피격 그림으로 표시
+    maxed.updateCombat(.425f, CombatMode::Direct, {});
+    maxed.updateFx(.425f);
+    if (maxGate) for (const auto& pillar : maxGate->pillars) CHECK(pillar.ignited);
+    const float allDamage = 1e8f - maxed.enemies()[0].hp;
+    const float expected = mitigate(maxed.dragon().attack() * skill.power, 0.f) * 10.f;
+    CHECK(std::fabs(allDamage - expected) <= 10.f * 4.f);  // 큰 체력의 float 반올림 오차
+    maxed.updateFx(0.f, true);
+    CHECK(std::none_of(maxed.fx().begin(), maxed.fx().end(), [](const Fx& fx) { return fx.key == furnaceGate::hitFxKey; }));
+    CHECK(furnaceGate::pillarCount(16, 15) == 4);
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -5146,7 +5280,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     CHECK(move.fps == 16.f && move.frameW == 256 && move.loop);
     const auto& attack = def.anims[static_cast<int>(AnimState::Attack)];
     CHECK(attack.fps == kSteelBasicFps && attack.frameW == 256 && !attack.loop);
-    CHECK(def.skills.size() == 5);
+    CHECK(def.skills.size() == 6);
 
     Game game;
     game.init(SaveData{}, kDesk);
@@ -5166,6 +5300,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelHeatBladeStorm(steel);
     testSteelFurnaceBreath(steel);
     testSteelCarpetBombardment(steel);
+    testSteelFurnaceGate(steel);
 
     game.placeDragon({700.f, 500.f});
     auto& world = game.world();
@@ -5206,6 +5341,14 @@ static void testSteelDragon(const std::filesystem::path& assets) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
+        loadDragonFolders("assets/dragons");
+        Species steel{};
+        if (!speciesFromKey("steel_dragon", steel)) return 1;
+        testSteelFurnaceGate(steel);
+        std::printf("%d passed, %d failed\n", g_passed, g_failed);
+        return g_failed ? 1 : 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--bone-shot") {
         testBoneShot(std::filesystem::u8path(argv[2]));
         std::printf("\n%d passed, %d failed\n", g_passed, g_failed);

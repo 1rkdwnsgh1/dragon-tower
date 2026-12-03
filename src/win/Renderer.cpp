@@ -1,6 +1,7 @@
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 #include "Renderer.h"
 
 #include <algorithm>
@@ -80,6 +81,158 @@ void fillCircle(Graphics& g, float cx, float cy, float r, const Color& c) {
 void strokeCircle(Graphics& g, float cx, float cy, float r, const Color& c, float w) {
     Pen pen(c, w);
     g.DrawEllipse(&pen, cx - r, cy - r, r * 2.f, r * 2.f);
+}
+
+// 금속 파편의 달군 모서리와 어두운 면을 따로 그리고, 이동 벡터를 따라 눕힌다.
+void gateFlake(Graphics& g, Vec2 p, Vec2 axis, float len, float width, float fuel, float opacity) {
+    const Vec2 side{-axis.y, axis.x};
+    const Vec2 tip = p + axis * len;
+    const PointF face[]{{p.x - side.x * width, p.y - side.y * width}, {tip.x, tip.y},
+                        {p.x + side.x * width, p.y + side.y * width},
+                        {p.x - axis.x * len * .38f, p.y - axis.y * len * .38f}};
+    const auto a = static_cast<BYTE>(255.f * std::clamp(opacity, 0.f, 1.f));
+    SolidBrush body(Color(a, 62, 38, 43));
+    g.FillPolygon(&body, face, 4);
+    Pen edge(Color(a, static_cast<BYTE>(132.f + 123.f * fuel),
+                   static_cast<BYTE>(37.f + 158.f * fuel), static_cast<BYTE>(25.f + 86.f * fuel)),
+             std::max(1.f, width * .62f));
+    g.DrawLine(&edge, face[0], face[1]);
+}
+
+// 시전자와 표적이 같은 불씨를 쓰되 크기만 각자의 실루엣에 맞춘다.
+void gateOrbit(Graphics& g, Vec2 center, float rx, float ry, float size, float f,
+               float charge, bool front, float opacity = 1.f) {
+    for (int i = 0; i < 4; ++i) {
+        const float angle = 0.78f + 1.5707963f * i + f * .079f;
+        const float depth = std::sin(angle);
+        if ((depth > 0.f) != front) continue;
+        const float k = size * (front ? 1.f : .8f) * (.79f + .22f * charge) *
+                        (1.f + .10f * std::sin(f * 1.03f + i * 2.41f));
+        const float amber = opacity * (front ? .94f : .67f) * (.75f + charge * .25f);
+        const Vec2 p{center.x + rx * std::cos(angle), center.y + ry * depth};
+        const float lean = depth * k * .49f;
+        const auto a = static_cast<BYTE>(255.f * std::clamp(amber, 0.f, 1.f));
+        GraphicsPath shell;
+        shell.AddBezier(p.x, p.y, p.x - k * .69f, p.y - k * .10f,
+                        p.x - k * .69f, p.y - k * .70f, p.x + lean, p.y - k * 1.22f);
+        shell.AddBezier(p.x + lean, p.y - k * 1.22f, p.x + lean * .72f, p.y - k * .63f,
+                        p.x + k * .77f, p.y - k * .29f, p.x, p.y);
+        SolidBrush skin(Color(a, 229, 65, 13));
+        g.FillPath(&skin, &shell);
+        GraphicsPath core;
+        core.AddBezier(p.x, p.y - k * .10f, p.x - k * .36f, p.y - k * .23f,
+                       p.x - k * .25f, p.y - k * .46f, p.x + lean * .6f, p.y - k * .84f);
+        core.AddBezier(p.x + lean * .6f, p.y - k * .84f, p.x + k * .22f, p.y - k * .46f,
+                       p.x + k * .42f, p.y - k * .17f, p.x, p.y - k * .10f);
+        SolidBrush hot(Color(a, 255, static_cast<BYTE>(172.f + 43.f * charge), 75));
+        g.FillPath(&hot, &core);
+        fillCircle(g, p.x, p.y - k * .23f, k * .14f, Color(a, 255, 234, 154));
+        const Vec2 wake{center.x + rx * std::cos(angle - .22f), center.y + ry * std::sin(angle - .22f)};
+        fillCircle(g, wake.x, wake.y - k * .18f, k * .125f, Color(a / 2, 255, 132, 37));
+    }
+}
+
+void gateCore(Graphics& g, Vec2 origin, float size, float facing, float f, float alpha) {
+    const float charge = std::clamp((f + 1.f) / 9.f, 0.f, 1.f);
+    const float release = std::clamp((f - 9.f) / 6.f, 0.f, 1.f);
+    const float fade = (1.f - release) * alpha;
+    for (int slat = 0; slat < 3; ++slat) {
+        const float x = origin.x + facing * (slat * .054f - .045f) * size;
+        const float y = origin.y + (slat * .022f + release * .016f) * size;
+        const float w = size * (.054f + charge * .04f);
+        const float h = size * (.018f + charge * .013f);
+        const PointF plate[]{{x - facing * w, y - h}, {x + facing * w * .43f, y - h * .8f},
+                             {x + facing * w, y + h * .2f}, {x - facing * w * .47f, y + h}};
+        const BYTE a = static_cast<BYTE>(235.f * fade * (.25f + .75f * charge));
+        SolidBrush tunnel(Color(a, 117, 38, 25));
+        g.FillPolygon(&tunnel, plate, 4);
+        Pen rim(Color(a, 255, static_cast<BYTE>(88.f + 130.f * charge), 64),
+                std::max(1.f, size * .019f));
+        g.DrawLine(&rim, plate[0], plate[1]);
+    }
+}
+
+void gateSteam(Graphics& g, Vec2 origin, float size, float facing, float f, float alpha) {
+    for (int i = 0; i < 3; ++i) {
+        const float p = (f - 8.f - i * .65f) / (6.2f - i * .35f);
+        if (p < 0.f || p >= 1.f) continue;
+        const float opacity = (1.f - p) * (.9f - .11f * i) * alpha;
+        const Vec2 a{origin.x - facing * size * (.035f * i + .06f * p), origin.y - size * .032f * i};
+        const float length = size * (.09f + p * (.26f + .05f * i));
+        const Vec2 b{a.x - facing * length, a.y - size * (.07f + p * .22f)};
+        const float w = size * (.022f + p * .035f);
+        GraphicsPath plume;
+        plume.AddBezier(a.x, a.y, a.x - facing * length * .38f, a.y - w * 2.f,
+                        b.x + facing * length * .24f, b.y - w * 1.7f, b.x, b.y - w);
+        plume.AddBezier(b.x, b.y - w, b.x + facing * length * .08f, b.y + w * 1.3f,
+                        a.x - facing * length * .45f, a.y + w, a.x, a.y);
+        plume.CloseFigure();
+        SolidBrush vapor(Color(static_cast<BYTE>(174.f * opacity), 245, 240, 226));
+        g.FillPath(&vapor, &plume);
+    }
+}
+
+void gateImpact(Graphics& g, const Fx& fx, float charScale) {
+    const float p = fx.t / furnaceGate::seconds(furnaceGate::hitFlakeFrames);
+    if (p >= 1.f) return;
+    const float s = std::clamp(fx.radius, 13.f, 48.f) * charScale;
+    const Vec2 axes[]{{-.88f, -.48f}, {.76f, -.65f}, {-.36f, -.93f}, {.98f, -.18f}, {.40f, -.91f}};
+    for (int i = 0; i < std::min(5, 2 + static_cast<int>(fx.scale)); ++i) {
+        const float reach = s * (.55f + p * (1.42f + .18f * i));
+        Vec2 pos = fx.a + axes[i] * reach;
+        pos.y += s * p * p * .79f;
+        gateFlake(g, pos, axes[i], s * (.33f - .024f * i) * (1.f - .52f * p),
+                  std::max(1.3f, s * .115f), 1.f - p, 1.f - p * p);
+    }
+}
+
+// 피격 스프라이트의 알파를 얇은 수평 띠로 나눠 실제 적의 외곽선을 열기처럼 흔든다.
+void gateSilhouette(Graphics& g, const Sprites& sprites, const Fx& fx, float charScale) {
+    if (!fx.gateShadow) return;
+    const auto& e = enemyDef(fx.gateShadow->kind);
+    const std::string key = "enemy:" + e.key;
+    AnimState state = AnimState::Hit;
+    const Sheet sheet = sprites.sheet(key, state, &state);
+    const float p = std::clamp(fx.t / fx.duration, 0.f, 1.f);
+    const float bodyH = fx.radius * 2.6f * charScale;
+    const float lift = bodyH * (.52f * std::sin(p * 1.5707963f));
+    const float opacity = 1.f - std::clamp((p - .56f) / .44f, 0.f, 1.f);
+    if (!sheet.bmp || sheet.frameH <= 0) {
+        SolidBrush shadow(Color(static_cast<BYTE>(243.f * opacity), 14, 9, 17));
+        g.FillEllipse(&shadow, fx.a.x - fx.radius, fx.a.y - fx.radius - lift, fx.radius * 2.f, fx.radius * 2.f);
+        return;
+    }
+    const auto& anim = e.anims[static_cast<int>(state)];
+    const int frame = animFrame(fx.t, anim.fps, sheet.frames, false);
+    const int cols = sheet.columns > 0 ? sheet.columns : sheet.frames;
+    const float h = bodyH * anim.renderScale * (1.f + .12f * p);
+    const float w = h * sheet.frameW / sheet.frameH;
+    const float y = fx.a.y + fx.radius - h * (240.f / 256.f) - lift;
+    const int srcX = (frame % cols) * sheet.frameW, srcY = (frame / cols) * sheet.frameH;
+    const bool flip = e.artFacesRight ? fx.gateShadow->facing < 0.f : fx.gateShadow->facing > 0.f;
+    ColorMatrix ink = {{{0.f, 0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f, 0.f},
+                        {0.f, 0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, opacity, 0.f},
+                        {.036f, .019f, .047f, 0.f, 1.f}}};
+    ImageAttributes ia;
+    ia.SetColorMatrix(&ink, ColorMatrixFlagsDefault, ColorAdjustTypeBitmap);
+    ia.SetWrapMode(WrapModeTileFlipXY);
+    const auto transform = g.Save();
+    g.TranslateTransform(fx.a.x, y);
+    if (flip) g.ScaleTransform(-1.f, 1.f);
+    constexpr int bands = 12;
+    for (int i = 0; i < bands; ++i) {
+        const int top = i * sheet.frameH / bands;
+        const int bottom = (i + 1) * sheet.frameH / bands;
+        if (bottom <= top) continue;
+        const float frac = float(top) / sheet.frameH;
+        const float bend = std::sin(13.f * frac - p * 14.f) * h * (.015f + .057f * p) *
+                           (1.f - frac * .55f);
+        g.DrawImage(sheet.bmp, RectF(-w * .5f + bend, frac * h, w,
+                    (bottom - top) * h / sheet.frameH + .16f),
+                    static_cast<REAL>(srcX), static_cast<REAL>(srcY + top),
+                    static_cast<REAL>(sheet.frameW), static_cast<REAL>(bottom - top), UnitPixel, &ia);
+    }
+    g.Restore(transform);
 }
 
 std::string fmtInt(float v) {
@@ -907,6 +1060,11 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     const SkillDef* breath = !preview && d.breath ? &sp.skills[static_cast<size_t>(d.breath->skill)] : nullptr;
     const Sheet breathBody = breath ? sprites.breathBody(sp, *breath) : Sheet{};
     const bool breathing = breathBody.bmp != nullptr;
+    const float gateFrame = d.furnaceGate ? d.furnaceGate->elapsed * furnaceGate::fps : -1.f;
+    const bool gateCast = !preview && d.alive && !breathing && !bombing &&
+        state != AnimState::Hit && state != AnimState::Death &&
+        gateFrame >= 0.f && gateFrame < furnaceGate::castPoseEnd;
+    if (gateCast) state = AnimState::Attack;
     if (breathing) state = AnimState::Attack;
     Sheet sh = breathing ? breathBody : sprites.sheet(sp.key, state);
     // v1.4: 스킬 전용 본체 모션이 재생 중이고 그 시트가 있으면 공용 attack 대신 그것을 쓴다.
@@ -1009,6 +1167,11 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         if (!preview)
             markRegion(RectF(x - drawH * 0.5f, cyAdj - drawH * 0.5f, drawH, drawH), 4.f);
         int frame = breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
+        if (gateCast && !skillAnim) {
+            // 승인된 ATTACK 시트에서 압축하고 버틴 뒤 첫 점화에 빠르게 푸는 시전 포즈.
+            constexpr int poses[]{0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 7, 8, 8, 9};
+            frame = std::min(sh.frames - 1, poses[static_cast<int>(gateFrame)]);
+        }
         const bool steelMotion = !preview && !skillAnim && !breathing && sp.key == "steel_dragon";
         int idleVentFrame = -1;
         if (steelMotion && state == AnimState::Idle && sh.frames == steel::idleFrames) {
@@ -1117,7 +1280,34 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                                  height / (cfg::kDragonRadius * 3.f), 0.f, flip);
             }
         }
-        if (showBody) drawSheetFrame(g, sh, frame, x, cyAdj, drawH, flip, flash, alpha);
+        const float push = gateCast ? std::clamp(gateFrame / 8.f, 0.f, 1.f) : 0.f;
+        const float recoil = gateCast ? std::clamp((gateFrame - 9.f) / 5.f, 0.f, 1.f) : 0.f;
+        const float squat = gateCast ? (gateFrame < 9.f ? .10f * push * push : -.045f * (1.f - recoil)) : 0.f;
+        const float drawY = cyAdj + squat * drawH * .44f;
+        const float dir = flip ? -1.f : 1.f;
+        const auto castOrbit = [&](bool front) {
+            if (!effects || !gateCast || gateFrame >= furnaceGate::windupFrames) return;
+            const float charge = gateFrame / furnaceGate::windupFrames;
+            gateOrbit(g, {x, drawY + drawH * .18f}, drawH * .56f, drawH * .16f,
+                      std::clamp(drawH * .13f, 7.f, 22.f), gateFrame, charge, front, alpha);
+        };
+        castOrbit(false);
+        if (effects && gateCast)
+            gateSteam(g, {x - dir * .08f * drawH, drawY + .07f * drawH}, drawH, dir, gateFrame, alpha);
+        if (showBody) {
+            const auto transform = g.Save();
+            if (gateCast) {
+                // 세로 압축은 발 앵커를 기준으로 한다. 이동과 충돌 판정은 건드리지 않는다.
+                g.TranslateTransform(x, cyAdj + .4375f * drawH);
+                g.ScaleTransform(1.f, 1.f - squat);
+                g.TranslateTransform(-x, -(cyAdj + .4375f * drawH));
+            }
+            drawSheetFrame(g, sh, frame, x, cyAdj, drawH, flip, flash, alpha);
+            g.Restore(transform);
+        }
+        if (effects && gateCast)
+            gateCore(g, {x + dir * .12f * drawH, drawY + .18f * drawH}, drawH, dir, gateFrame, alpha);
+        castOrbit(true);
         if (steelMotion && effects && (d.overheatSkill >= 0 || d.overheatResidual > 0.f)) {
             const char* mask = nullptr;
             if (state == AnimState::Idle) mask = idleVentFrame >= 0 ? "overheat_idle_vent" : "overheat_idle";
@@ -1148,7 +1338,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                     if (fx.frames == sh.frames && fx.frameW == sh.frameW && fx.frameH == sh.frameH)
                         drawSheetFrame(g, fx, frame, x, cyAdj, drawH, flip, 0.f, alpha);
                 }
-            } else if (state == AnimState::Attack && sh.frames == 10) {
+            } else if (!gateCast && state == AnimState::Attack && sh.frames == 10) {
                 const Sheet heat = sprites.fxSheet(sp.key, "basic_heat");
                 if (heat.frames == sh.frames && heat.frameW == sh.frameW && heat.frameH == sh.frameH)
                     drawSheetFrame(g, heat, frame, x, cyAdj, drawH, flip, 0.f, alpha);
@@ -2319,6 +2509,65 @@ void Renderer::drawCarpetSprite(Graphics& g, const Sprites& sprites, int layer, 
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront) {
+    // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
+    const auto drawGate = [&](const DragonActor& dragon) {
+        if (!dragon.alive || !dragon.furnaceGate) return;
+        const auto& cast = *dragon.furnaceGate;
+        const int frame = static_cast<int>(cast.elapsed * furnaceGate::fps + 1e-5f);
+        const auto draw = [&](int atlasIndex, int local, Vec2 foot) {
+            const auto& atlas = furnaceGate::atlases[atlasIndex];
+            if (local < 0 || local >= atlas.frames) return;
+            const Sheet sheet = sprites.fxSheet("steel_dragon", std::string("gate_") + atlas.key);
+            const float x = (atlas.width * .5f - atlas.anchorX) * cast.scale * (cast.facingLeft ? -1.f : 1.f);
+            const float y = (atlas.height * .5f - atlas.anchorY) * cast.scale;
+            drawSheetFrame(g, sheet, local, foot.x + x, foot.y + y,
+                           atlas.height * cast.scale, cast.facingLeft, 0.f, 1.f);
+        };
+        // 다음 점화가 가장 가까운 표식만 같은 위치에 한 번 그린다.
+        struct Warning { Vec2 foot; int targetId, local; };
+        std::vector<Warning> warnings;
+        for (size_t i = 0; i < cast.pillars.size(); ++i) {
+            const auto& p = cast.pillars[i];
+            const int local = frame - furnaceGate::ignitionFrame(static_cast<int>(i % furnaceGate::variants));
+            if (p.ignited || local < -furnaceGate::windupFrames || local >= 0) continue;
+            auto existing = std::find_if(warnings.begin(), warnings.end(), [&](const Warning& a) {
+                return a.foot.x == p.foot.x && a.foot.y == p.foot.y;
+            });
+            if (existing == warnings.end()) warnings.push_back({p.foot, p.targetId, local});
+            else if (existing->local < local) *existing = {p.foot, p.targetId, local};
+        }
+        for (const auto& warning : warnings) {
+            const auto target = std::find_if(w.enemies().begin(), w.enemies().end(), [&](const Enemy& e) {
+                return e.alive && e.id == warning.targetId;
+            });
+            const float s = target == w.enemies().end() ? 23.f : std::clamp(target->radius * charScale, 14.f, 75.f);
+            const Vec2 center{warning.foot.x, warning.foot.y - s * .86f};
+            const float charge = (warning.local + furnaceGate::windupFrames + 1.f) / furnaceGate::windupFrames;
+            gateOrbit(g, center, s * 1.38f, s * .53f, std::clamp(s * .43f, 7.f, 22.f),
+                      cast.elapsed * furnaceGate::fps, charge, inFront);
+        }
+        // 같은 파동의 같은 위치에는 동일한 불기둥을 여러 번 칠하지 않는다. 피해는 각각 계산한다.
+        std::array<std::vector<Vec2>, furnaceGate::variants> drawn;
+        for (size_t i = 0; i < cast.pillars.size(); ++i) {
+            const int variant = static_cast<int>(i % furnaceGate::variants);
+            const int t = frame - furnaceGate::ignitionFrame(variant);
+            const Vec2 foot = cast.pillars[i].foot;
+            auto& feet = drawn[variant];
+            if (std::any_of(feet.begin(), feet.end(), [&](Vec2 seen) { return seen.x == foot.x && seen.y == foot.y; }))
+                continue;
+            feet.push_back(foot);
+            if (inFront) {
+                draw(3 + variant * 3, t, foot);
+                draw(4 + variant * 3, t, foot);
+            } else {
+                if (t >= 0) draw(0, t + furnaceGate::windupFrames, foot);
+                draw(1, t, foot);
+                draw(2 + variant * 3, t, foot);
+            }
+        }
+    };
+    drawGate(w.dragon());
+    for (const auto& member : w.party()) drawGate(member.actor);
     if (!inFront) {
         for (int layer = carpet::smoke; layer <= carpet::explosion; ++layer) {
             for (const Fx& f : w.fx()) {
@@ -2331,6 +2580,11 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         if (f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
         if (f.inFront != inFront) continue;  // 이 층이 아니다
+        if (f.key == furnaceGate::hitFxKey) {
+            gateSilhouette(g, sprites, f, charScale);
+            gateImpact(g, f, charScale);
+            continue;
+        }
         if (f.key.rfind("heat_blade_", 0) == 0) {
             const int index = f.key == "heat_blade_launch" ? heatBlade::launch :
                 f.key == "heat_blade_contact" ? heatBlade::contact : heatBlade::disappear;

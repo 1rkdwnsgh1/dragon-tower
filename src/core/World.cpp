@@ -1,5 +1,6 @@
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -232,6 +233,8 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    dragon_.furnaceGate.reset();
+    for (auto& member : party_) member.actor.furnaceGate.reset();
     clearCarpetBombardment();
     dragon_.overheatSkill = -1;
     dragon_.heatBladeStorm.reset();
@@ -777,6 +780,8 @@ const char* World::ultimateBlockedReason(bool inCombat) const {
     const SkillDef& s = speciesDef(d.species).skills[static_cast<size_t>(i)];
     if (d.procession || d.skillCast || (d.breath && d.breath->elapsed < d.breath->inputLock) || d.held)
         return "시전 중 잠금";
+    if (s.furnaceGate && (d.furnaceGate || d.flying || d.carpetCast || d.dashTime > 0.f))
+        return "지상에서 사용 가능";
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return "궁극기 재사용 대기";
     if (s.ultimateUsesSouls && !ultimateCharge().full()) return "영혼 10개 필요";
     if (!inCombat) return "전투 중에 사용 가능";
@@ -797,6 +802,18 @@ bool World::castUltimate(bool aiChoice) {
     const bool cast = castSkill(i, aiChoice);
     if (cast && s.ultimateUsesSouls) dragon_.souls = std::max(0, dragon_.souls - kUltimateSoulCost);
     return cast;
+}
+
+static Vec2 furnaceFoot(const Enemy& enemy) {
+    return {enemy.pos.x, enemy.pos.y + enemy.radius};
+}
+
+static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale, float sizeScale) {
+    const float nearestX = std::clamp(e.pos.x, foot.x - radius, foot.x + radius);
+    const float nearestY = std::clamp(e.pos.y, foot.y - furnaceGate::previewHeight * scale, foot.y);
+    const float reach = scaledBody(e.radius, sizeScale);
+    const float dx = e.pos.x - nearestX, dy = e.pos.y - nearestY;
+    return dx * dx + dy * dy <= reach * reach;
 }
 
 bool World::castSkill(int i, bool aiChoice) {
@@ -907,6 +924,28 @@ bool World::castSkill(int i, bool aiChoice) {
             break;
         }
         case SkillKind::Line: {
+            if (s.furnaceGate) {
+                if (!s.ultimate || s.radius <= 0.f ||
+                    d.furnaceGate || d.flying || d.dashTime > 0.f) return false;
+                std::vector<const Enemy*> targets;
+                for (const Enemy& e : enemies_)
+                    if (e.alive && !e.hopping()) targets.push_back(&e);
+                if (targets.empty()) return false;
+                std::sort(targets.begin(), targets.end(), [&](const Enemy* a, const Enemy* b) {
+                    const Vec2 va = a->pos - d.pos, vb = b->pos - d.pos;
+                    const float da = va.x * va.x + va.y * va.y, db = vb.x * vb.x + vb.y * vb.y;
+                    return da == db ? a->id < b->id : da < db;
+                });
+                FurnaceGateCast gate{{}, furnaceGate::artScale, s.radius, d.attack() * s.power, d.facing.x < 0.f};
+                const int count = furnaceGate::pillarCount(d.level, s.unlockLevel);
+                gate.pillars.reserve(static_cast<size_t>(count));
+                for (int j = 0; j < count; ++j) {
+                    const Enemy& target = *targets[static_cast<size_t>(j) % targets.size()];
+                    gate.pillars.push_back({target.id, furnaceFoot(target)});
+                }
+                d.furnaceGate = std::move(gate);
+                break;
+            }
             if (s.carpetBombardment) {
                 if (d.carpetCast || d.breath || d.skillCast || d.steelAttack) return false;
                 const float direction = d.facing.x < 0.f ? -1.f : 1.f;
@@ -1085,6 +1124,78 @@ bool World::castSkill(int i, bool aiChoice) {
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
+}
+
+void World::resolveFurnaceGate(float dt) {
+    auto& active = dragon_.furnaceGate;
+    if (!active) return;
+    if (!dragon_.alive) {
+        active.reset();
+        return;
+    }
+    auto& cast = *active;
+    // 적이 이번 틱에 이동·밀려난 위치를 반영한 다음, 피해를 주기 전에 모든 앵커를 갱신한다.
+    const auto follow = [&](FurnaceGatePillar& pillar) {
+        if (pillar.ignited) return;
+        const Enemy* target = findEnemy(pillar.targetId);
+        if (!target || target->hopping()) {
+            // 표적이 먼저 죽으면 마지막 위치에서 가장 가까운 타격 가능 적을 찾는다.
+            float best = std::numeric_limits<float>::infinity();
+            target = nullptr;
+            for (const Enemy& enemy : enemies_) {
+                if (!enemy.alive || enemy.hopping()) continue;
+                const Vec2 delta = furnaceFoot(enemy) - pillar.foot;
+                const float dist = delta.x * delta.x + delta.y * delta.y;
+                if (dist < best || (dist == best && target && enemy.id < target->id)) {
+                    best = dist;
+                    target = &enemy;
+                }
+            }
+            pillar.targetId = target ? target->id : 0;
+        }
+        if (target) pillar.foot = furnaceFoot(*target);
+    };
+    for (auto& pillar : cast.pillars) follow(pillar);
+    bool resolvedPhase = false;
+    for (int phase = 0; phase < furnaceGate::variants; ++phase) {
+        if (cast.elapsed + 1e-6f < furnaceGate::seconds(furnaceGate::ignitionFrame(phase))) break;
+        const size_t first = static_cast<size_t>(phase);
+        if (first >= cast.pillars.size() || cast.pillars[first].ignited) continue;
+        // 긴 프레임에서 여러 파동이 동시에 도착해도 앞 파동이 죽인 표적을 다시 배정한다.
+        if (resolvedPhase)
+            for (size_t i = first; i < cast.pillars.size(); i += furnaceGate::variants) follow(cast.pillars[i]);
+        for (size_t i = first; i < cast.pillars.size(); i += furnaceGate::variants) cast.pillars[i].ignited = true;
+        for (Enemy& e : enemies_) {
+            if (!e.alive || e.hopping()) continue;
+            const float before = e.hp;
+            int hits = 0;
+            for (size_t i = first; i < cast.pillars.size() && e.alive; i += furnaceGate::variants) {
+                const auto& pillar = cast.pillars[i];
+                if (e.id != pillar.targetId && !inFurnacePillar(e, pillar.foot, cast.radius, cast.scale, sizeScale_))
+                    continue;
+                damageEnemy(e, cast.damage, false);
+                ++hits;
+            }
+            if (hits > 0) {
+                const float age = std::max(0.f, cast.elapsed - furnaceGate::seconds(furnaceGate::ignitionFrame(phase)));
+                const float fxLength = furnaceGate::seconds(furnaceGate::hitFxFrames);
+                if (age < fxLength) {
+                    // 한 파동에서 같은 적이 여러 번 맞아도 그림은 한 번만 만든다.
+                    addFx(FxType::Hit, e.pos, e.pos, e.radius, fxLength, 0xFFFFD17C);
+                    Fx& impact = fx_.back();
+                    impact.key = furnaceGate::hitFxKey;
+                    impact.gateShadow = FurnaceGateShadow{e.kind, e.facing};
+                    impact.scale = static_cast<float>(std::min(hits, 4));
+                    impact.t = age - dt;  // 프레임 끝의 FX 시계가 이번 dt를 한 번만 더한다.
+                }
+                const std::string total = intText(before - e.hp);
+                addText(hits > 1 ? total + " x" + std::to_string(hits) : total,
+                        e.pos - Vec2{0.f, e.radius + 14.f + 13.f * phase}, kColorDamageToEnemy, 16.f, 0.8f);
+            }
+        }
+        resolvedPhase = true;
+    }
+    if (cast.elapsed >= furnaceGate::seconds(furnaceGate::frameCount)) active.reset();
 }
 
 void World::cancelProcession() {
@@ -2049,6 +2160,7 @@ void World::damageDragon(float raw) {
         d.hp = 0.f;
         d.alive = false;
         d.carpetCast.reset();
+        d.furnaceGate.reset();
         d.flying = false;
         resetSouls();
         d.breath.reset();
@@ -2249,6 +2361,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         ? d.skillCast->lockTime - d.skillCast->elapsed : 0.f;
     const float moveDt = std::max(0.f, dt - std::max(windupLeft, soulfireLock));
     advanceProcession(dt);
+    if (d.furnaceGate) d.furnaceGate->elapsed += dt;
     const bool mobileBreath = d.breath &&
         speciesDef(d.species).skills[static_cast<size_t>(d.breath->skill)].usesFurnaceBreath();
     if (!mobileBreath) advanceBreath(dt);
@@ -2332,6 +2445,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
+    resolveFurnaceGate(dt);
+    for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
+        if (!party_[static_cast<size_t>(k)].actor.furnaceGate) continue;
+        swapAlly(k);
+        resolveFurnaceGate(dt);
+        swapAlly(k);
+    }
 
     // 공격 예고 판정
     for (AttackZone& z : zones_) z.t += dt;
@@ -2528,6 +2648,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 }
 
 void World::updateFx(float dt, bool combatEnded) {
+    if (combatEnded) {
+        dragon_.furnaceGate.reset();
+        for (auto& member : party_) member.actor.furnaceGate.reset();
+    }
     dragon_.overheatResidual = std::max(0.f, dragon_.overheatResidual - dt);
     if (!dragon_.alive) dragon_.heatBladeStorm.reset();
     if (combatEnded) {
@@ -2535,7 +2659,7 @@ void World::updateFx(float dt, bool combatEnded) {
         dragon_.heatBladeStorm.reset();
         for (auto& member : party_) member.actor.heatBladeStorm.reset();
         fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) {
-            return fx.key.rfind("heat_blade_", 0) == 0;
+            return fx.key.rfind("heat_blade_", 0) == 0 || fx.key == furnaceGate::hitFxKey;
         }), fx_.end());
     }
     if (combatEnded || !dragon_.alive) dragon_.overheatSkill = -1;

@@ -242,6 +242,19 @@ struct CarpetFlight {
     float duration, firstStep, scale, impactScale, radius;
 };
 
+struct FurnaceGatePillar {
+    int targetId;
+    Vec2 foot;
+    bool ignited = false;
+};
+
+struct FurnaceGateCast {
+    std::vector<FurnaceGatePillar> pillars;
+    float scale, radius, damage;
+    bool facingLeft;
+    float elapsed = 0.f;
+};
+
 struct CarpetCast {
     int skill;
     float direction;
@@ -313,6 +326,11 @@ enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Deat
 // 도형으로 그리던 기존 효과도 같은 세 단계를 가진다(전체 길이는 그대로, 비율로 나눈다).
 enum class FxPhase { Windup, Hold, Tail };
 
+struct FurnaceGateShadow {
+    EnemyKind kind;
+    float facing;
+};
+
 struct Fx {
     FxType type = FxType::Ring;
     Vec2 a, b;
@@ -327,6 +345,7 @@ struct Fx {
     float offsetX = 0.f;  // 100% 기준 px. 바라보는 쪽이 양수 (그릴 때 charScale 을 곱한다)
     float offsetY = 0.f;  // 100% 기준 px. 위가 음수
     float windup = 0.f, hold = 0.f, tail = 0.f;  // 세 단계 길이. 합이 duration 이다
+    std::optional<FurnaceGateShadow> gateShadow;
     FxPhase phase() const;
     float phaseProgress() const;  // 지금 단계 안에서 0..1
 };
@@ -438,6 +457,7 @@ struct DragonActor {
     int overheatSkill = -1;
     std::optional<HeatBladeStorm> heatBladeStorm;
     std::optional<CarpetCast> carpetCast;
+    std::optional<FurnaceGateCast> furnaceGate;
     float overheatWindup = 0.f;
     float overheatResidual = 0.f;
     std::optional<SteelAttackCast> steelAttack;  // F06에서 소모한다.
@@ -688,6 +708,7 @@ private:
     // 회피 규칙은 예고 판정과 같다. maxHits 마리까지 맞히고 맞힌 수를 돌려준다.
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
+    void resolveFurnaceGate(float dt);
     void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false);
     void damageDragon(float raw);
     float dragonDodgeChance() const;
