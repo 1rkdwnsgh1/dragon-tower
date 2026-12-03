@@ -326,6 +326,11 @@ enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Deat
 // 도형으로 그리던 기존 효과도 같은 세 단계를 가진다(전체 길이는 그대로, 비율로 나눈다).
 enum class FxPhase { Windup, Hold, Tail };
 
+struct FurnaceGateShadow {
+    EnemyKind kind;
+    float facing;
+};
+
 struct Fx {
     FxType type = FxType::Ring;
     Vec2 a, b;
@@ -340,6 +345,7 @@ struct Fx {
     float offsetX = 0.f;  // 100% 기준 px. 바라보는 쪽이 양수 (그릴 때 charScale 을 곱한다)
     float offsetY = 0.f;  // 100% 기준 px. 위가 음수
     float windup = 0.f, hold = 0.f, tail = 0.f;  // 세 단계 길이. 합이 duration 이다
+    std::optional<FurnaceGateShadow> gateShadow;
     FxPhase phase() const;
     float phaseProgress() const;  // 지금 단계 안에서 0..1
 };

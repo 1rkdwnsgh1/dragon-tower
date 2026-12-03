@@ -5243,7 +5243,8 @@ static void testSteelFurnaceGate(Species steel) {
     for (const Fx& fx : maxed.fx()) {
         if (fx.key != furnaceGate::hitFxKey) continue;
         ++impacts;
-        CHECK(fx.scale == 4.f);
+        CHECK(fx.scale == 4.f && fx.gateShadow && fx.gateShadow->kind == maxed.enemies()[0].kind);
+        CHECK(fx.gateShadow && fx.gateShadow->facing == maxed.enemies()[0].facing);
         CHECK(std::fabs(fx.t) < .001f);
         CHECK(fx.a.x == maxed.enemies()[0].pos.x && fx.a.y == maxed.enemies()[0].pos.y);
     }

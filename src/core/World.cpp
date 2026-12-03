@@ -1184,6 +1184,7 @@ void World::resolveFurnaceGate(float dt) {
                     addFx(FxType::Hit, e.pos, e.pos, e.radius, fxLength, 0xFFFFD17C);
                     Fx& impact = fx_.back();
                     impact.key = furnaceGate::hitFxKey;
+                    impact.gateShadow = FurnaceGateShadow{e.kind, e.facing};
                     impact.scale = static_cast<float>(std::min(hits, 4));
                     impact.t = age - dt;  // 프레임 끝의 FX 시계가 이번 dt를 한 번만 더한다.
                 }
