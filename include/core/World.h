@@ -441,6 +441,14 @@ struct BreathCast {
 
 // 2026-11-18: hit_frame= 을 적은 스킬의 진행 상태. 시전부터 타격까지는 제자리에 서서
 // 모션만 재생하고, fx_frame 에 효과를, hit_frame 에 피해를 낸다(SkillDef::usesTimedHit).
+struct BlackwindCast {
+    Vec2 center;
+    float radius = 0.f;
+    float damage = 0.f;
+    // Snapshot contact feet; the hit redraw does not follow or pull its victims.
+    std::vector<Vec2> impacts;
+};
+
 struct SkillCast {
     int skill = -1;
     Vec2 aim;                // 시전할 때 정한 방향. 준비 중 대상이 죽어도 이 방향으로 나간다
@@ -452,6 +460,7 @@ struct SkillCast {
     bool hitDone = false;
     bool facingLeft = false;
     unsigned soulfireCastId = 0;
+    std::optional<BlackwindCast> blackwind;
     std::optional<Vec2> boneShotOrigin;
     bool boneShotBasic = false;
     int boneShotTargetId = 0;

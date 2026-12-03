@@ -1,4 +1,5 @@
 #include "core/DemonRiftLash.h"
+#include "core/DemonBlackwind.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -1050,6 +1051,19 @@ void Renderer::drawSoulfireBodyVfx(Graphics& g, const DragonActor& d, const Spri
 
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
                           float height, bool preview, bool showBody, bool effects, double effectTime) {
+    if (!preview && d.alive && d.skillCast && d.skillCast->blackwind &&
+        sprites.fxSheet("demon", "blackwind_body").bmp) {
+        const auto& cast = *d.skillCast;
+        const int frame = demonBlackwind::frame(cast.elapsed);
+        const float scale = demonBlackwind::actorPixelsToWorld * height / (cfg::kDragonRadius * 3.f);
+        const Vec2 anchor{x, y + (240.f / 256.f - .5f) * height};
+        const float opacity = d.invuln > 0.f ? .55f : 1.f;
+        if (effects) drawBlackwindLayer(g, sprites, 6, frame, anchor, scale, cast.facingLeft);
+        if (showBody) drawBlackwindLayer(g, sprites, 8, frame, anchor, scale, cast.facingLeft,
+                                         opacity, d.hitFlash > 0.f ? .25f : 0.f);
+        if (effects) drawBlackwindLayer(g, sprites, 7, frame, anchor, scale, cast.facingLeft);
+        return;
+    }
     const bool soulfire = !preview && d.skillCast && d.skillCast->soulfireCastId;
     const CarpetCast* bombing = !preview && d.alive && d.carpetCast ? &*d.carpetCast : nullptr;
     const SpeciesDef& sp = speciesDef(d.species);
@@ -1791,9 +1805,15 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     std::vector<EnemyHealthLabel> health;
     const bool cleaveImpact = std::any_of(w.fx().begin(), w.fx().end(),
                                          [](const Fx& f) { return f.type == FxType::CleaveImpact; });
-    const bool deferHealth = layeredFlames || cleaveImpact;
+    const auto hasBlackwind = [](const DragonActor& actor) {
+        return actor.skillCast && actor.skillCast->blackwind;
+    };
+    const bool blackwind = hasBlackwind(w.dragon()) ||
+        std::any_of(w.party().begin(), w.party().end(), [&](const PartyMember& m) { return hasBlackwind(m.actor); });
+    const bool deferHealth = layeredFlames || cleaveImpact || blackwind;
     if (deferHealth) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
+    drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
@@ -1805,6 +1825,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     }
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, true);
+    drawBlackwind(g, w, sprites, cs, true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
 
@@ -2370,7 +2391,10 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawFx(g, w, sprites, species, charScale, false);
         drawBreath(g, d, sprites, charScale);
     }
-    if (effects) drawRiftLash(g, w, sprites, charScale, false);
+    if (effects) {
+        drawBlackwind(g, w, sprites, charScale, false);
+        drawRiftLash(g, w, sprites, charScale, false);
+    }
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -2397,7 +2421,10 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         }
         if (effects) drawCleaveImpacts(g, w, sprites, true);
     }
-    if (effects) drawRiftLash(g, w, sprites, charScale, true);
+    if (effects) {
+        drawBlackwind(g, w, sprites, charScale, true);
+        drawRiftLash(g, w, sprites, charScale, true);
+    }
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);
@@ -2697,6 +2724,51 @@ void Renderer::drawCarpetSprite(Graphics& g, const Sprites& sprites, int layer, 
     drawSheetFrame(g, sheet, animFrame(time, static_cast<float>(atlas.fps), atlas.frames, atlas.loop),
                    x, y, atlas.height * scale, flip, 0.f, 1.f);
     g.Restore(transform);
+}
+
+bool Renderer::drawBlackwindLayer(Graphics& g, const Sprites& sprites, int atlasIndex, int frame, Vec2 pivot,
+                                  float scale, bool flip, float alpha, float flash) {
+    const auto& a = demonBlackwind::atlases[static_cast<size_t>(atlasIndex)];
+    const Sheet sheet = sprites.fxSheet("demon", std::string("blackwind_") + a.key);
+    if (!sheet.bmp) return false;
+    const float width = a.width * scale, height = a.height * scale;
+    const float x = pivot.x + (flip ? -1.f : 1.f) * (a.width * .5f - a.anchorX) * scale;
+    const float y = pivot.y + (a.height * .5f - a.anchorY) * scale;
+    markRegion(RectF(x - width * .5f, y - height * .5f, width, height), 2.f);
+    drawSheetFrame(g, sheet, frame, x, y, height, flip, flash, alpha);
+    return true;
+}
+
+void Renderer::drawBlackwind(Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front) {
+    const auto draw = [&](const DragonActor& caster) {
+        if (!caster.alive || !caster.skillCast || !caster.skillCast->blackwind) return;
+        const auto& cast = *caster.skillCast;
+        const auto& zone = *cast.blackwind;
+        const int frame = demonBlackwind::frame(cast.elapsed);
+        const float px = zone.radius / demonBlackwind::radiusX;
+        const auto layer = [&](int atlas) {
+            return drawBlackwindLayer(g, sprites, atlas, frame, zone.center, px, cast.facingLeft);
+        };
+        if (front) {
+            layer(3);
+            layer(4);
+            if (cast.hitDone && frame < 25) {
+                for (Vec2 foot : zone.impacts)
+                    drawBlackwindLayer(g, sprites, 5, frame, foot, .90f * charScale, false);
+            }
+        } else {
+            layer(0);
+            if (!layer(1) && !cast.hitDone) {
+                const float ry = demonBlackwind::radiusY * px;
+                Pen edge(Color(204, 212, 41, 29), 1.5f);
+                g.DrawEllipse(&edge, zone.center.x - zone.radius, zone.center.y - ry, 2.f * zone.radius, 2.f * ry);
+                markRegion(RectF(zone.center.x - zone.radius, zone.center.y - ry, 2.f * zone.radius, 2.f * ry), 2.f);
+            }
+            layer(2);
+        }
+    };
+    draw(w.dragon());
+    for (const auto& m : w.party()) draw(m.actor);
 }
 
 void Renderer::drawRiftLash(Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front) {

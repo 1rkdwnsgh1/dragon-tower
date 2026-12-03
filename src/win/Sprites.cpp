@@ -1,4 +1,5 @@
 #include "core/DemonRiftLash.h"
+#include "core/DemonBlackwind.h"
 #include <cstdio>
 #include "Sprites.h"
 #include "HeatBladeAtlases.h"
@@ -512,6 +513,25 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frames = demonRift::frames;
             data.columns = demonRift::columns;
             sheets_[def.key + "/fx_demon_rift_" + key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonBlackwind; })) {
+        for (const auto& atlas : demonBlackwind::atlases) {
+            const auto file = dir / "blackwind" / (std::string(atlas.key) + ".png");
+            auto image = loadPng(file, detachFiles_);
+            if (!image || image->GetWidth() != static_cast<unsigned>(atlas.width * demonBlackwind::columns) ||
+                image->GetHeight() != static_cast<unsigned>(atlas.height * demonBlackwind::rows)) {
+                warnings_.push_back(label + "/blackwind/" + atlas.key + ": atlas mismatch");
+                continue;
+            }
+            SheetData data;
+            data.bmp = std::move(image);
+            data.frames = demonBlackwind::frames;
+            data.columns = demonBlackwind::columns;
+            data.frameW = atlas.width;
+            data.frameH = atlas.height;
+            sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
         }
     }
     if (def.demonAura) {

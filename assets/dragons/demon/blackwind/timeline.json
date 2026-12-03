@@ -1,0 +1,186 @@
+{
+  "scope": "pre-integration; preview-only caster atlas",
+  "frames": 30,
+  "fps": 30,
+  "impact_index_zero_based": 18,
+  "impact_frame_1_based": 19,
+  "impact_seconds": 0.6,
+  "area_footprint_preview": {
+    "rx": 219,
+    "ry": 53,
+    "fixed": true,
+    "width_to_dragon": 1.2997032640949555
+  },
+  "wind_branches": {
+    "left": 4,
+    "right": 4,
+    "width_px": [
+      26,
+      19,
+      8,
+      6.5,
+      16.5,
+      30,
+      7,
+      9
+    ],
+    "extra_branches": [
+      {
+        "name": "high_dive",
+        "route": [
+          [
+            42,
+            -204
+          ],
+          [
+            35,
+            -170
+          ],
+          [
+            16,
+            -139
+          ],
+          [
+            -15,
+            -83
+          ],
+          [
+            0,
+            -35
+          ]
+        ],
+        "width": 20,
+        "birth": 5,
+        "stop": 16.5,
+        "front": false
+      },
+      {
+        "name": "low_crosscut",
+        "route": [
+          [
+            196,
+            42
+          ],
+          [
+            105,
+            56
+          ],
+          [
+            29,
+            60
+          ],
+          [
+            -72,
+            -8
+          ],
+          [
+            0,
+            -32
+          ]
+        ],
+        "width": 12.5,
+        "birth": 7,
+        "stop": 15.9,
+        "front": true
+      },
+      {
+        "name": "needle_updraft",
+        "route": [
+          [
+            -48,
+            87
+          ],
+          [
+            -113,
+            44
+          ],
+          [
+            -43,
+            29
+          ],
+          [
+            12,
+            10
+          ],
+          [
+            0,
+            -33
+          ]
+        ],
+        "width": 6.8,
+        "birth": 9,
+        "stop": 16.9,
+        "front": true
+      }
+    ],
+    "branch_total": 11,
+    "closure_frame_index": [
+      18.0,
+      16.6,
+      16.0,
+      17.0,
+      17.0,
+      14.5,
+      15.8,
+      16.7
+    ],
+    "lower_right_close_s": 0.48333333333333334,
+    "upper_left_close_s": 0.6
+  },
+  "target_effects": {
+    "pull": false,
+    "dot": false,
+    "single_hit_per_enemy": true
+  },
+  "layout": {
+    "columns": 6,
+    "rows": 5,
+    "area_cell": [
+      493,
+      338
+    ],
+    "area_anchor": [
+      247,
+      224
+    ],
+    "hit_cell": [
+      68,
+      59
+    ],
+    "hit_target_foot_anchor": [
+      34,
+      52
+    ],
+    "caster_cell": [
+      400,
+      272
+    ],
+    "caster_foot_y": 245,
+    "caster_foot_x": 155,
+    "caster_fx_cell": [
+      405,
+      277
+    ],
+    "caster_fx_anchor": [
+      170,
+      243
+    ]
+  },
+  "ground_shadow": {
+    "under_warning": true,
+    "inside_existing_footprint": true,
+    "changes_damage_radius": false,
+    "clear_frame_index": 28
+  },
+  "order": [
+    "ground_shadow",
+    "warning",
+    "wind_back",
+    "cast_back",
+    "actors",
+    "cast_front",
+    "wind_front",
+    "rift",
+    "impact"
+  ]
+}

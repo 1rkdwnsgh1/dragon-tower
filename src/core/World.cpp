@@ -1,4 +1,5 @@
 #include "core/DemonRiftLash.h"
+#include "core/DemonBlackwind.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -1112,6 +1113,22 @@ bool World::castSkill(int i, bool aiChoice) {
         }
         case SkillKind::Zone: {
             Enemy* t = nearestEnemy(d.pos, skillRange(s));
+            if (s.demonBlackwind) {
+                if (sp.key != "demon" || !t || d.held || d.flying || d.dashTime > 0.f ||
+                    (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
+                SkillCast cast;
+                cast.skill = i;
+                cast.blackwind = BlackwindCast{furnaceFoot(*t), skillRadius(s), d.attack() * s.power, {}};
+                cast.facingLeft = t->pos.x == d.pos.x ? d.facing.x < 0.f : t->pos.x < d.pos.x;
+                cast.aim = {cast.facingLeft ? -1.f : 1.f, 0.f};
+                cast.hitTime = demonBlackwind::hitTime;
+                cast.lockTime = demonBlackwind::duration;
+                d.facing = cast.aim;
+                d.moving = false;
+                d.animTime = 0.f;
+                d.skillCast = std::move(cast);
+                break;
+            }
             if (s.soulfire) {
                 if ((aiChoice && !t) || d.dashTime > 0.f) return false;
                 SkillCast cast;
@@ -1168,7 +1185,7 @@ bool World::castSkill(int i, bool aiChoice) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
-    if ((s.soulfire || s.spectralCleave || s.boneShot) && d.skillCast) hold = d.skillCast->lockTime;
+    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
@@ -1617,6 +1634,20 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             d.animHold = 0.f;
             d.skillCast.reset();
         }
+        return;
+    }
+    if (c.blackwind) {
+        if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
+            c.hitDone = true;
+            auto& zone = *c.blackwind;
+            for (Enemy& e : enemies_) {
+                const Vec2 foot = furnaceFoot(e);
+                if (!e.alive || !demonBlackwind::inside(foot.x - zone.center.x, foot.y - zone.center.y, zone.radius)) continue;
+                zone.impacts.push_back(foot);
+                damageEnemy(e, zone.damage);
+            }
+        }
+        if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
     }
     if (!c.fxDone && c.elapsed + epsilon >= c.fxTime) {
@@ -2368,7 +2399,7 @@ void World::damageDragon(float raw) {
         d.flying = false;
         resetSouls();
         d.breath.reset();
-        if (d.skillCast && d.skillCast->soulfireCastId) advanceSkillCast(0.f, true);
+        if (d.skillCast && (d.skillCast->soulfireCastId || d.skillCast->blackwind)) advanceSkillCast(0.f, true);
         events_.push_back({WorldEventType::DragonDied, EnemyKind{}, 0, 0, swappedAlly_});
         addFx(FxType::Death, d.pos, d.pos, 90.f, 0.9f, speciesDef(d.species).color);
     }
@@ -2580,7 +2611,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
             }
         }
     }
-    advanceSkillCast(dt);
+    if (!d.skillCast || !d.skillCast->blackwind) advanceSkillCast(dt);
     if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast && !d.skillCast->hitDone)
@@ -2662,6 +2693,15 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
+    // Blackwind samples actual positions after movement, not its original target list.
+    if (d.skillCast && d.skillCast->blackwind) advanceSkillCast(dt);
+    for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
+        const auto& member = party_[static_cast<size_t>(k)].actor;
+        if (!member.skillCast || !member.skillCast->blackwind) continue;
+        swapAlly(k);
+        advanceSkillCast(dt);
+        swapAlly(k);
+    }
     advanceMoltenDeposit(dt);
     resolveFurnaceGate(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
@@ -2910,6 +2950,15 @@ void World::updateFx(float dt, bool combatEnded) {
         updateDragonAnim(dt);
     }
     if (combatEnded && dragon_.skillCast) advanceSkillCast(dt, true);
+    if (combatEnded) {
+        for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
+            const auto& ally = party_[static_cast<size_t>(k)].actor;
+            if (!ally.skillCast || !ally.skillCast->blackwind) continue;
+            swapAlly(k);
+            advanceSkillCast(dt, true);
+            swapAlly(k);
+        }
+    }
     for (Fx& f : fx_) f.t += dt;
     fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& f) { return f.t >= f.duration; }), fx_.end());
     for (FloatText& t : texts_) {

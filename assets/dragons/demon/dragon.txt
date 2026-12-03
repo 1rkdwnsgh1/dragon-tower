@@ -39,3 +39,17 @@ render_scale=1.3080
 
 [anim.rest]
 render_scale=1.3080
+
+; 적용 검수용 밸런스: Lv.1 / 9초 / 공격력 2.5배.
+[skill.1]
+name=역류하는 흑풍
+desc=가까운 적의 발밑에 고정된 균열을 열고, 닫힐 때 영역 안에 남은 적에게 한 번 피해를 준다.
+kind=Zone
+level=1
+cooldown=9
+power=2.5
+range=335
+radius=88
+scale_with_size=yes
+demon_blackwind=yes
+fx_fps=30

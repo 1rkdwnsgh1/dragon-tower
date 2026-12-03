@@ -1,3 +1,4 @@
+#include "core/DemonBlackwind.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
@@ -5192,12 +5193,95 @@ static void testDemonRiftLash(Species demon) {
     }) == 1);
 }
 
+static void testDemonBlackwind(Species demon) {
+    const auto& skill = speciesDef(demon).skills.front();
+    CHECK(skill.demonBlackwind && skill.kind == SkillKind::Zone && skill.unlockLevel == 1);
+    CHECK(demonBlackwind::frame(.599f) == 17 && demonBlackwind::frame(.600f) == 18);
+    const auto setup = [&](World& w, float scale = 1.f) {
+        w.setBounds(kDesk);
+        w.setSizeScale(scale);
+        w.setupDragon(demon, 1, 0.f, {520.f, 400.f});
+        w.setSlots({0, -1, -1, -1});
+        w.dragon().basicCd = 999.f;
+    };
+    const auto add = [](World& w, Vec2 foot) {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, foot, false);
+        e.pos.y -= e.radius;
+        e.hp = e.maxHp = 1000.f;
+        e.stun = 99.f;
+        e.def = 0.f;
+        return e.id;
+    };
+    const auto tick = [](World& w, float dt, PlayerInput input = {}) { w.updateCombat(dt, CombatMode::Direct, input); };
+    PlayerInput castInput;
+    castInput.skill[0] = true;
+    for (const float dir : {-1.f, 1.f}) {
+        World w;
+        setup(w, 1.5f);
+        const float rx = skill.radius * 1.5f;
+        const float ry = rx * demonBlackwind::radiusY / demonBlackwind::radiusX;
+        const Vec2 center{520.f + 162.f * dir, 425.f};
+        const int original = add(w, center);
+        const int inner = add(w, center + Vec2{rx * dir * .50f, ry * .36f});
+        const int enter = add(w, center + Vec2{rx * dir * 1.20f, 0.f});
+        const int outside = add(w, center + Vec2{0.f, ry * 1.08f});
+        auto at = [&](int id) -> Enemy& {
+            return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(), [&](const Enemy& e) { return e.id == id; });
+        };
+        tick(w, 0.f, castInput);
+        CHECK(w.dragon().skillCast && w.dragon().skillCast->blackwind);
+        if (!w.dragon().skillCast || !w.dragon().skillCast->blackwind) continue;
+        auto& c = *w.dragon().skillCast;
+        CHECK(distance(c.blackwind->center, center) < .01f);
+        CHECK(c.facingLeft == (dir < 0.f) && std::fabs(c.blackwind->radius - rx) < .01f);
+        at(original).pos.x += dir * rx * 1.35f;  // original target exits; center must not follow.
+        at(enter).pos.x -= dir * rx * .38f;
+        tick(w, .599f);
+        CHECK(!c.hitDone && at(inner).hp == 1000.f && at(enter).hp == 1000.f);
+        CHECK(distance(c.blackwind->center, center) < .01f);
+        const Vec2 entryPos = at(enter).pos;
+        tick(w, .0011f);
+        CHECK(c.hitDone && c.blackwind->impacts.size() == 2);
+        const float expected = 1000.f - mitigate(w.dragon().attack() * skill.power, 0.f);
+        CHECK(std::fabs(at(inner).hp - expected) < .01f && std::fabs(at(enter).hp - expected) < .01f);
+        CHECK(at(original).hp == 1000.f && at(outside).hp == 1000.f);
+        CHECK(distance(at(enter).pos, entryPos) < .01f && w.dots().empty());
+        tick(w, .23f);
+        CHECK(std::fabs(at(inner).hp - expected) < .01f);
+        tick(w, .18f);
+        CHECK(!w.dragon().skillCast && !w.skillReady(0));
+    }
+    World empty;
+    setup(empty);
+    tick(empty, 0.f, castInput);
+    CHECK(!empty.dragon().skillCast && empty.skillReady(0));
+    add(empty, {1000.f, 415.f});
+    tick(empty, 0.f, castInput);
+    CHECK(!empty.dragon().skillCast && empty.skillReady(0));
+    World dodge;
+    setup(dodge);
+    add(dodge, {690.f, 425.f});
+    tick(dodge, 0.f, castInput);
+    PlayerInput roll;
+    roll.dodge = true;
+    tick(dodge, .10f, roll);
+    CHECK(!dodge.dragon().skillCast && dodge.enemies().front().hp == 1000.f);
+    World natural;
+    setup(natural);
+    add(natural, {690.f, 425.f});
+    natural.updateCombat(0.f, CombatMode::Auto, {});
+    CHECK(natural.dragon().skillCast && natural.dragon().skillCast->blackwind);
+    natural.updateFx(.1f, true);
+    CHECK(!natural.dragon().skillCast && natural.enemies().front().hp == 1000.f && natural.skillReady(0));
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
     CHECK(registered);
     if (!registered) return;
     testDemonRiftLash(demon);
+    testDemonBlackwind(demon);
     const auto& def = speciesDef(demon);
     CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
@@ -5758,7 +5842,7 @@ int main(int argc, char** argv) {
         testSpectralCleave(assets);
         testBoneShot(assets);
         testSteelDragon(assets);
-    testDemonDragon();
+        testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
