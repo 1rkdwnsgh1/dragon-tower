@@ -478,6 +478,17 @@ struct MoltenPool {
     int pattern = 0;
 };
 
+struct RiftLashCast {
+    int targetId = 0;
+    float elapsed = 0.f;
+    float damage = 0.f;
+    Vec2 anchor;
+    float targetRadius = 0.f;
+    bool facingLeft = false;
+    bool hit = false;
+    bool casterPose = true;
+};
+
 struct DragonActor {
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
@@ -496,6 +507,7 @@ struct DragonActor {
     int overheatSkill = -1;
     std::optional<HeatBladeStorm> heatBladeStorm;
     std::optional<CarpetCast> carpetCast;
+    std::optional<RiftLashCast> riftLash;
     std::optional<FurnaceGateCast> furnaceGate;
     float overheatWindup = 0.f;
     float overheatResidual = 0.f;
@@ -656,7 +668,12 @@ public:
     // Full while touching an active pool; counts down after contact ends.
     float moltenStatusRemaining(const Enemy& enemy) const;
     // 화면에 아직 움직이는 효과·글자가 남아 있는가(조용할 때 그리기를 줄이는 판단에 쓴다)
-    bool hasActiveFx() const { return !fx_.empty() || !texts_.empty(); }
+    bool hasActiveFx() const {
+        if (!fx_.empty() || !texts_.empty() || dragon_.riftLash) return true;
+        for (const auto& member : party_)
+            if (member.actor.riftLash) return true;
+        return false;
+    }
     std::vector<Enemy>& enemiesMutable() { return enemies_; }
     const std::vector<AttackZone>& zones() const { return zones_; }
     const std::vector<EnemyShot>& enemyShots() const { return enemyShots_; }
@@ -722,6 +739,7 @@ private:
     MoltenContact moltenContact(const Enemy& e, float after = 0.f) const;
     void advanceMoltenDeposit(float dt);
     void clearMoltenDeposit();
+    void advanceRiftLash(float dt, bool combatEnded = false);
     void hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse = false,
                  const MoltenCastRef& molten = {});
     void hitBreathTick(BreathCast& cast, const SkillDef& skill);

@@ -1,3 +1,4 @@
+#include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -5101,11 +5102,102 @@ static void testSteelCarpetBombardment(Species steel) {
     CHECK(w.projectiles().empty() && countLayer(carpet::flash) == 1);
 }
 
+static void testDemonRiftLash(Species demon) {
+    const auto setup = [demon](World& w) {
+        w.setBounds(kDesk);
+        w.setupDragon(demon, 15, 0.f, {450.f, 460.f});
+        w.setSlots({-1,-1,-1,-1});
+    };
+    const auto enemy = [](World& w, float x, float hp = 10000.f) -> Enemy& {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, {x, 460.f}, false);
+        e.hp = e.maxHp = hp; e.def = 0.f; e.stun = 100.f;
+        return e;
+    };
+    const auto step = [](World& w, float dt, PlayerInput input = {}) {
+        w.updateCombat(dt, CombatMode::Direct, input);
+        w.updateFx(dt);
+    };
+    CHECK(demonRift::frame(.299f) == 8 && demonRift::frame(demonRift::hitTime) == 9);
+    World w;
+    setup(w);
+    const int target = enemy(w, 600.f).id;
+    enemy(w, 666.f);
+    auto& d = w.dragon();
+    step(w, .01f);
+    CHECK(d.riftLash && d.riftLash->targetId == target && !d.riftLash->facingLeft);
+    CHECK(d.anim == AnimState::Attack && w.projectiles().empty() && w.hasActiveFx());
+    if (!d.riftLash) return;
+    const float damage = mitigate(d.attack() * cfg::kBasicAttackPower, 0.f);
+    const Vec2 start = d.pos;
+    w.enemiesMutable()[0].pos.x = 715.f;
+    PlayerInput move{};
+    move.moveX = -1.f;
+    step(w, .299f, move);
+    CHECK(d.riftLash && !d.riftLash->hit && d.riftLash->anchor.x == 715.f);
+    CHECK(w.enemies()[0].hp == 10000.f && w.enemies()[1].hp == 10000.f && d.pos.x == start.x);
+    step(w, .002f, move);
+    CHECK(d.riftLash && d.riftLash->hit && demonRift::frame(d.riftLash->elapsed) == 9);
+    CHECK(std::fabs(w.enemies()[0].hp - (10000.f - damage)) < .01f && w.enemies()[1].hp == 10000.f);
+    w.enemiesMutable()[0].pos.x = 754.f;
+    const float hitHp = w.enemies()[0].hp;
+    step(w, .3f, move);
+    CHECK(d.riftLash && d.riftLash->anchor.x == 715.f && !d.riftLash->casterPose && d.pos.x < start.x);
+    CHECK(w.enemies()[0].hp == hitHp);
+    step(w, .21f);
+    CHECK(!d.riftLash && w.enemies()[0].hp == hitHp);
+
+    World cancel;
+    setup(cancel); enemy(cancel, 320.f);
+    step(cancel, 0.f);
+    CHECK(cancel.dragon().riftLash && cancel.dragon().riftLash->facingLeft);
+    PlayerInput dodge{}; dodge.dodge = true;
+    step(cancel, .21f, dodge);
+    CHECK(!cancel.dragon().riftLash && cancel.enemies()[0].hp == 10000.f);
+
+    World lost;
+    setup(lost); enemy(lost, 600.f); enemy(lost, 680.f);
+    step(lost, 0.f);
+    lost.enemiesMutable()[0].alive = false;
+    step(lost, .35f);
+    CHECK(!lost.dragon().riftLash && lost.enemies().size() == 1 && lost.enemies()[0].hp == 10000.f);
+
+    World last;
+    setup(last); enemy(last, 610.f, 1.f);
+    step(last, 0.f); step(last, .301f);
+    CHECK(last.enemies().empty() && last.dragon().riftLash && last.dragon().riftLash->hit);
+    last.updateFx(.18f, true);
+    CHECK(last.dragon().riftLash && last.hasActiveFx());
+    last.updateFx(.5f, true);
+    CHECK(!last.dragon().riftLash);
+    enemy(last, 610.f);
+    last.dragon().basicCd = 0.f;
+    step(last, 0.f);
+    last.clearEnemies(false);
+    CHECK(!last.dragon().riftLash);
+
+    World ally;
+    setup(ally);
+    ally.dragon().basicCd = 20.f;
+    ally.addAlly(demon, 15, 0.f, {440.f,460.f}, {-1,-1,-1,-1}, 5);
+    ally.party()[0].slots.fill(-1);
+    enemy(ally, 640.f, 1.f);
+    step(ally, 0.f);
+    CHECK(!ally.dragon().riftLash && ally.party()[0].actor.riftLash);
+    step(ally, .31f);
+    CHECK(!ally.dragon().riftLash && ally.party()[0].actor.riftLash && ally.party()[0].actor.riftLash->hit);
+    CHECK(ally.enemies().empty());
+    const auto events = ally.takeEvents();
+    CHECK(std::count_if(events.begin(), events.end(), [](const WorldEvent& e) {
+        return e.type == WorldEventType::EnemyKilled;
+    }) == 1);
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
     CHECK(registered);
     if (!registered) return;
+    testDemonRiftLash(demon);
     const auto& def = speciesDef(demon);
     CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];

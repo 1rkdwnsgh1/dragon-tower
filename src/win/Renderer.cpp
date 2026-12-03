@@ -1,3 +1,4 @@
+#include "core/DemonRiftLash.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -1084,6 +1085,13 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             skillAnim = &sk.motionAnim;
         }
     }
+    const bool riftPose = !preview && d.alive && d.riftLash && d.riftLash->casterPose &&
+        state == AnimState::Attack && !d.skillCast && !skillAnim && !breathing;
+    if (riftPose) {
+        const Sheet cast = sprites.fxSheet(sp.key, "demon_rift_body_cast");
+        if (cast.bmp) sh = cast;
+        flip = sp.flipAllowed && d.riftLash->facingLeft;
+    }
     const bool boneShotMotion = skillAnim && d.skillMotion >= 0 && sp.skills[d.skillMotion].boneShot;
     AnimDef awakenedAnim{};
     const bool showAwakened = !preview && d.alive && d.awakened && !breathing && !soulfire &&
@@ -1170,7 +1178,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             markRegion(RectF(x - drawH * 0.5f, cyAdj - drawH * 0.5f, drawH, drawH), 4.f);
         const bool c03 = sp.demonAura && state == AnimState::Fly &&
             sh.frames == static_cast<int>(demonFlight::endsMs.size());
-        int frame = c03 ? demonFlight::bodyFrame(t) :
+        int frame = riftPose ? demonRift::frame(d.riftLash->elapsed) :
+            c03 ? demonFlight::bodyFrame(t) :
             breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
         if (gateCast && !skillAnim) {
             // 승인된 ATTACK 시트에서 압축하고 버틴 뒤 첫 점화에 빠르게 푸는 시전 포즈.
@@ -1359,6 +1368,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         orbit(true);
         aura(true);
+        if (effects && riftPose)
+            drawSheetFrame(g, sprites.fxSheet(sp.key, "demon_rift_caster"), frame, x, cyAdj, drawH, flip, 0.f, alpha);
         flightLayer("demon_flight_smoke", 7, 1.15f, -.04f, .05f, .86f);
         flightLayer("demon_flight_lightning", 0, 1.20f, 0.f, 0.f, 1.f);
         flightLayer("demon_flight_lightning", 6, 1.08f, -.06f, .04f, .90f);
@@ -1783,6 +1794,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     const bool deferHealth = layeredFlames || cleaveImpact;
     if (deferHealth) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
+    drawRiftLash(g, w, sprites, cs, false);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
     }
@@ -1794,6 +1806,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
+    drawRiftLash(g, w, sprites, cs, true);
 
     // v1.6: 본체 뒤 효과(fx_front=0)를 드래곤보다 먼저 그린다.
     // 지금은 fx= 를 적은 스킬이 하나도 없어서 이 층에 걸리는 효과가 없다 — 화면은 그대로다.
@@ -2357,6 +2370,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawFx(g, w, sprites, species, charScale, false);
         drawBreath(g, d, sprites, charScale);
     }
+    if (effects) drawRiftLash(g, w, sprites, charScale, false);
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -2383,6 +2397,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         }
         if (effects) drawCleaveImpacts(g, w, sprites, true);
     }
+    if (effects) drawRiftLash(g, w, sprites, charScale, true);
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);
@@ -2682,6 +2697,32 @@ void Renderer::drawCarpetSprite(Graphics& g, const Sprites& sprites, int layer, 
     drawSheetFrame(g, sheet, animFrame(time, static_cast<float>(atlas.fps), atlas.frames, atlas.loop),
                    x, y, atlas.height * scale, flip, 0.f, 1.f);
     g.Restore(transform);
+}
+
+void Renderer::drawRiftLash(Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front) {
+    const auto render = [&](const DragonActor& caster) {
+        if (!caster.riftLash) return;
+        const RiftLashCast& cast = *caster.riftLash;
+        const float size = std::clamp(cast.targetRadius * 3.9f, 78.f, 182.f) * charScale;
+        const float side = cast.facingLeft ? -1.f : 1.f;
+        const float x = cast.anchor.x + (128.f - demonRift::pivotX) * size / 256.f * side;
+        const float y = cast.anchor.y + cast.targetRadius * .12f + (128.f - demonRift::pivotY) * size / 256.f;
+        const int frame = demonRift::frame(cast.elapsed);
+        if (frame >= 20 || (front && !cast.hit && frame >= 15)) return;
+        // Mark the effect region independently: the target (or the entire enemy wave) may have died.
+        markRegion(RectF(x - size * .5f, y - size * .5f, size, size), 2.f);
+        const auto layer = [&](const char* key) {
+            drawSheetFrame(g, sprites.fxSheet("demon", key), frame, x, y, size, cast.facingLeft, 0.f, 1.f);
+        };
+        if (front) {
+            if (frame < 15) layer("demon_rift_lash");
+            if (cast.hit) layer("demon_rift_hit");
+        } else {
+            layer("demon_rift_rift");
+        }
+    };
+    render(w.dragon());
+    for (const auto& member : w.party()) render(member.actor);
 }
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,

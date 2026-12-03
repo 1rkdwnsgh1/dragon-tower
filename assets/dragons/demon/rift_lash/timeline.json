@@ -1,0 +1,37 @@
+{
+  "frames": 24,
+  "fps": 30,
+  "duration_ms": 800,
+  "impact_index": 9,
+  "cell": [
+    256,
+    256
+  ],
+  "grid": [
+    6,
+    4
+  ],
+  "target_pivot": [
+    151,
+    124
+  ],
+  "portal_anchor": [
+    85,
+    126
+  ],
+  "caster_pivot": [
+    128,
+    128
+  ],
+  "caster_claw": [
+    226,
+    234
+  ],
+  "contact_y": 240,
+  "body_source_sha256": "42c2f260ab01ba3becf11cf582fbb32400087dc3aa81a5c02cf31ad602d84a52",
+  "preintegration_asset_sha256": {
+    "rift.png": "e80f25381cbfee1a4d45274d47f6909536e68350267c0ee7304b2035deb7fcfd",
+    "lash.png": "0ea59f143168e6c3817561bdfb9bafca389a5adc33201526d8ce55348d28b0ad",
+    "hit.png": "32e7c98eed1d5a59ffaeccf3bc3145477a4cacf0fe01b7c65086ab703beea613"
+  }
+}

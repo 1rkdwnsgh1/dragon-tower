@@ -1,3 +1,4 @@
+#include "core/DemonRiftLash.h"
 #include <cstdio>
 #include "Sprites.h"
 #include "HeatBladeAtlases.h"
@@ -494,6 +495,23 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             sheets_[def.key + "/fx_" + moltenArt::key] = std::move(data);
         } else {
             warnings_.push_back(label + "/" + moltenArt::file + ": invalid molten deposit atlas");
+        }
+    }
+    if (def.key == "demon") {
+        for (const char* key : {"body_cast", "caster", "rift", "lash", "hit"}) {
+            const std::string name = std::string("rift_lash/") + key + ".png";
+            auto image = loadPng(dir / name, detachFiles_);
+            if (!image || image->GetWidth() != demonRift::cell * demonRift::columns ||
+                image->GetHeight() != demonRift::cell * demonRift::rows) {
+                warnings_.push_back(label + "/" + name + ": invalid Rift Lash atlas");
+                continue;
+            }
+            SheetData data;
+            data.bmp = std::move(image);
+            data.frameW = data.frameH = demonRift::cell;
+            data.frames = demonRift::frames;
+            data.columns = demonRift::columns;
+            sheets_[def.key + "/fx_demon_rift_" + key] = std::move(data);
         }
     }
     if (def.demonAura) {

@@ -1,3 +1,4 @@
+#include "core/DemonRiftLash.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -233,6 +234,8 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    dragon_.riftLash.reset();
+    for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
     dragon_.furnaceGate.reset();
     for (auto& member : party_) member.actor.furnaceGate.reset();
@@ -417,6 +420,18 @@ void World::basicAttack(float dt) {
     }
     Enemy* t = nearestEnemy(d.pos, cfg::kBasicAttackRange);
     if (!t) return;
+    if (speciesDef(d.species).key == "demon") {
+        if (d.riftLash || d.dashTime > 0.f || d.skillCast || d.breath ||
+            (d.anim == AnimState::Attack && d.animHold > 0.f)) return;
+        const bool left = (t->pos.x == d.pos.x) ? d.facing.x < 0.f : t->pos.x < d.pos.x;
+        d.riftLash = RiftLashCast{t->id, -dt, d.attack() * cfg::kBasicAttackPower, t->pos, t->radius, left};
+        d.basicCd = cfg::kBasicAttackCooldown;
+        d.facing = {left ? -1.f : 1.f, 0.f};
+        d.moving = false;
+        d.skillMotion = -1;
+        setDragonAnim(AnimState::Attack, demonRift::duration + dt);
+        return;
+    }
     if (speciesDef(d.species).key == "steel_dragon") {
         if (d.steelAttack || (d.anim == AnimState::Attack && d.animHold > 0.f) || d.skillCast || d.breath)
             return;
@@ -436,6 +451,32 @@ void World::basicAttack(float dt) {
     d.basicCd = cfg::kBasicAttackCooldown;
     if (std::fabs(t->pos.x - d.pos.x) > 4.f) d.facing = Vec2{t->pos.x > d.pos.x ? 1.f : -1.f, 0.f};
     setDragonAnim(AnimState::Attack, cfg::kAnimAttackHold);
+}
+
+void World::advanceRiftLash(float dt, bool combatEnded) {
+    DragonActor& d = dragon_;
+    if (!d.riftLash) return;
+    auto& cast = *d.riftLash;
+    if (!cast.hit) {
+        Enemy* target = combatEnded || !d.alive ? nullptr : findEnemy(cast.targetId);
+        if (!target || target->hopping()) {
+            if (d.anim == AnimState::Attack && cast.casterPose) d.animHold = 0.f;
+            d.riftLash.reset();
+            return;
+        }
+        // Before contact the portal follows exactly the selected enemy; never transfer to a bystander.
+        cast.anchor = target->pos;
+        cast.targetRadius = target->radius;
+        cast.elapsed = std::max(0.f, cast.elapsed + dt);
+        if (cast.elapsed + 1e-6f >= demonRift::hitTime) {
+            cast.elapsed = std::max(cast.elapsed, demonRift::hitTime);
+            cast.hit = true;
+            damageEnemy(*target, cast.damage);  // ordinary basic power, defense and kill credit
+        }
+    } else {
+        cast.elapsed += dt;  // contact location is frozen even if the target was killed
+    }
+    if (cast.elapsed >= demonRift::duration) d.riftLash.reset();
 }
 
 void World::advanceHeatBladeStorm(float dt) {
@@ -2544,10 +2585,18 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast && !d.skillCast->hitDone)
         cancelSkillCast(cfg::kSkillCastCancelCooldown);
-    if (d.alive && ultimateInput) castUltimate(false);
+    if (d.riftLash && !d.riftLash->hit && mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f) {
+        d.riftLash.reset();
+        if (d.anim == AnimState::Attack) d.animHold = 0.f;
+    }
+    const bool plantingRift = d.riftLash && !d.riftLash->hit;
+    if (d.alive && ultimateInput && !plantingRift) castUltimate(false);
     const auto& procession = d.procession;
     const bool preparingProcession = procession && procession->launched == 0;
-    if (!carpetAlreadyActive && d.alive && !preparingProcession && (!d.breath || d.breath->elapsed >= d.breath->inputLock) && !skillCastLocked()) {
+    if (plantingRift) {
+        d.moving = false;
+    } else if (!carpetAlreadyActive && d.alive && !preparingProcession &&
+               (!d.breath || d.breath->elapsed >= d.breath->inputLock) && !skillCastLocked()) {
         if (mode == CombatMode::Direct) {
             if (in.dodge && d.dodgeCd <= 0.f && d.dashTime <= 0.f) {
                 Vec2 dir{in.moveX, in.moveY};
@@ -2579,6 +2628,11 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
             }
         }
         if (!d.procession) basicAttack(dt);
+    }
+    if (d.riftLash && d.riftLash->hit && d.riftLash->casterPose &&
+        (d.moving || d.dashTime > 0.f || d.breath || d.skillCast || d.skillMotion >= 0)) {
+        d.riftLash->casterPose = false;
+        if (d.anim == AnimState::Attack && d.skillMotion < 0 && !d.breath && !d.skillCast) d.animHold = 0.f;
     }
     advanceSteelAttack(dt);
     advanceCoreOverheat(dt);
@@ -2630,6 +2684,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     zones_.swap(keep);
     for (const AttackZone& z : fire) resolveZone(z, mode);
     updateEnemyShots(dt, mode);
+    advanceRiftLash(dt);
+    for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
+        if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;
+        swapAlly(k);
+        advanceRiftLash(dt);
+        swapAlly(k);
+    }
 
     // 투사체
     for (Projectile& p : projectiles_) {
@@ -2813,6 +2874,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
 void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
+        advanceRiftLash(dt, true);
+        for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
+            if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;
+            swapAlly(k);
+            advanceRiftLash(dt, true);
+            swapAlly(k);
+        }
         clearMoltenDeposit();
         dragon_.furnaceGate.reset();
         for (auto& member : party_) member.actor.furnaceGate.reset();

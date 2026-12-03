@@ -206,6 +206,7 @@ private:
     void drawCleaveImpacts(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, bool front);
     void drawCarpetSprite(Gdiplus::Graphics& g, const Sprites& sprites, int layer,
                           Vec2 origin, float time, float scale, float degrees = 0.f, bool flip = false);
+    void drawRiftLash(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front);
     void drawFx(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp,
                 float charScale, bool inFront);
     // 효과 하나를 fx_<key>.png 시트로 그린다. 시트가 없으면 false — 부르는 쪽이 도형으로 그린다.

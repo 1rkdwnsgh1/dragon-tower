@@ -1,3 +1,4 @@
+#include "core/DemonRiftLash.h"
 #include "Platform.h"
 #include "Renderer.h"
 #include "core/TowerData.h"
@@ -87,6 +88,7 @@ private:
     float stepFps_ = 8.f;
     float captureScale_ = 1.f;
     bool steelBasicPreview_ = false;
+    bool demonBasicPreview_ = false;
     int captureGateCluster_ = 0;  // 용광 개문: 1은 10기둥 중첩. 노심 과열파: 1은 용철 퇴적 검수.
     float captureAim_ = 0.f;  // Degrees above the horizontal.
     Clock::time_point lastTick_{};
@@ -223,7 +225,7 @@ bool PreviewWindow::load(const fs::path& path) {
     const auto name = dir.filename().u8string();
     auto parsed = parseDragonText(contents, name.empty() ? "preview" : name, nullptr);
     const EnemyDef* targetArt = nullptr;
-    if (std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
+    if (parsed.def.key == "demon" || std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
                     [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment || sk.furnaceGate; })) {
         loadEnemyFolders(dir.parent_path().parent_path() / "enemies");
         if (!enemyFromKey("goblin", cleaveTargetKind_)) cleaveTargetKind_ = defaultMelee();
@@ -288,15 +290,19 @@ void PreviewWindow::reset() {
     stepFps_ = std::max(1.f, anim.fps);
     duration_ = std::max(1.f, body.frames / stepFps_);
     steelBasicPreview_ = !sk && def.key == "steel_dragon" && state == AnimState::Attack;
-    if (steelBasicPreview_) {
-        target_ = origin + Vec2{direction * 175.f, 0.f};
-        Enemy& target = world_.spawnEnemy(defaultMelee(), 1, target_, false);
-        target.hp = target.maxHp = 1e20f;
+    demonBasicPreview_ = !sk && def.key == "demon" && state == AnimState::Attack;
+    if (steelBasicPreview_ || demonBasicPreview_) {
+        target_ = origin + Vec2{direction * (demonBasicPreview_ ? 150.f : 175.f), 0.f};
+        Enemy& target = world_.spawnEnemy(demonBasicPreview_ ? cleaveTargetKind_ : defaultMelee(), 1, target_, false);
+        target.facing = -direction;
+        target.hp = target.maxHp = demonBasicPreview_ ? dragon.attack() * 20.f : 1e20f;
         target.stun = 10000.f;
         dragon.basicCd = 0.f;
         world_.updateCombat(0.f, CombatMode::Direct, {});
         dragon.basicCd = 10000.f;
-        duration_ = kSteelBasicLaunch + cfg::kBasicAttackRange / cfg::kProjectileSpeed + kSteelBasicHitDuration;
+        stepFps_ = demonBasicPreview_ ? static_cast<float>(demonRift::fps) : stepFps_;
+        duration_ = demonBasicPreview_ ? demonRift::duration + .2f :
+            kSteelBasicLaunch + cfg::kBasicAttackRange / cfg::kProjectileSpeed + kSteelBasicHitDuration;
         return;
     }
 
@@ -444,12 +450,12 @@ void PreviewWindow::seek(float time) {
     if (folder_.empty()) return;
     if (time < time_) reset();
     time = std::clamp(time, 0.f, duration_);
-    if (!skill() && !steelBasicPreview_) {
+    if (!skill() && !steelBasicPreview_ && !demonBasicPreview_) {
         world_.dragon().animTime = time;
     } else {
         for (float remaining = time - time_; remaining > 0.f; remaining -= kStep) {
             const float dt = std::min(kStep, remaining);
-            if (steelBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
+            if (steelBasicPreview_ || demonBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
                                                     skill()->heatBladeStorm || skill()->carpetBombardment ||
                                                     skill()->furnaceGate))) {
                 PlayerInput input;
@@ -645,7 +651,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         canvas.TranslateTransform(-kWorldWidth * 0.5f, -kFloorY);
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
-            steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
+            steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
                 sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit);
     }
@@ -785,7 +791,7 @@ void PreviewWindow::paint() {
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())));
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())));
             }
         }
         Graphics screen(dc);
