@@ -1197,19 +1197,46 @@ World::MoltenContact World::moltenContact(const Enemy& e, float after) const {
     return contact;
 }
 
+float World::moltenStatusRemaining(const Enemy& enemy) const {
+    if (!enemy.alive) return 0.f;
+    return moltenContact(enemy).activeTime > 0.f ? kMoltenLinger : static_cast<float>(enemy.moltenLinger);
+}
+
 void World::advanceMoltenDeposit(float dt) {
     for (Enemy& enemy : enemies_) {
         if (!enemy.alive) continue;
         const MoltenContact contact = moltenContact(enemy);
-        if (contact.activeTime <= 0.f) {
+        const double direct = std::min(dt, contact.activeTime);
+        if (contact.activeTime > 0.f) {
+            const MoltenContact lastSource = moltenContact(enemy, static_cast<float>(direct));
+            enemy.moltenLastDamage = lastSource.damage;
+            enemy.moltenLastOwner = lastSource.owner < 0 ? dragon_.moltenOwner :
+                party_[static_cast<size_t>(lastSource.owner)].actor.moltenOwner;
+            enemy.moltenLinger = kMoltenLinger;
+        }
+        const double lingering = std::min(enemy.moltenLinger, static_cast<double>(dt) - direct);
+        enemy.moltenLinger -= lingering;
+        if (enemy.moltenLinger < 1e-6) enemy.moltenLinger = 0.0;
+        const double active = direct + lingering;
+        if (active <= 0.0) {
             enemy.moltenExposure = 0.0;
             continue;
         }
         float tickAt = static_cast<float>(1.0 - enemy.moltenExposure);
-        enemy.moltenExposure += std::min(dt, contact.activeTime);
+        enemy.moltenExposure += active;
         while (enemy.moltenExposure + 1e-5 >= 1.0 && enemy.alive) {
             enemy.moltenExposure = std::max(0.0, enemy.moltenExposure - 1.0);
-            const MoltenContact hitSource = moltenContact(enemy, tickAt);
+            MoltenContact hitSource;
+            if (direct > 0.0 && tickAt <= direct + 1e-5) {
+                hitSource = moltenContact(enemy, tickAt);
+            } else {
+                hitSource.damage = enemy.moltenLastDamage;
+                for (int i = 0; i < static_cast<int>(party_.size()); ++i) {
+                    if (party_[static_cast<size_t>(i)].actor.moltenOwner != enemy.moltenLastOwner) continue;
+                    hitSource.owner = i;
+                    break;
+                }
+            }
             tickAt += 1.f;
             const float flash = enemy.hitFlash;
             if (hitSource.owner >= 0) swapAlly(hitSource.owner);
@@ -1222,7 +1249,7 @@ void World::advanceMoltenDeposit(float dt) {
             hit.key = "molten_tick";
             hit.t = -dt;  // updateFx에서 이번 프레임 시간이 한 번 더해진다.
         }
-        if (contact.activeTime <= dt) enemy.moltenExposure = 0.0;
+        if (enemy.moltenLinger == 0.0) enemy.moltenExposure = 0.0;
     }
     const auto agePools = [dt](DragonActor& actor) {
         for (MoltenPool& pool : actor.moltenPools) {
@@ -1245,7 +1272,12 @@ void World::clearMoltenDeposit() {
         member.actor.moltenPools.clear();
         member.actor.overheatMolten.reset();
     }
-    for (Enemy& enemy : enemies_) enemy.moltenExposure = 0.0;
+    for (Enemy& enemy : enemies_) {
+        enemy.moltenExposure = 0.0;
+        enemy.moltenLinger = 0.0;
+        enemy.moltenLastDamage = 0.f;
+        enemy.moltenLastOwner = 0;
+    }
     fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) { return fx.key == "molten_tick"; }), fx_.end());
 }
 
@@ -2132,7 +2164,9 @@ bool World::updateEnemy(Enemy& e, float dt) {
     e.hitFlash = std::max(0.f, e.hitFlash - dt);
     const float slowed = std::min(dt, e.breathSlowLeft);
     const float breathReduction = 1.f - e.breathMoveFactor;
-    const float moltenTime = std::min(dt, moltenContact(e).activeTime);
+    const float contactTime = moltenContact(e).activeTime;
+    const float moltenTime = std::min(dt, contactTime > 0.f ? contactTime + kMoltenLinger :
+                                      static_cast<float>(e.moltenLinger));
     const float moltenReduction = enemyDef(e.kind).role == EnemyRole::Boss ? kMoltenBossSlow : kMoltenSlow;
     const float overlap = std::min(slowed, moltenTime);
     const float moveTime = dt - (slowed - overlap) * breathReduction - (moltenTime - overlap) * moltenReduction -

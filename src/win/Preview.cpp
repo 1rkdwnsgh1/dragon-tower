@@ -369,6 +369,11 @@ void PreviewWindow::reset() {
                 extra.hp = extra.maxHp = dragon.attack() * 15.f;
                 extra.stun = 10000.f;
                 extra.facing = -direction;
+                // Capture-only coexistence check; this does not apply curse in gameplay.
+                if (i == 0) {
+                    extra.curseStacks = 3;
+                    extra.curseRemaining = kCurseDuration;
+                }
             }
         }
     }
@@ -424,7 +429,7 @@ void PreviewWindow::reset() {
         duration_ = std::max(duration_, kSteelBasicLaunch + sk->range / (cfg::kProjectileSpeed * 1.1f) + sk->duration);
     if (sk->coreOverheat) duration_ = std::max(duration_, kCoreOverheatWindup + sk->duration);
     if (sk->coreOverheat && def.moltenDeposit && captureGateCluster_)
-        duration_ = std::max(duration_, kCoreOverheatWindup + kMoltenLifetime + kMoltenFade);
+        duration_ = std::max(duration_, kCoreOverheatWindup + kMoltenLifetime + kMoltenLinger);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
     if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);
@@ -452,6 +457,12 @@ void PreviewWindow::seek(float time) {
                 if (captureGateCluster_ && skill() && skill()->coreOverheat &&
                     speciesDef(species_).moltenDeposit && stepTime > .52f && stepTime < 1.28f)
                     input.moveX = checked(Flip) ? 1.f : -1.f;
+                if (captureGateCluster_ && skill() && skill()->coreOverheat &&
+                    speciesDef(species_).moltenDeposit && stepTime >= 1.35f && stepTime < 1.70f &&
+                    !world_.enemies().empty()) {
+                    // One capture dummy deliberately exits; the other two keep contact.
+                    world_.enemiesMutable().front().pos.x += (checked(Flip) ? -1.f : 1.f) * 320.f * dt;
+                }
                 if (const auto& cast = world_.dragon().carpetCast;
                     cast && cast->time > carpet::lastDrop + .3f && cast->time < carpet::lastDrop + 1.f)
                     input.moveX = -cast->direction;
@@ -633,7 +644,10 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         canvas.ScaleTransform(camera, camera);
         canvas.TranslateTransform(-kWorldWidth * 0.5f, -kFloorY);
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
-        else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale, steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())));
+        else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
+            steelBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
+                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->usesFurnaceBreath())),
+            captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit);
     }
     CLSID png{};
     if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png))) return false;
@@ -641,6 +655,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
 }
 
 int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
+    if (!renderer_.init()) return 3;
     std::ifstream requests(jobs);
     if (!requests) return 2;
     Enemy previewEnemy;

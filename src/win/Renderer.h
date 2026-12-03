@@ -108,7 +108,8 @@ public:
 
     // 제작 도구용. 게임과 같은 본체, 투사체, 효과를 HUD 없이 그린다.
     void drawAnimationPreview(Gdiplus::Graphics& g, const World& world, const Sprites& sprites,
-                              float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false);
+                              float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false,
+                              bool statusReview = false);
     void drawEnemyPreview(Gdiplus::Graphics& g, const Enemy& enemy, const Sprites& sprites,
                           AnimState state, float time, float charScale);
 
@@ -136,9 +137,10 @@ private:
                 bool danger = false);
     void bar(Gdiplus::Graphics& g, const Gdiplus::RectF& r, float ratio, uint32_t color, const std::string& label = "");
 
-    struct CurseBadge {
+    struct EnemyStatusBadge {
         const Enemy* enemy;
-        float x, top;
+        float x, top, moltenRemaining;
+        bool cursed;
     };
     struct CurseFlash {
         int stackAtLastDraw = 0;  // 증가 감지용. 표시값은 매번 Enemy에서 읽는다.
@@ -146,8 +148,10 @@ private:
         float started = 0.f;
         bool seen = false;
     };
-    void drawCurseBadge(Gdiplus::Graphics& g, const CurseBadge& badge, float time);
-    std::vector<CurseBadge> curseBadges_;
+    void drawEnemyStatus(Gdiplus::Graphics& g, const EnemyStatusBadge& badge, float time);
+    void drawCurseBadge(Gdiplus::Graphics& g, const Enemy& enemy, float left, float top, float time);
+    void drawMoltenBadge(Gdiplus::Graphics& g, float left, float top, float remaining);
+    std::vector<EnemyStatusBadge> enemyStatusBadges_;
     std::map<int, CurseFlash> curseFlashes_;
 
     void drawWorld(Gdiplus::Graphics& g, const Game& game, const Sprites& sprites, const RenderContext& ctx);
@@ -189,7 +193,8 @@ private:
     };
     void drawEnemyHealth(Gdiplus::Graphics& g, const EnemyHealthLabel& label);
     void drawEnemy(Gdiplus::Graphics& g, const Enemy& e, const Sprites& sprites, float time, float charScale,
-                   const AnimState* forcedState = nullptr, std::vector<EnemyHealthLabel>* deferredHealth = nullptr);
+                   const AnimState* forcedState = nullptr, std::vector<EnemyHealthLabel>* deferredHealth = nullptr,
+                   float moltenRemaining = 0.f, bool deferStatus = false);
     void drawSprite(Gdiplus::Graphics& g, Gdiplus::Bitmap* bmp, float cx, float cy, float height, bool flip,
                     float flash, float alpha);
     // 시트의 한 칸만 그린다. frame은 0부터.

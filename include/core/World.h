@@ -112,6 +112,9 @@ struct Enemy {
     float breathSlowLeft = 0.f;
     float breathMoveFactor = 1.f;
     double moltenExposure = 0.0;
+    double moltenLinger = 0.0;
+    float moltenLastDamage = 0.f;
+    unsigned moltenLastOwner = 0;
     double curseZoneCooldown = 0.0;  // 같은 적에게 닿는 모든 저주 장판이 공유한다.
     // 분열(EnemyDef::split*). splitNext 는 다음 분열이 일어나는 체력. parentId 는 분열체의 본체.
     float splitNext = -1.f;
@@ -459,6 +462,7 @@ inline constexpr float kCoreOverheatWindup = 0.22f;
 inline constexpr float kCoreOverheatResidual = 0.6f;
 
 inline constexpr float kMoltenLifetime = 5.f;
+inline constexpr float kMoltenLinger = 1.f;
 inline constexpr float kMoltenFade = .55f;
 inline constexpr float kMoltenDamage = .15f;
 inline constexpr float kMoltenSlow = .20f;
@@ -649,6 +653,8 @@ public:
     std::vector<WorldEvent> takeEvents();
 
     const std::vector<Enemy>& enemies() const { return enemies_; }
+    // Full while touching an active pool; counts down after contact ends.
+    float moltenStatusRemaining(const Enemy& enemy) const;
     // 화면에 아직 움직이는 효과·글자가 남아 있는가(조용할 때 그리기를 줄이는 판단에 쓴다)
     bool hasActiveFx() const { return !fx_.empty() || !texts_.empty(); }
     std::vector<Enemy>& enemiesMutable() { return enemies_; }

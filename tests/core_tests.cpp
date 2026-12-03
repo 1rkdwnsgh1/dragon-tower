@@ -4974,7 +4974,8 @@ static void testSteelFurnaceBreath(Species steel) {
     w.enemiesMutable()[0].pos.y = 690.f;
     w.updateCombat(2.49f, CombatMode::Direct, {});
     CHECK(dragon.breath && dragon.breath->ticksApplied == 10);
-    CHECK(std::fabs(w.enemies()[0].hp - (1000.f - perTick)) < .01f);
+    const float escapedTick = mitigate(dragon.attack() * kMoltenDamage, w.enemies()[0].def);
+    CHECK(std::fabs(w.enemies()[0].hp - (1000.f - perTick - escapedTick)) < .01f);
     const float moltenTick = mitigate(dragon.attack() * kMoltenDamage, w.enemies()[1].def);
     CHECK(std::fabs(w.enemies()[1].hp - (1000.f - 10.f * perTick - 2.f * moltenTick)) < .02f);
     const float afterSustain = w.enemies()[1].hp;
@@ -5190,6 +5191,9 @@ static void testMoltenDeposit(Species steel) {
     CHECK(d.moltenPools[0].foot.x == 520.f && d.moltenPools[1].foot.x == 575.f);
     CHECK(d.moltenPools[0].foot.y == w.enemies()[0].pos.y + w.enemies()[0].radius);
     auto& e = w.enemiesMutable()[0];
+    CHECK(w.moltenStatusRemaining(e) > 0.f);  // immediate badge, before the first DoT tick
+    CHECK(w.moltenStatusRemaining(w.enemies()[1]) > 0.f);
+    CHECK(w.moltenStatusRemaining(w.enemies()[2]) == 0.f);
     const float base = e.hp;
     const float damage = mitigate(d.attack() * kMoltenDamage, 0.f);
     // 실제로 겹치는 두 웅덩이 위에서도 피해는 한 번만 발생한다.
@@ -5199,16 +5203,55 @@ static void testMoltenDeposit(Species steel) {
     tick(w, .025f);
     CHECK(std::fabs(e.hp - (base - damage)) < .01f);
     e.pos.x = 790.f;
+    CHECK(w.moltenStatusRemaining(e) == kMoltenLinger);
     tick(w, .4f);
+    CHECK(std::fabs(w.moltenStatusRemaining(e) - .60f) < 1e-4f);
+    CHECK(std::fabs(e.hp - (base - damage)) < .01f);
+    tick(w, .59f);
+    CHECK(w.moltenStatusRemaining(e) > 0.f);
+    tick(w, .011f);
+    CHECK(std::fabs(e.hp - (base - 2.f * damage)) < .01f);  // next tick lands outside the pool
+    CHECK(w.moltenStatusRemaining(e) == 0.f);
     CHECK(e.moltenExposure == 0.0);
     e.pos.x = 550.f;
+    CHECK(w.moltenStatusRemaining(e) == kMoltenLinger);
+    Enemy copy = e;
+    copy.alive = false;
+    CHECK(w.moltenStatusRemaining(copy) == 0.f);
+    copy.alive = true;
+    copy.hopLeft = .1f;
+    CHECK(w.moltenStatusRemaining(copy) == 0.f);
     tick(w, .5f);
-    CHECK(std::fabs(e.hp - (base - damage)) < .01f);
-    tick(w, 4.f);
+    CHECK(std::fabs(e.hp - (base - 2.f * damage)) < .01f);
+    tick(w, 3.f);
+    CHECK(w.moltenStatusRemaining(e) > 0.f);  // cooling never re-applies, but the last second persists
+    tick(w, 1.5f);
+    CHECK(w.moltenStatusRemaining(e) == 0.f);
     CHECK(d.moltenPools.empty());
     CHECK(w.castUltimate(false));
     tick(w, .9f);
     CHECK(d.moltenPools.empty());  // 용광 개문 피해와 장판 지속 피해는 새 장판을 만들지 않는다.
+
+    World quickExit;
+    setup(quickExit);
+    auto& runner = add(quickExit, 520.f);
+    tick(quickExit, 0.f, cast);
+    tick(quickExit, .40f);
+    CHECK(quickExit.moltenStatusRemaining(runner) == kMoltenLinger);
+    const float runnerHp = runner.hp;
+    runner.pos.x = 850.f;
+    runner.stun = 0.f;
+    runner.speed = 150.f;
+    const float runnerStart = runner.pos.x;
+    tick(quickExit, .25f);
+    CHECK(std::fabs(runner.pos.x - (runnerStart - 150.f * .25f * (1.f - kMoltenSlow))) < .01f);
+    CHECK(runner.hp == runnerHp);
+    tick(quickExit, .75f);
+    CHECK(runner.hp < runnerHp);  // brief contact still produces a damage tick during linger
+    CHECK(quickExit.moltenStatusRemaining(runner) == 0.f);
+    const float afterLinger = runner.pos.x;
+    tick(quickExit, .25f);
+    CHECK(std::fabs(runner.pos.x - (afterLinger - 150.f * .25f)) < .01f);
 
     World cap;
     setup(cap);

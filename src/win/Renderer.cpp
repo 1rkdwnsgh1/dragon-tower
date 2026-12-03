@@ -276,7 +276,7 @@ Renderer::~Renderer() {
 
 void Renderer::shutdown() {
     frameCache_.shutdown();  // 뒤 스레드가 GDI+ 를 쓰는 중에 GDI+ 를 끄면 안 된다
-    curseBadges_.clear();
+    enemyStatusBadges_.clear();
     curseFlashes_.clear();
     pieceCache_.clear();  // GDI+ 를 끄기 전에 합성해 둔 그림을 먼저 놓는다
     fonts_.clear();
@@ -1422,7 +1422,8 @@ void Renderer::drawEnemyHealth(Graphics& g, const EnemyHealthLabel& label) {
 }
 
 void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, float time, float charScale,
-                         const AnimState* forcedState, std::vector<EnemyHealthLabel>* deferredHealth) {
+                         const AnimState* forcedState, std::vector<EnemyHealthLabel>* deferredHealth,
+                         float moltenRemaining, bool deferStatus) {
     const EnemyDef& edef = enemyDef(e.kind);
     // v1.5: 적 그림은 왼쪽을 보고 그려져 있다. 드래곤(오른쪽 기준)과 반대라 전에는 거꾸로 걸었다.
     bool flip = edef.artFacesRight ? (e.facing < 0.f) : (e.facing > 0.f);
@@ -1596,17 +1597,36 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         if (deferredHealth) deferredHealth->push_back(label);
         else drawEnemyHealth(g, label);
     }
-    if (e.alive && e.curseStacks > 0 && e.curseRemaining > 0.0) {
+    const bool cursed = e.alive && e.curseStacks > 0 && e.curseRemaining > 0.0;
+    if (cursed || moltenRemaining > 0.f) {
         const float spriteTop = drawnBySheet ? artY + height * (240.f / 256.f - 0.5f) -
             height * ed.anims[static_cast<int>(st)].renderScale * (240.f / 256.f) : barY;
-        const CurseBadge badge{&e, x, std::min(barY - 40.f, spriteTop - 23.f)};
-        if (forcedState) drawCurseBadge(g, badge, time);
-        else curseBadges_.push_back(badge);
+        const EnemyStatusBadge badge{&e, x, std::min(barY - 40.f, spriteTop - 23.f), moltenRemaining, cursed};
+        if (forcedState && !deferStatus) drawEnemyStatus(g, badge, time);
+        else enemyStatusBadges_.push_back(badge);
     }
 }
 
-void Renderer::drawCurseBadge(Graphics& g, const CurseBadge& badge, float time) {
-    const Enemy& e = *badge.enemy;
+namespace {
+constexpr float kEnemyBadgeWidth = 36.f;
+constexpr float kEnemyBadgeHeight = 17.f;
+}
+
+void Renderer::drawEnemyStatus(Graphics& g, const EnemyStatusBadge& badge, float time) {
+    const bool molten = badge.moltenRemaining > 0.f;
+    constexpr float gap = 4.f;
+    const float width = badge.cursed && molten ? kEnemyBadgeWidth * 2.f + gap : kEnemyBadgeWidth;
+    const float center = width_ >= width ? std::clamp(badge.x, width * 0.5f, width_ - width * 0.5f) : badge.x;
+    float x = center - width * 0.5f;
+    const float y = std::max(3.f, badge.top);
+    if (badge.cursed) {
+        drawCurseBadge(g, *badge.enemy, x, y, time);
+        x += kEnemyBadgeWidth + gap;
+    }
+    if (molten) drawMoltenBadge(g, x, y, badge.moltenRemaining);
+}
+
+void Renderer::drawCurseBadge(Graphics& g, const Enemy& e, float x, float y, float time) {
     auto& flash = curseFlashes_[e.id];
     const bool maxStacks = e.curseStacks == kCurseMaxStacks;
     const bool reappliedAfterExpiry = e.curseStacks == 1 && e.curseRemaining > flash.remainingAtLastDraw;
@@ -1618,10 +1638,7 @@ void Renderer::drawCurseBadge(Graphics& g, const CurseBadge& badge, float time) 
     const float duration = maxStacks ? 0.25f : 0.16f;
     const float pulse = std::clamp(1.f - (time - flash.started) / duration, 0.f, 1.f);
 
-    constexpr float width = 36.f, height = 17.f;
-    const float center = width_ >= width ? std::clamp(badge.x, width * 0.5f, width_ - width * 0.5f) : badge.x;
-    const float x = center - width * 0.5f;
-    const float y = std::max(3.f, badge.top);
+    constexpr float width = kEnemyBadgeWidth, height = kEnemyBadgeHeight;
     fillRound(g, RectF(x, y, width, height), 4.f, Color(228, 24, 12, 34));
 
     const float iconX = x + 8.f, iconY = y + 7.f;
@@ -1647,6 +1664,30 @@ void Renderer::drawCurseBadge(Graphics& g, const CurseBadge& badge, float time) 
     SolidBrush gauge(ink);
     g.FillRectangle(&track, x + 3.f, y + 13.f, width - 6.f, 2.f);
     g.FillRectangle(&gauge, x + 3.f, y + 13.f, (width - 6.f) * fraction, 2.f);
+}
+
+void Renderer::drawMoltenBadge(Graphics& g, float x, float y, float remaining) {
+    constexpr float width = kEnemyBadgeWidth, height = kEnemyBadgeHeight;
+    const RectF rect(x, y, width, height);
+    fillRound(g, rect, 4.f, Color(242, 42, 22, 15));
+    strokeRound(g, rect, 4.f, Color(255, 155, 73, 33), 1.f);
+
+    // Molten droplet (damage) and double down chevron (slow), without a curse-style stack count.
+    const PointF drop[] = {{x+11.f,y+2.f},{x+15.f,y+7.f},{x+14.f,y+10.f},
+                          {x+11.f,y+11.f},{x+8.f,y+10.f},{x+7.f,y+7.f}};
+    SolidBrush ember(Color(255, 255, 162, 68));
+    g.FillPolygon(&ember, drop, 6);
+    fillCircle(g, x + 11.f, y + 8.5f, 1.5f, Color(255, 255, 234, 157));
+    Pen slow(Color(255, 255, 232, 176), 1.4f);
+    for (float offset : {0.f, 3.f}) {
+        const PointF v[] = {{x+21.f,y+4.f+offset},{x+25.f,y+7.f+offset},{x+29.f,y+4.f+offset}};
+        g.DrawLines(&slow, v, 3);
+    }
+
+    SolidBrush track(Color(255, 100, 48, 32));
+    const float fraction = std::clamp(remaining / kMoltenLinger, 0.f, 1.f);
+    g.FillRectangle(&track, x + 3.f, y + 13.f, width - 6.f, 2.f);
+    g.FillRectangle(&ember, x + 3.f, y + 13.f, (width - 6.f) * fraction, 2.f);
 }
 
 void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, const RenderContext& ctx) {
@@ -1725,7 +1766,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
 
     // v0.8: 캐릭터 보기 크기. 그림만 커지고 충돌·사거리 판정은 그대로다.
     const float cs = game.charScale();
-    curseBadges_.clear();
+    enemyStatusBadges_.clear();
     for (auto& entry : curseFlashes_) entry.second.seen = false;
     const bool layeredFlames = std::any_of(w.dots().begin(), w.dots().end(),
                                          [](const DotZone& zone) { return !zone.flames.empty(); });
@@ -1738,7 +1779,11 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
     }
-    for (const Enemy& e : w.enemies()) drawEnemy(g, e, sprites, time, cs, nullptr, deferHealth ? &health : nullptr);
+    for (const Enemy& e : w.enemies()) {
+        const bool towerBoss = game.screen() == Screen::Tower && enemyDef(e.kind).role == EnemyRole::Boss;
+        drawEnemy(g, e, sprites, time, cs, nullptr, deferHealth ? &health : nullptr,
+                  towerBoss ? 0.f : w.moltenStatusRemaining(e));
+    }
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
@@ -1799,8 +1844,8 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     drawProcession(g, d, sprites, cs, true);
 
     // FX 위에 배지를 그리고 피해 숫자는 기존처럼 가장 뒤에 올린다.
-    for (const CurseBadge& badge : curseBadges_) drawCurseBadge(g, badge, time);
-    curseBadges_.clear();
+    for (const EnemyStatusBadge& badge : enemyStatusBadges_) drawEnemyStatus(g, badge, time);
+    enemyStatusBadges_.clear();
     for (auto it = curseFlashes_.begin(); it != curseFlashes_.end();) {
         if (!it->second.seen) it = curseFlashes_.erase(it);
         else ++it;
@@ -2291,7 +2336,8 @@ void Renderer::drawCleaveImpacts(Graphics& g, const World& w, const Sprites& spr
 }
 
 void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& sprites,
-                                    float time, bool body, bool effects, float charScale, bool cleaveTarget) {
+                                    float time, bool body, bool effects, float charScale, bool cleaveTarget,
+                                    bool statusReview) {
     frameCache_.beginFrame(sprites.generation());
     const DragonActor& d = w.dragon();
     const SpeciesDef& species = speciesDef(d.species);
@@ -2304,6 +2350,12 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawFx(g, w, sprites, species, charScale, false);
         drawBreath(g, d, sprites, charScale);
     }
+    std::vector<Enemy> statusTargets;
+    std::vector<EnemyHealthLabel> previewHealth;
+    if (statusReview) {
+        statusTargets.reserve(w.enemies().size());
+        enemyStatusBadges_.clear();
+    }
     if (cleaveTarget) {
         if (effects) drawCleaveImpacts(g, w, sprites, false);
         if (body) {
@@ -2313,7 +2365,13 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
                 Enemy target = e;
                 target.stun = 0.f;
                 const AnimState state = e.hitFlash > 0.f ? AnimState::Hit : AnimState::Idle;
-                drawEnemy(g, target, sprites, time, charScale, &state, &health);
+                if (statusReview) {
+                    statusTargets.push_back(target);
+                    drawEnemy(g, statusTargets.back(), sprites, time, charScale, &state, &previewHealth,
+                              w.moltenStatusRemaining(e), true);
+                } else {
+                    drawEnemy(g, target, sprites, time, charScale, &state, &health);
+                }
             }
         }
         if (effects) drawCleaveImpacts(g, w, sprites, true);
@@ -2333,6 +2391,11 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawProjectiles(g, w, sprites, species, charScale);
         drawFx(g, w, sprites, species, charScale, true);
         drawProcession(g, d, sprites, charScale, true);
+    }
+    if (statusReview) {
+        for (const EnemyHealthLabel& label : previewHealth) drawEnemyHealth(g, label);
+        for (const EnemyStatusBadge& badge : enemyStatusBadges_) drawEnemyStatus(g, badge, time);
+        enemyStatusBadges_.clear();
     }
 }
 
@@ -3620,6 +3683,10 @@ void Renderer::drawTowerHud(Graphics& g, const Game& game) {
     for (const Enemy& e : game.world().enemies()) {
         if (enemyDef(e.kind).role != EnemyRole::Boss) continue;
         RectF br(a.X + a.Width * 0.2f, a.Y + 14.f, a.Width * 0.6f, 16.f);
+        const float molten = game.world().moltenStatusRemaining(e);
+        if (molten > 0.f)
+            drawMoltenBadge(g, br.X + (br.Width - kEnemyBadgeWidth) * 0.5f,
+                            br.Y - kEnemyBadgeHeight - 3.f, molten);
         const std::string& bn = enemyDef(e.kind).name;
         bar(g, br, e.hp / e.maxHp, e.phase2 ? 0xFFFF4D4D : 0xFFE0703A, e.phase2 ? bn + " (분노)" : bn);
     }
