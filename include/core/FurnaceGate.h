@@ -1,17 +1,20 @@
 #pragma once
+#include <algorithm>
 #include <array>
 
 namespace dt::furnaceGate {
 inline constexpr int fps = 24;
 inline constexpr int frameCount = 72;
 inline constexpr int variants = 3;
+inline constexpr int basePillars = 3;
+inline constexpr int maxPillars = 10;
 inline constexpr int windupFrames = 9;
 inline constexpr int volleyGap = 5;
 inline constexpr float artScale = 0.6f;
 inline constexpr float previewHeight = 252.f;
 constexpr int ignitionFrame(int slot) { return windupFrames + volleyGap * (slot % variants); }
 constexpr int pillarCount(int level, int unlockLevel) {
-    return variants + (level > unlockLevel ? level - unlockLevel : 0);
+    return basePillars + std::clamp(level - unlockLevel, 0, maxPillars - basePillars);
 }
 constexpr float seconds(int frame) { return static_cast<float>(frame) / fps; }
 

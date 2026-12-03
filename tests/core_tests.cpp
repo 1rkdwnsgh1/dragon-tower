@@ -5221,18 +5221,26 @@ static void testSteelFurnaceGate(Species steel) {
         advanced.updateCombat(.6f, CombatMode::Direct, {});
         for (const auto& pillar : high->pillars) CHECK(pillar.ignited);
     }
+    for (const int level : {21, 22, 23}) {
+        World boundary;
+        setup(boundary, level);
+        add(boundary, 20.f);
+        CHECK(boundary.castUltimate(false));
+        const auto& gate = boundary.dragon().furnaceGate;
+        CHECK(gate && gate->pillars.size() == (level == 21 ? 9u : 10u));
+    }
     World maxed;
     setup(maxed, cfg::kMaxLevel);
     add(maxed, 20.f);
     maxed.enemiesMutable()[0].hp = maxed.enemiesMutable()[0].maxHp = 1e8f;
     CHECK(maxed.castUltimate(false));
     const auto& maxGate = maxed.dragon().furnaceGate;
-    CHECK(maxGate && maxGate->pillars.size() == 488);
+    CHECK(maxGate && maxGate->pillars.size() == 10);
     maxed.updateCombat(.8f, CombatMode::Direct, {});
     if (maxGate) for (const auto& pillar : maxGate->pillars) CHECK(pillar.ignited);
     const float allDamage = 1e8f - maxed.enemies()[0].hp;
-    const float expected = mitigate(maxed.dragon().attack() * skill.power, 0.f) * 488.f;
-    CHECK(std::fabs(allDamage - expected) <= 488.f * 4.f);  // 큰 체력의 float 반올림 오차
+    const float expected = mitigate(maxed.dragon().attack() * skill.power, 0.f) * 10.f;
+    CHECK(std::fabs(allDamage - expected) <= 10.f * 4.f);  // 큰 체력의 float 반올림 오차
     CHECK(furnaceGate::pillarCount(16, 15) == 4);
 }
 
