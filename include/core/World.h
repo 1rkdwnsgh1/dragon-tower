@@ -242,13 +242,17 @@ struct CarpetFlight {
     float duration, firstStep, scale, impactScale, radius;
 };
 
+struct FurnaceGatePillar {
+    int targetId;
+    Vec2 foot;
+    bool ignited = false;
+};
+
 struct FurnaceGateCast {
-    std::array<Vec2, 3> pillars;
+    std::vector<FurnaceGatePillar> pillars;
     float scale, radius, damage;
     bool facingLeft;
     float elapsed = 0.f;
-    size_t ignited = 0;
-    std::vector<int> hitIds;
 };
 
 struct CarpetCast {
@@ -698,7 +702,7 @@ private:
     // 회피 규칙은 예고 판정과 같다. maxHits 마리까지 맞히고 맞힌 수를 돌려준다.
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
-    void advanceFurnaceGate(float dt);
+    void resolveFurnaceGate();
     void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false);
     void damageDragon(float raw);
     float dragonDodgeChance() const;

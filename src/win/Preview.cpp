@@ -267,11 +267,11 @@ void PreviewWindow::reset() {
     const bool raised = skill() && (skill()->coreOverheat || skill()->heatBladeStorm || skill()->usesFurnaceBreath()) && captureAim_ < 0.f;
     const Vec2 origin{left ? 650.f : 350.f, kFloorY - cfg::kDragonRadius - (raised ? 92.f : 0.f)};
     const SpeciesDef& def = speciesDef(species_);
-    world_.setupDragon(species_, cfg::kMaxLevel, 0.f, origin);
+    const SkillDef* sk = skill();
+    world_.setupDragon(species_, sk && sk->furnaceGate ? sk->unlockLevel : cfg::kMaxLevel, 0.f, origin);
     DragonActor& dragon = world_.dragon();
     dragon.facing = {direction, 0.f};
     dragon.basicCd = 10000.f;
-    const SkillDef* sk = skill();
     const auto state = sk ? (skillIsPassive(sk->kind) ? AnimState::Idle : AnimState::Attack)
                           : static_cast<AnimState>(std::max(0, selected(Motion)));
     dragon.anim = state;
@@ -310,7 +310,27 @@ void PreviewWindow::reset() {
     const float aim = captureAim_ * kPi / 180.f;
     target_ = origin + Vec2{direction * std::cos(aim), -std::sin(aim)} * distance;
     // 고정 표적에 생존과 무행동만 설정하고 스킬 발동은 게임의 수동 입력 경로를 쓴다.
-    if (!sk->soulfire) {
+    if (sk->furnaceGate) {
+        // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
+        for (int i = 0; i < furnaceGate::variants; ++i) {
+            const EnemyKind kind = defaultMelee();
+            const Vec2 foot{origin.x + direction * (100.f + 145.f * i), kFloorY};
+            Enemy& enemy = world_.spawnEnemy(kind, 1, {foot.x, foot.y - enemyDef(kind).radius}, false);
+            enemy.hp = enemy.maxHp = 1e20f;
+            enemy.stun = 10000.f;
+            enemy.facing = -direction;
+            if (i == 0) target_ = enemy.pos;
+            if (i == 1) {
+                // 예고 중 뛰는 적을 따라가는 모습도 미리보기에서 확인한다.
+                enemy.stun = 0.f;
+                enemy.speed = 0.f;
+                enemy.attackCd = 10000.f;
+                enemy.castTotal = enemy.castTimer = enemy.lungeDash = .54f;
+                enemy.lungeFrom = enemy.pos;
+                enemy.lungeTo = enemy.pos + Vec2{direction * 40.f, -85.f};
+            }
+        }
+    } else if (!sk->soulfire) {
         if (sk->spectralCleave) {
             target_.x = origin.x + direction * std::clamp(sk->range * 0.55f * captureScale_, 58.f, 290.f);
             target_.y = kFloorY - enemyDef(cleaveTargetKind_).radius;
@@ -711,7 +731,7 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);

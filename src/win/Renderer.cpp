@@ -2334,15 +2334,23 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             drawSheetFrame(g, sheet, local, foot.x + x, foot.y + y,
                            atlas.height * cast.scale, cast.facingLeft, 0.f, 1.f);
         };
-        for (int i = 0; i < 3; ++i) {
-            const int t = frame - furnaceGate::ignition[i];
+        // 같은 파동의 같은 위치에는 동일한 그림을 여러 번 칠하지 않는다. 피해는 각각 계산한다.
+        std::array<std::vector<Vec2>, furnaceGate::variants> drawn;
+        for (size_t i = 0; i < cast.pillars.size(); ++i) {
+            const int variant = static_cast<int>(i % furnaceGate::variants);
+            const int t = frame - furnaceGate::ignitionFrame(variant);
+            const Vec2 foot = cast.pillars[i].foot;
+            auto& feet = drawn[variant];
+            if (std::any_of(feet.begin(), feet.end(), [&](Vec2 seen) { return seen.x == foot.x && seen.y == foot.y; }))
+                continue;
+            feet.push_back(foot);
             if (inFront) {
-                draw(3 + i * 3, t, cast.pillars[i]);
-                draw(4 + i * 3, t, cast.pillars[i]);
+                draw(3 + variant * 3, t, foot);
+                draw(4 + variant * 3, t, foot);
             } else {
-                draw(0, t + furnaceGate::ignition.front(), cast.pillars[i]);
-                draw(1, t, cast.pillars[i]);
-                draw(2 + i * 3, t, cast.pillars[i]);
+                draw(0, t + furnaceGate::windupFrames, foot);
+                draw(1, t, foot);
+                draw(2 + variant * 3, t, foot);
             }
         }
     };
