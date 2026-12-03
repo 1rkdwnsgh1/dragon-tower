@@ -110,6 +110,7 @@ struct Enemy {
     double curseRemaining = 0.0;
     float breathSlowLeft = 0.f;
     float breathMoveFactor = 1.f;
+    double moltenExposure = 0.0;
     double curseZoneCooldown = 0.0;  // 같은 적에게 닿는 모든 저주 장판이 공유한다.
     // 분열(EnemyDef::split*). splitNext 는 다음 분열이 일어나는 체력. parentId 는 분열체의 본체.
     float splitNext = -1.f;
@@ -443,7 +444,25 @@ struct SkillCast {
 inline constexpr float kCoreOverheatWindup = 0.22f;
 inline constexpr float kCoreOverheatResidual = 0.6f;
 
+inline constexpr float kMoltenLifetime = 5.f;
+inline constexpr float kMoltenFade = .55f;
+inline constexpr float kMoltenDamage = .15f;
+inline constexpr float kMoltenSlow = .20f;
+inline constexpr float kMoltenBossSlow = .10f;
+inline constexpr int kMoltenMaxActive = 4;
+
+struct MoltenPool {
+    Vec2 foot;
+    float rx, ry, damage;
+    double age = 0.0;
+    float coolingFor = kMoltenFade;
+    bool cooling = false;
+    int pattern = 0;
+};
+
 struct DragonActor {
+    std::vector<MoltenPool> moltenPools;
+    int nextMoltenPattern = 0;
     bool awakened = false;
     int souls = 0;  // Current combat session only.
     std::optional<ProcessionCast> procession;
@@ -674,6 +693,12 @@ private:
     bool ultimateRequested_ = false;
     void autoFillSlots();  // 빈 칸을 해제된 액티브로 채운다(이미 든 칸은 그대로)
     bool castSkill(int i, bool aiChoice);  // i = 스킬 목록 번호
+    bool castSkillImpl(int i, bool aiChoice);
+    void addMoltenPool(Vec2 origin);
+    struct MoltenContact { float activeTime = 0.f, damage = 0.f; int owner = -1; };
+    MoltenContact moltenContact(const Enemy& e, float after = 0.f) const;
+    void advanceMoltenDeposit(float dt);
+    void clearMoltenDeposit();
     void hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse = false);
     void hitBreathTick(BreathCast& cast, const SkillDef& skill);
     void advanceBreath(float dt, bool combatEnded = false);

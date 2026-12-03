@@ -233,6 +233,7 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    clearMoltenDeposit();
     dragon_.furnaceGate.reset();
     for (auto& member : party_) member.actor.furnaceGate.reset();
     clearCarpetBombardment();
@@ -817,6 +818,17 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
 }
 
 bool World::castSkill(int i, bool aiChoice) {
+    const SpeciesDef& species = speciesDef(dragon_.species);
+    const bool deposit = species.moltenDeposit && dragon_.alive && i >= 0 &&
+        i < static_cast<int>(species.skills.size()) && !species.skills[static_cast<size_t>(i)].ultimate &&
+        !skillIsPassive(species.skills[static_cast<size_t>(i)].kind);
+    const Vec2 origin = dragon_.pos;
+    const bool cast = castSkillImpl(i, aiChoice);
+    if (cast && deposit) addMoltenPool(origin);
+    return cast;
+}
+
+bool World::castSkillImpl(int i, bool aiChoice) {
     DragonActor& d = dragon_;
     if (d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
@@ -1124,6 +1136,103 @@ bool World::castSkill(int i, bool aiChoice) {
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
+}
+
+void World::addMoltenPool(Vec2 origin) {
+    auto& pools = dragon_.moltenPools;
+    const int active = static_cast<int>(std::count_if(pools.begin(), pools.end(), [](const MoltenPool& p) {
+        return !p.cooling && p.age < kMoltenLifetime;
+    }));
+    if (active >= kMoltenMaxActive) {
+        const auto oldest = std::find_if(pools.begin(), pools.end(), [](const MoltenPool& p) {
+            return !p.cooling && p.age < kMoltenLifetime;
+        });
+        oldest->cooling = true;
+    }
+    // 빠르게 시전해도 식는 그림은 드래곤당 최대 네 개까지만 남긴다.
+    if (pools.size() >= static_cast<size_t>(kMoltenMaxActive * 2)) {
+        const auto cooling = std::find_if(pools.begin(), pools.end(), [](const MoltenPool& p) {
+            return p.cooling || p.age >= kMoltenLifetime;
+        });
+        if (cooling != pools.end()) pools.erase(cooling);
+    }
+    const float footY = std::min(origin.y + cfg::kDragonRadius, bounds_.bottom());
+    const int pattern = dragon_.nextMoltenPattern;
+    dragon_.nextMoltenPattern = (pattern + 1) % 1024;
+    pools.push_back({{origin.x, footY}, 51.f * sizeScale_, 24.f * sizeScale_,
+                     dragon_.attack() * kMoltenDamage, 0.0, kMoltenFade, false, pattern});
+}
+
+World::MoltenContact World::moltenContact(const Enemy& e, float after) const {
+    MoltenContact contact;
+    if (e.hopping()) return contact;
+    const Vec2 foot{e.pos.x, std::min(e.pos.y + e.radius, bounds_.bottom())};
+    const auto inspect = [&](const DragonActor& actor, int owner) {
+        if (!actor.alive) return;
+        for (const MoltenPool& pool : actor.moltenPools) {
+            if (pool.cooling || pool.age >= kMoltenLifetime) continue;
+            const float x = (foot.x - pool.foot.x) / pool.rx;
+            const float y = (foot.y - pool.foot.y) / pool.ry;
+            if (x * x + y * y > 1.f) continue;
+            const auto remaining = static_cast<float>(kMoltenLifetime - pool.age);
+            contact.activeTime = std::max(contact.activeTime, remaining);
+            if (remaining + 1e-5f >= after && pool.damage > contact.damage) {
+                contact.owner = owner;
+                contact.damage = pool.damage;
+            }
+        }
+    };
+    inspect(dragon_, -1);
+    for (int i = 0; i < static_cast<int>(party_.size()); ++i) inspect(party_[static_cast<size_t>(i)].actor, i);
+    return contact;
+}
+
+void World::advanceMoltenDeposit(float dt) {
+    for (Enemy& enemy : enemies_) {
+        if (!enemy.alive) continue;
+        const MoltenContact contact = moltenContact(enemy);
+        if (contact.activeTime <= 0.f) {
+            enemy.moltenExposure = 0.0;
+            continue;
+        }
+        float tickAt = static_cast<float>(1.0 - enemy.moltenExposure);
+        enemy.moltenExposure += std::min(dt, contact.activeTime);
+        while (enemy.moltenExposure + 1e-5 >= 1.0 && enemy.alive) {
+            enemy.moltenExposure = std::max(0.0, enemy.moltenExposure - 1.0);
+            const MoltenContact hitSource = moltenContact(enemy, tickAt);
+            tickAt += 1.f;
+            const float flash = enemy.hitFlash;
+            if (hitSource.owner >= 0) swapAlly(hitSource.owner);
+            damageEnemy(enemy, hitSource.damage);
+            if (hitSource.owner >= 0) swapAlly(hitSource.owner);
+            enemy.hitFlash = flash;
+            const Vec2 foot{enemy.pos.x, std::min(enemy.pos.y + enemy.radius, bounds_.bottom())};
+            addFx(FxType::Hit, foot, foot, enemy.radius, .27f, 0xFFFFA04B);
+            Fx& hit = fx_.back();
+            hit.key = "molten_tick";
+            hit.t = -dt;  // updateFx에서 이번 프레임 시간이 한 번 더해진다.
+        }
+        if (contact.activeTime <= dt) enemy.moltenExposure = 0.0;
+    }
+    const auto agePools = [dt](DragonActor& actor) {
+        for (MoltenPool& pool : actor.moltenPools) {
+            if (pool.cooling) pool.coolingFor -= dt;
+            else pool.age += dt;
+        }
+        auto& pools = actor.moltenPools;
+        pools.erase(std::remove_if(pools.begin(), pools.end(), [](const MoltenPool& p) {
+            return p.cooling ? p.coolingFor <= 0.f : p.age >= kMoltenLifetime + kMoltenFade;
+        }), pools.end());
+    };
+    agePools(dragon_);
+    for (auto& member : party_) agePools(member.actor);
+}
+
+void World::clearMoltenDeposit() {
+    dragon_.moltenPools.clear();
+    for (auto& member : party_) member.actor.moltenPools.clear();
+    for (Enemy& enemy : enemies_) enemy.moltenExposure = 0.0;
+    fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) { return fx.key == "molten_tick"; }), fx_.end());
 }
 
 void World::resolveFurnaceGate(float dt) {
@@ -2008,7 +2117,12 @@ bool World::updateEnemy(Enemy& e, float dt) {
     if (!e.alive) return false;
     e.hitFlash = std::max(0.f, e.hitFlash - dt);
     const float slowed = std::min(dt, e.breathSlowLeft);
-    const float moveTime = dt - slowed * (1.f - e.breathMoveFactor);
+    const float breathReduction = 1.f - e.breathMoveFactor;
+    const float moltenTime = std::min(dt, moltenContact(e).activeTime);
+    const float moltenReduction = enemyDef(e.kind).role == EnemyRole::Boss ? kMoltenBossSlow : kMoltenSlow;
+    const float overlap = std::min(slowed, moltenTime);
+    const float moveTime = dt - (slowed - overlap) * breathReduction - (moltenTime - overlap) * moltenReduction -
+                           overlap * std::max(breathReduction, moltenReduction);
     e.breathSlowLeft -= slowed;
     if (e.stun > 0.f) {
         e.stun -= dt;
@@ -2445,6 +2559,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
+    advanceMoltenDeposit(dt);
     resolveFurnaceGate(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         if (!party_[static_cast<size_t>(k)].actor.furnaceGate) continue;
@@ -2649,6 +2764,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
 void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
+        clearMoltenDeposit();
         dragon_.furnaceGate.reset();
         for (auto& member : party_) member.actor.furnaceGate.reset();
     }

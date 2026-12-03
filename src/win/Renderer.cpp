@@ -1982,7 +1982,69 @@ void Renderer::drawSoulfireBreath(Graphics& g, const World& w, const Sprites& sp
     g.Restore(emission);
 }
 
+static void drawMoltenPool(Graphics& g, const MoltenPool& p) {
+    const float age = static_cast<float>(p.age);
+    const float growT = std::clamp((age + .02f) / .24f, 0.f, 1.f);
+    const float grow = .22f + .78f * (1.f - (1.f - growT) * (1.f - growT));
+    const float cool = p.cooling ? 1.f - p.coolingFor / kMoltenFade
+        : std::clamp((age - kMoltenLifetime) / kMoltenFade, 0.f, 1.f);
+    const float heat = 1.f - std::clamp(cool, 0.f, 1.f);
+    const float seed = static_cast<float>(p.pattern) * 1.31f;
+    const float rx = p.rx * grow, ry = p.ry * grow;
+    if (heat <= 0.f) return;
+    // 접지 판정의 타원 안에서 비대칭으로 퍼지는, 낮은 쇳물 껍질.
+    constexpr float tau = 6.2831853f;
+    std::array<PointF, 32> surface{};
+    for (size_t i = 0; i < surface.size(); ++i) {
+        const float a = tau * static_cast<float>(i) / static_cast<float>(surface.size());
+        const float wav = .89f + .059f * std::sin(3.f * a + seed) + .044f * std::sin(7.f * a + seed * .73f);
+        surface[i] = {p.foot.x + rx * wav * std::cos(a), p.foot.y + ry * wav * std::sin(a)};
+    }
+    SolidBrush slag(Color(static_cast<BYTE>(180.f * heat), 48, 32, 37));
+    g.FillPolygon(&slag, surface.data(), static_cast<INT>(surface.size()));
+    Pen crust(Color(static_cast<BYTE>(163.f * heat), 85, 48, 40), std::max(1.f, rx * .065f));
+    g.DrawPolygon(&crust, surface.data(), static_cast<INT>(surface.size()));
+
+    for (int seam = 0; seam < 5; ++seam) {
+        const int start = (6 * seam + static_cast<int>(p.pattern % 5)) % static_cast<int>(surface.size());
+        const float pulsing = .60f + .40f * std::sin(age * 2.45f + seam * 1.69f + seed);
+        const float warm = heat * (.55f + .45f * pulsing);
+        PointF strip[5];
+        for (int i = 0; i < 5; ++i) {
+            const auto pt = surface[static_cast<size_t>((start + i) % static_cast<int>(surface.size()))];
+            const float margin = .88f + .033f * std::sin(age * 2.f + i + seam);
+            strip[i] = {p.foot.x + (pt.X - p.foot.x) * margin, p.foot.y + (pt.Y - p.foot.y) * margin};
+        }
+        Pen lip(Color(static_cast<BYTE>(182.f * warm), 221, 67, 24), std::max(1.f, rx * .060f));
+        g.DrawLines(&lip, strip, 5);
+        Pen ember(Color(static_cast<BYTE>(235.f * warm), 255, 148, 57), std::max(1.f, rx * .027f));
+        g.DrawLine(&ember, strip[1], strip[2]);
+        if (pulsing > .68f) g.DrawLine(&ember, strip[2], strip[3]);
+    }
+    for (int vein = 0; vein < 4; ++vein) {
+        const float x = p.foot.x + rx * (.18f * vein - .30f + .07f * std::sin(age * 1.9f + vein + seed));
+        const float y = p.foot.y + ry * (-.23f + .15f * (vein % 3));
+        const float warm = heat * (.66f + .34f * std::sin(age * 2.1f + vein + seed));
+        Pen flow(Color(static_cast<BYTE>(151.f * warm), 232, 100, 34), std::max(1.f, rx * .035f));
+        PointF path[]{{x - .13f * rx, y + .21f * ry}, {x, y + .10f * ry},
+                      {x + .11f * rx, y + .19f * ry}, {x + .26f * rx, y + .05f * ry}};
+        g.DrawLines(&flow, path, 4);
+    }
+    if (age < .34f && !p.cooling) {
+        const float t = std::clamp(age / .34f, 0.f, 1.f);
+        for (int i = 0; i < 3; ++i) {
+            const float dx = (i - 1.f) * rx * t * .66f;
+            const float lift = (10.f + 3.f * i) * 4.f * t * (1.f - t);
+            fillCircle(g, p.foot.x + dx, p.foot.y - lift, (2.4f - .32f * i) * (1.f - .47f * t),
+                       Color(static_cast<BYTE>(211.f * (1.f - t)), 255, 122, 39));
+        }
+    }
+}
+
 void Renderer::drawDotZones(Graphics& g, const World& w, const Sprites& sprites, float time) {
+    for (const MoltenPool& pool : w.dragon().moltenPools) drawMoltenPool(g, pool);
+    for (const auto& member : w.party())
+        for (const MoltenPool& pool : member.actor.moltenPools) drawMoltenPool(g, pool);
     const SpeciesDef& species = speciesDef(w.dragon().species);
     const uint32_t spColor = species.color;
     // 지속 피해 장판
@@ -2580,6 +2642,15 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         if (f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
         if (f.inFront != inFront) continue;  // 이 층이 아니다
+        if (f.key == "molten_tick") {
+            const float q = std::clamp(f.t / f.duration, 0.f, 1.f);
+            for (int i = 0; i < 3; ++i) {
+                const float x = f.a.x + (i - 1.f) * (3.f + q * f.radius * .44f);
+                const float y = f.a.y - 4.f - std::sin(q * 3.14159f) * (8.f + 4.f * i);
+                fillCircle(g, x, y, 2.6f - 1.4f * q, Color(static_cast<BYTE>(225.f * (1.f - q)), 255, 166, 69));
+            }
+            continue;
+        }
         if (f.key == furnaceGate::hitFxKey) {
             gateSilhouette(g, sprites, f, charScale);
             gateImpact(g, f, charScale);

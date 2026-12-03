@@ -5127,6 +5127,128 @@ static void testDemonDragon() {
     CHECK(restarted.hasDragon() && restarted.dragonRecord().species == demon);
 }
 
+static void testMoltenDeposit(Species steel) {
+    World w;
+    w.setBounds(kDesk);
+    w.setupDragon(steel, 15, 0.f, {700.f, 450.f});
+    auto& d = w.dragon();
+    d.basicCd = 100.f;
+    CHECK(speciesDef(steel).moltenDeposit);
+    w.setSlots({0, -1, -1, -1});
+    PlayerInput cast;
+    cast.skill[0] = true;
+    w.updateCombat(0.f, CombatMode::Direct, cast);
+    CHECK(d.moltenPools.empty());  // 대상이 없어 실패한 포탄은 만들지 않는다.
+    w.setSlots({1, -1, -1, -1});
+    w.updateCombat(0.f, CombatMode::Direct, cast);
+    CHECK(d.moltenPools.size() == 1);
+    w.updateCombat(0.f, CombatMode::Direct, cast);
+    CHECK(d.moltenPools.size() == 1);  // 재사용 대기
+    for (int i = 0; i < 4; ++i) {
+        // 다른 스킬 효과가 피해 측정에 섞이지 않게 초기화한다.
+        d.skillCd[1] = 0.f;
+        d.overheatSkill = -1;
+        w.updateCombat(0.f, CombatMode::Direct, cast);
+    }
+    CHECK(d.moltenPools.size() == 5 &&
+          std::count_if(d.moltenPools.begin(), d.moltenPools.end(), [](const MoltenPool& p) { return !p.cooling; }) == 4);
+    if (d.moltenPools.empty()) return;
+    d.overheatSkill = -1;
+    const Vec2 p = d.moltenPools.back().foot;
+    Enemy& target = w.spawnEnemy(defaultMelee(), 1, p, false);
+    target.pos.y = p.y - target.radius;
+    target.hp = target.maxHp = 10000.f;
+    target.def = 0.f;
+    target.stun = 100.f;
+    const float hit = mitigate(d.attack() * kMoltenDamage, 0.f);
+    const auto tick = [&](float dt) {
+        w.updateCombat(dt, CombatMode::Direct, {});
+        w.updateFx(dt);
+    };
+    tick(.99f);
+    CHECK(target.hp == 10000.f);
+    tick(.01f);
+    CHECK(std::fabs(target.hp - (10000.f - hit)) < .01f);  // 네 웅덩이도 1회 피해
+    target.pos.x = p.x + 180.f;
+    tick(.5f);
+    CHECK(target.moltenExposure == 0.0);
+    target.pos.x = p.x;
+    tick(.5f);
+    CHECK(std::fabs(target.hp - (10000.f - hit)) < .01f);  // 다시 들어오면 새로 1초
+    tick(4.f);
+    CHECK(std::fabs(target.hp - (10000.f - 4.f * hit)) < .01f);
+    CHECK(d.moltenPools.empty());
+    CHECK(w.castUltimate(false));
+    CHECK(d.moltenPools.empty());  // 궁극기에는 패시브를 붙이지 않는다.
+    w.updateFx(0.f, true);
+    CHECK(d.moltenPools.empty() && target.moltenExposure == 0.0);
+
+    // 5초를 큰 한 틱으로 넘겨도 5회만 타격한다. 장판은 시전할 때 찍어 둔 공격력을 쓴다.
+    World fresh;
+    fresh.setBounds(kDesk);
+    fresh.setupDragon(steel, 15, 0.f, {700.f, 450.f});
+    auto& actor = fresh.dragon();
+    actor.basicCd = 100.f;
+    fresh.setSlots({1, -1, -1, -1});
+    fresh.updateCombat(0.f, CombatMode::Direct, cast);
+    if (actor.moltenPools.empty()) { CHECK(false); return; }
+    actor.overheatSkill = -1;
+    const Vec2 foot = actor.moltenPools.front().foot;
+    Enemy& stationary = fresh.spawnEnemy(defaultMelee(), 1, foot, false);
+    stationary.pos.y = foot.y - stationary.radius;
+    stationary.hp = stationary.maxHp = 10000.f;
+    stationary.def = 0.f;
+    stationary.stun = 100.f;
+    fresh.updateCombat(5.5f, CombatMode::Direct, {});
+    CHECK(std::fabs(stationary.hp - (10000.f - 5.f * hit)) < .01f);
+    fresh.clearEnemies(false);
+    CHECK(actor.moltenPools.empty());
+
+    const auto walk = [&](bool molten, float breathFactor, bool scripted, EnemyKind kind = defaultMelee()) {
+        World test;
+        test.setBounds(kDesk);
+        test.setupDragon(steel, 15, 0.f, {700.f, 450.f});
+        auto& a = test.dragon();
+        a.basicCd = 100.f;
+        test.setSlots({1, -1, -1, -1});
+        if (molten) test.updateCombat(0.f, CombatMode::Direct, cast);
+        a.overheatSkill = -1;
+        a.pos.x = 1050.f;  // 장판을 놓고 물러나 적의 유지 거리 바깥으로 간다.
+        Enemy& e = test.spawnEnemy(kind, 1, {654.f, 450.f}, false);
+        e.pos.y = 450.f + cfg::kDragonRadius - e.radius;
+        e.speed = 80.f;
+        e.attackCd = 100.f;
+        e.breathMoveFactor = breathFactor;
+        e.breathSlowLeft = 1.f;
+        if (scripted) {
+            e.castTimer = e.lungeDash = .2f;
+            e.lungeFrom = e.pos;
+            e.lungeTo = e.pos + Vec2{100.f, 0.f};
+        }
+        test.updateCombat(.1f, CombatMode::Direct, {});
+        return e.pos.x - 654.f;
+    };
+    const float normal = walk(false, 1.f, false);
+    CHECK(normal > 1.f);
+    CHECK(std::fabs(walk(true, 1.f, false) - .8f * normal) < .01f);
+    CHECK(std::fabs(walk(true, .5f, false) - .5f * normal) < .01f);
+    CHECK(std::fabs(walk(true, 1.f, true) - walk(false, 1.f, true)) < .01f);
+    const float bossWalk = walk(false, 1.f, false, defaultBoss());
+    CHECK(bossWalk > 1.f);
+    CHECK(std::fabs(walk(true, 1.f, false, defaultBoss()) - .9f * bossWalk) < .01f);
+    CHECK(std::fabs(walk(true, 1.f, true, defaultBoss()) - walk(false, 1.f, true, defaultBoss())) < .01f);
+
+    World fly;
+    fly.setBounds(kDesk);
+    fly.setupDragon(steel, 15, 0.f, {700.f, 450.f});
+    fly.dragon().basicCd = 100.f;
+    fly.setSlots({4, -1, -1, -1});
+    fly.updateCombat(0.f, CombatMode::Direct, cast);
+    for (int i = 0; i < 36; ++i) fly.updateCombat(.05f, CombatMode::Direct, {});
+    CHECK(fly.dragon().moltenPools.size() == 1);
+    if (!fly.dragon().moltenPools.empty()) CHECK(fly.dragon().moltenPools[0].foot.x == 700.f);
+}
+
 static void testSteelFurnaceGate(Species steel) {
     const auto& skill = speciesDef(steel).skills[5];
     CHECK(skill.furnaceGate && skill.ultimate && !skill.ultimateUsesSouls && skill.unlockLevel == 15);
@@ -5301,6 +5423,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelFurnaceBreath(steel);
     testSteelCarpetBombardment(steel);
     testSteelFurnaceGate(steel);
+    testMoltenDeposit(steel);
 
     game.placeDragon({700.f, 500.f});
     auto& world = game.world();
@@ -5346,6 +5469,7 @@ int main(int argc, char** argv) {
         Species steel{};
         if (!speciesFromKey("steel_dragon", steel)) return 1;
         testSteelFurnaceGate(steel);
+        testMoltenDeposit(steel);
         std::printf("%d passed, %d failed\n", g_passed, g_failed);
         return g_failed ? 1 : 0;
     }

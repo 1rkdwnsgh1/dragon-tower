@@ -87,7 +87,7 @@ private:
     float stepFps_ = 8.f;
     float captureScale_ = 1.f;
     bool steelBasicPreview_ = false;
-    int captureGateCluster_ = 0;  // 배치 검수: 0은 표적 이동, 1은 10기둥 중첩.
+    int captureGateCluster_ = 0;  // 용광 개문: 1은 10기둥 중첩. 노심 과열파: 1은 용철 퇴적 검수.
     float captureAim_ = 0.f;  // Degrees above the horizontal.
     Clock::time_point lastTick_{};
 };
@@ -358,6 +358,10 @@ void PreviewWindow::reset() {
         else target.radius = 8.f;
         target.hp = target.maxHp = 1e20f;
         target.stun = 10000.f;
+        if (sk->coreOverheat && def.moltenDeposit && captureGateCluster_) {
+            target.pos = {origin.x + direction * 31.f, kFloorY - target.radius};
+            target.maxHp = target.hp = dragon.attack() * 15.f;
+        }
     }
     if (sk->kind == SkillKind::PassiveOnKill) {
         world_.addSkillFx(*sk, FxType::Heal, target_, origin, 44.f, 0.5f, def.color);
@@ -410,6 +414,8 @@ void PreviewWindow::reset() {
     if (sk->furnaceBurst)
         duration_ = std::max(duration_, kSteelBasicLaunch + sk->range / (cfg::kProjectileSpeed * 1.1f) + sk->duration);
     if (sk->coreOverheat) duration_ = std::max(duration_, kCoreOverheatWindup + sk->duration);
+    if (!dragon.moltenPools.empty() && captureGateCluster_)
+        duration_ = std::max(duration_, kMoltenLifetime + kMoltenFade);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
     if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);
