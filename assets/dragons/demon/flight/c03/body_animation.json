@@ -1,0 +1,90 @@
+{
+  "animation_id": "demon_dragon_fly_v4_3_16f_c03",
+  "frame_count": 16,
+  "frame_order": [
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05",
+    "F06",
+    "F07",
+    "F08",
+    "F09",
+    "F10",
+    "F11",
+    "F12",
+    "F13",
+    "F14",
+    "F15",
+    "F16"
+  ],
+  "frame_duration_ms": [
+    100,
+    60,
+    60,
+    70,
+    60,
+    70,
+    70,
+    70,
+    150,
+    170,
+    100,
+    120,
+    130,
+    120,
+    130,
+    120
+  ],
+  "total_duration_ms": 1600,
+  "c03_phase_ms": {
+    "preparation": 160,
+    "downstroke": 400,
+    "low_hold": 320,
+    "upstroke": 720
+  },
+  "canvas": [
+    536,
+    370
+  ],
+  "grid": [
+    4,
+    4
+  ],
+  "direction": "left",
+  "anchor": {
+    "sprite_origin": [
+      0,
+      0
+    ],
+    "gameplay_pivot": null
+  },
+  "loop": true,
+  "source_frame_hashes": {
+    "source/body/F01.png": "1749f8ce78555ad2b276f194f0ecca107bf71e9d267b0c1c121a476378c10443",
+    "source/body/F02.png": "b43a142f42cfe0b5939a8eb30c6e42a2e24008f87a520b17f483f37246da8692",
+    "source/body/F03.png": "facd52699bbf56fa7653fe5be8098eddb5d75174450b46ecb9317427ded9f933",
+    "source/body/F04.png": "1f35f44e9cfe9768f7fe8715dbb4ab9ea22d46d3fab90af2c944be212f0c1d11",
+    "source/body/F05.png": "4c749796712f0e0294da1cb4840513e01d0b3ec1568a79bb11165ab9c5cfe430",
+    "source/body/F06.png": "b51749ba63fe4571c4c966afbe87598e6629b5ceffbad0f0823b422b0557643f",
+    "source/body/F07.png": "cf45dec3b8dc1caaef98e5ad648542047744d767be776476781fe5b560413e7d",
+    "source/body/F08.png": "06dd3c97c576985312d56d98b3bbdf96d715056085defd26303147ef7ff6492b",
+    "source/body/F09.png": "d8f6aa34f0fb81528d35df01e35ee603c9cca4fc47cf9b70fa5a325bad3e7742",
+    "source/body/F10.png": "3ed2fcc440de933dd1d8010f71433c13f9fa57a0cc88d2c0761c3c3cd6b2e411",
+    "source/body/F11.png": "b20cd3f3131897e4d3c3e462585f3fb82954bb2fab8da70c7cb4afa5f570998c",
+    "source/body/F12.png": "9a59e0cacafead9a78c8f2d93644adc90cb44f5f22d6b385cb55f2f25e1913dc",
+    "source/body/F13.png": "9c7518f669b344f883f97a752b4e355615453b51a45e213bf4c4cd1c4e4c83f3",
+    "source/body/F14.png": "dd659289dd6f8da1e38594ce9200f817fafc5cd6116338e16cad278d0de5bb62",
+    "source/body/F15.png": "13b48235d151c645a2be8fde8e64d0dea070c04018a35d15034968b66ca51a04",
+    "source/body/F16.png": "6a0b391a235660a6c1811f2139ca5fc93b9afff18172514e3c2f4c5de2e02fd6"
+  },
+  "preview_canvas": [
+    608,
+    410
+  ],
+  "preview_origin": [
+    35,
+    12
+  ]
+}

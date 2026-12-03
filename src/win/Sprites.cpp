@@ -1,5 +1,6 @@
 #include <cstdio>
 #include "Sprites.h"
+#include "core/DemonFlight.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -497,9 +498,9 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.demonAura) {
-        const auto loadAura = [&](const char* file, const char* key, int width, int height, int frames) {
+        const auto loadAura = [&](const char* file, const char* key, int width, int height, int frames,
+                                  int columns = 4) {
             auto image = loadPng(dir / file, detachFiles_);
-            constexpr int columns = 4;
             if (!image || image->GetWidth() != static_cast<unsigned>(columns * width) ||
                 image->GetHeight() != static_cast<unsigned>(frames / columns * height)) {
                 warnings_.push_back(label + "/" + file + ": invalid approved aura atlas");
@@ -518,7 +519,12 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         constexpr const char* files[] = {"aura/lightning_a.png", "aura/lightning_b.png", "aura/lightning_c.png"};
         for (int i = 0; i < 3; ++i)
             loadAura(files[i], bolts[i], boltWidth, boltHeight, lifetime);
-        if (std::filesystem::exists(dir / "fly.png")) {
+        if (sheet(def.key, AnimState::Fly).frames == static_cast<int>(demonFlight::endsMs.size())) {
+            using namespace demonFlight;
+            loadAura("flight/c03/rear.png", "demon_c03_rear", fxWidth, fxHeight, fxFrames, fxColumns);
+            loadAura("flight/c03/front.png", "demon_c03_front", fxWidth, fxHeight, fxFrames, fxColumns);
+            loadAura("flight/c03/lightning.png", "demon_c03_lightning", fxWidth, fxHeight, fxFrames, fxColumns);
+        } else if (std::filesystem::exists(dir / "fly.png")) {
             loadAura("flight/smoke.png", "demon_flight_smoke", 256, 128, 24);
             loadAura("flight/lightning.png", "demon_flight_lightning", 256, 128, 24);
         }

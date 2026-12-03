@@ -172,7 +172,7 @@ tests/                     코어 규칙 검증
 | 적 공격 그리기(T8) | `src/win/Renderer.cpp`, `src/win/Sprites.cpp` | 부채꼴 예고(`FillPie`), 적 투사체(`fx_projectile`), `hit_frame` 맞춰 재생(`drawEnemy`) |
 | 애니메이션 상태 전환 | `src/core/World.cpp` | `updateDragonAnim`, `setDragonAnim` |
 | 바탕화면 자동 행동(쉬기·걷기·날기·착지) | `src/core/World.cpp` | `pickBehavior`, `wander`, `randomRoamTarget` |
-| 악마룡 비행 본체·연기·번개 | tools/install_demon_fly.py, src/win/Sprites.cpp, src/win/Renderer.cpp | FLY 전용 시트와 8·12·12FPS 레이어를 공통 좌표로 합성한다. |
+| 악마룡 비행 본체·연기·번개 | tools/install_demon_fly_c03.py, include/core/DemonFlight.h, src/win/Sprites.cpp, src/win/Renderer.cpp | V4.3 C03의 16개 가변 본체 프레임과 C안 후면 연기·전면 연기·번개를 공통 좌표로 합성한다. |
 | 악마룡 마기·번개 | src/win/DemonAura.h, src/win/Renderer.cpp, src/win/Sprites.cpp | 승인 이벤트와 좌표를 읽어 IDLE/WALK의 후면 마기·후면/전면 번개를 합성한다. |
 | 캐릭터 선택 대표 그림 | src/core/DragonData.cpp, src/win/Renderer.cpp | selection_portrait 설정에 따라 drawSelect가 카드 폭에 맞춰 대표 그림을 표시한다. |
 | 상태별 그리기 크기 보정 | `src/win/Renderer.cpp` | `drawDragon`의 `render_scale (네 종의 대기·걷기 기준 높이)` |

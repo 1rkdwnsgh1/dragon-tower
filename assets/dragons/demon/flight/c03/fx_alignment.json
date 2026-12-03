@@ -1,0 +1,91 @@
+{
+  "body_canvas": [
+    536,
+    370
+  ],
+  "canvas": [
+    608,
+    410
+  ],
+  "body_origin": [
+    35,
+    12
+  ],
+  "fx_source_canvas": [
+    887,
+    444
+  ],
+  "fx_absolute_origin": [
+    20,
+    103
+  ],
+  "fx_scale": [
+    0.602,
+    0.625
+  ],
+  "alignment_basis": "manual face/chest/wing-root/tail registration; no skeleton tracking",
+  "game_display_size_verified": false,
+  "review_scales": [
+    1,
+    0.5,
+    0.25,
+    0.17763157894736842
+  ],
+  "fx_period_ms": 2000,
+  "fx_fps": 12,
+  "nominal_frame_ms": "250/3",
+  "source_export_apng_frame_duration_ms": {
+    "smoke": [
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0
+    ],
+    "lightning": [
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0,
+      83.0,
+      83.0,
+      84.0
+    ]
+  }
+}

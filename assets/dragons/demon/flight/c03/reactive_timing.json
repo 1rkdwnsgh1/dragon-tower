@@ -1,0 +1,104 @@
+{
+  "body_period_ms": 1600,
+  "fx_period_ms": 2000,
+  "common_loop_ms": 8000,
+  "phases": [
+    {
+      "phase": "prepare",
+      "phase_start_ms": 0,
+      "phase_end_ms": 160
+    },
+    {
+      "phase": "downstroke",
+      "phase_start_ms": 160,
+      "phase_end_ms": 560
+    },
+    {
+      "phase": "glide",
+      "phase_start_ms": 560,
+      "phase_end_ms": 880
+    },
+    {
+      "phase": "upstroke",
+      "phase_start_ms": 880,
+      "phase_end_ms": 1600
+    }
+  ],
+  "envelope_points_ms": [
+    [
+      0,
+      0
+    ],
+    [
+      110,
+      0.08
+    ],
+    [
+      175,
+      0.05
+    ],
+    [
+      270,
+      0.26
+    ],
+    [
+      385,
+      0.68
+    ],
+    [
+      535,
+      1
+    ],
+    [
+      605,
+      0.94
+    ],
+    [
+      740,
+      0.48
+    ],
+    [
+      890,
+      0.18
+    ],
+    [
+      1130,
+      0.06
+    ],
+    [
+      1470,
+      0
+    ],
+    [
+      1600,
+      0
+    ]
+  ],
+  "interpolation": "smoothstep per interval, periodic sampling",
+  "smoke": {
+    "wide": {
+      "x_px": 16,
+      "y_px": 10,
+      "horizontal_stretch": 0.036,
+      "reaction_delay_ms": 45
+    },
+    "thin": {
+      "x_px": 11,
+      "y_px": 6,
+      "horizontal_stretch": 0.022,
+      "reaction_delay_ms": 60
+    },
+    "mid": {
+      "x_px": 9,
+      "y_px": 4,
+      "horizontal_stretch": 0.02,
+      "reaction_delay_ms": 32
+    }
+  },
+  "lightning_delay_ms": 4,
+  "front_smoke_reaction_delay_ms": 36,
+  "lightning_additional_strikes": 0,
+  "fx_index": "floor((t % 2000)*24/2000)",
+  "apng_fx_change_time_rounding": "ceil to ms",
+  "body_offset": "optional comparison only"
+}

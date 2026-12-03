@@ -4,6 +4,7 @@
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
 #include "Renderer.h"
+#include "core/DemonFlight.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1167,7 +1168,10 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         if (!preview)
             markRegion(RectF(x - drawH * 0.5f, cyAdj - drawH * 0.5f, drawH, drawH), 4.f);
-        int frame = breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
+        const bool c03 = sp.demonAura && state == AnimState::Fly &&
+            sh.frames == static_cast<int>(demonFlight::endsMs.size());
+        int frame = c03 ? demonFlight::bodyFrame(t) :
+            breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
         if (gateCast && !skillAnim) {
             // 승인된 ATTACK 시트에서 압축하고 버틴 뒤 첫 점화에 빠르게 푸는 시전 포즈.
             constexpr int poses[]{0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 7, 8, 8, 9};
@@ -1227,9 +1231,18 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             }
         };
         const bool showAura = !preview && effects && d.alive && sp.demonAura && state != AnimState::Death;
-        const bool flyingDemon = showAura && state == AnimState::Fly && sh.frames == 8;
+        const bool flyingDemon = showAura && state == AnimState::Fly && (c03 || sh.frames == 8);
+        const auto flightC03 = [&](const char* key) {
+            if (!flyingDemon || !c03) return;
+            const Sheet sheet = sprites.fxSheet(sp.key, key);
+            // Both use the Work preview origin; the runtime sprite begins at y=75 in the 256px body cell.
+            constexpr float displayH = 173.f;
+            constexpr float centerY = 75.f + displayH * .5f - 128.f;
+            drawSheetFrame(g, sheet, demonFlight::effectFrame(t), x, cyAdj + drawH * centerY / 256.f,
+                           drawH * displayH / 256.f, flip, 0.f, alpha);
+        };
         const auto flightLayer = [&](const char* key, int phase, float scale, float dx, float dy, float opacity) {
-            if (!flyingDemon) return;
+            if (!flyingDemon || c03) return;
             const Sheet layer = sprites.fxSheet(sp.key, key);
             const int frame = animFrame(t + phase / 12.f, 12.f, layer.frames, true);
             // Both overlays share the center of the flight body reference, mirrored with the body.
@@ -1269,6 +1282,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
                 g.Restore(transform);
             }
         };
+        flightC03("demon_c03_rear");
         flightLayer("demon_flight_smoke", 0, 1.22f, -.03f, -.02f, .68f);
         aura(false);
         orbit(false);
@@ -1352,6 +1366,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         }
         orbit(true);
         aura(true);
+        flightC03("demon_c03_front");
+        flightC03("demon_c03_lightning");
         flightLayer("demon_flight_smoke", 7, 1.15f, -.04f, .05f, .86f);
         flightLayer("demon_flight_lightning", 0, 1.20f, 0.f, 0.f, 1.f);
         flightLayer("demon_flight_lightning", 6, 1.08f, -.06f, .04f, .90f);

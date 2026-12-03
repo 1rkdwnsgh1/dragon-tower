@@ -1,0 +1,18 @@
+{
+  "body_archive_sha256": "905fc77992f38fb1965ea09085b7e85f2cd0ecacb6e18bda2bde35a172601e01",
+  "preview_archive_sha256": "77f6f2999f5523d45ea930964df5b9169f8b10980023939640e591fa3b9058b9",
+  "body_cell": [
+    256,
+    256
+  ],
+  "body_preview_base_y": 75,
+  "render_scale": 1.5743348416289593,
+  "fx_cell": [
+    192,
+    130
+  ],
+  "fx_frames": 192,
+  "fx_fps": 24,
+  "fx_center_y_from_body_center_px": 33.5,
+  "note": "FX layers reconstruct preset C at 24 Hz; original APNG event timing is not baked into the body."
+}
