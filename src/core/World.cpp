@@ -3,6 +3,7 @@
 #include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
 #include "core/DemonSkyRift.h"
+#include "core/DemonTwinShear.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -262,6 +263,7 @@ void World::clearEnemies(bool withPoof) {
     enemies_.clear();
     zones_.clear();
     skyRifts_.clear();
+    twinShears_.clear();
     enemyShots_.clear();
     projectiles_.clear();
     dots_.clear();
@@ -1145,6 +1147,25 @@ bool World::castSkill(int i, bool aiChoice) {
             break;
         }
         case SkillKind::Zone: {
+            if (s.demonTwinShear) {
+                if (sp.key != "demon" || d.held || d.flying || d.dashTime > 0.f ||
+                    (d.riftLash && !d.riftLash->hit) || s.range <= 0.f || skillRadius(s) <= 0.f) return false;
+                const Enemy* enemy = nullptr;
+                float nearest = s.range * sizeScale_;
+                for (const Enemy& e : enemies_) {
+                    if (!e.alive || e.hopping()) continue;
+                    const float dist = distance(e.pos, d.pos);
+                    if (dist > nearest || (enemy && dist == nearest && e.id > enemy->id)) continue;
+                    nearest = dist;
+                    enemy = &e;
+                }
+                if (!enemy) return false;
+                const bool left = enemy->pos.x == d.pos.x ? d.facing.x < 0.f : enemy->pos.x < d.pos.x;
+                d.facing = {left ? -1.f : 1.f, 0.f};
+                twinShears_.push_back({furnaceFoot(*enemy), skillRadius(s), d.attack() * s.power,
+                    0.f, left, {}, d.pos, i, false, swappedAlly_ < 0});
+                break;
+            }
             if (s.demonSkyRift) {
                 if (sp.key != "demon" || d.held || d.flying || d.dashTime > 0.f ||
                     (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f ||
@@ -2777,6 +2798,28 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         advanceCarpetCast(dt, mode == CombatMode::Auto ? Vec2{} : Vec2{in.moveX, in.moveY});
 }
 
+void World::advanceTwinShears(float dt) {
+    if (!(dt > 0.f) || twinShears_.empty()) return;
+    for (TwinShearZone& shear : twinShears_) {
+        const float age = shear.elapsed;
+        shear.elapsed = std::min(age + dt, demonTwinShear::duration);
+        for (Enemy& enemy : enemies_) {
+            if (!enemy.alive || enemy.hopping() ||
+                std::find(shear.struck.begin(), shear.struck.end(), enemy.id) != shear.struck.end()) continue;
+            const Vec2 relative = furnaceFoot(enemy) - shear.center;
+            auto crosses = [&](int side) {
+                return demonTwinShear::swept(relative.x, relative.y, shear.span, age,
+                                             shear.elapsed, side, shear.facingLeft);
+            };
+            if (!crosses(-1) && !crosses(1)) continue;
+            shear.struck.push_back(enemy.id);
+            damageEnemy(enemy, shear.damage);
+        }
+    }
+    twinShears_.erase(std::remove_if(twinShears_.begin(), twinShears_.end(),
+        [](const TwinShearZone& shear) { return shear.elapsed >= demonTwinShear::duration; }), twinShears_.end());
+}
+
 void World::advanceSkyRifts(float dt) {
     if (dt <= 0.f || skyRifts_.empty()) return;
     for (SkyRiftZone& rift : skyRifts_) {
@@ -2867,6 +2910,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     advanceSkyRifts(dt);
+    advanceTwinShears(dt);
 
     // 공격 예고 판정
     for (AttackZone& z : zones_) z.t += dt;
@@ -3092,6 +3136,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
         skyRifts_.clear();
+        twinShears_.clear();
         advanceRiftLash(dt, true);
         for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
             if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;

@@ -2,6 +2,7 @@
 #include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
 #include "core/DemonSkyRift.h"
+#include "core/DemonTwinShear.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
@@ -5569,6 +5570,77 @@ static void testDemonSkyRift(Species demon) {
     CHECK(noTargets.skyRifts().empty());
 }
 
+static void testDemonTwinShear(Species demon) {
+    const auto& skills = speciesDef(demon).skills;
+    CHECK(skills.size() > demonTwinShear::slot);
+    if (skills.size() <= demonTwinShear::slot) return;
+    const auto& skill = skills[demonTwinShear::slot];
+    CHECK(skill.demonTwinShear && skill.kind == SkillKind::Zone && skill.unlockLevel == 14);
+    auto setup = [&](World& w, int lv = 14) {
+        w.setBounds(kDesk);
+        w.setSizeScale(1.25f);
+        w.setupDragon(demon, lv, 0.f, {500.f, 400.f});
+        w.setSlots({demonTwinShear::slot, -1, -1, -1});
+        w.dragon().basicCd = 999.f;
+    };
+    auto enemy = [](World& w, Vec2 foot) {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, foot, false);
+        e.radius = 8.f;
+        e.pos.y -= e.radius;
+        e.hp = e.maxHp = 1000.f;
+        e.def = 0.f;
+        e.stun = 999.f;
+        return e.id;
+    };
+    auto get = [](World& w, int id) -> Enemy& {
+        return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(),
+            [&](const Enemy& e) { return e.id == id; });
+    };
+    PlayerInput activate;
+    activate.skill[0] = true;
+    for (float dir : {-1.f, 1.f}) {
+        World w;
+        setup(w);
+        const Vec2 center{500.f + dir * 155.f, 430.f};
+        const float span = skill.radius * 1.25f;
+        const int midpoint = enemy(w, center);
+        w.updateCombat(0.f, CombatMode::Direct, activate);
+        CHECK(w.twinShears().size() == 1);
+        if (w.twinShears().empty()) continue;
+        CHECK(w.twinShears().front().facingLeft == (dir < 0.f));
+        CHECK(distance(w.twinShears().front().center, center) < .01f);
+        const int nearEdge = enemy(w, center + Vec2{-.84f * span, 4.f});
+        const int farEdge = enemy(w, center + Vec2{.84f * span, -6.f});
+        const int outside = enemy(w, center + Vec2{0.f, span * demonTwinShear::depthRatio + 2.f});
+        const float one = 1000.f - w.dragon().attack() * skill.power;
+        w.updateCombat(.37f, CombatMode::Direct, {});
+        CHECK(w.twinShears().front().struck.empty());
+        w.updateCombat(.28f, CombatMode::Direct, {});
+        CHECK(std::fabs(get(w, nearEdge).hp - one) < .01f && std::fabs(get(w, farEdge).hp - one) < .01f);
+        CHECK(get(w, midpoint).hp == 1000.f && get(w, outside).hp == 1000.f);
+        const int lateEntry = enemy(w, center + Vec2{-.89f * span, -30.f});
+        w.updateCombat(.48f, CombatMode::Direct, {});
+        CHECK(std::fabs(get(w, midpoint).hp - one) < .01f);
+        CHECK(get(w, outside).hp == 1000.f && get(w, lateEntry).hp == 1000.f);
+        CHECK(w.twinShears().front().struck.size() == 3);
+        CHECK(distance(w.twinShears().front().center, center) < .01f);
+        w.updateFx(0.f, true);
+        CHECK(w.twinShears().empty());
+    }
+    World full;
+    setup(full);
+    const int mid = enemy(full, {680.f, 430.f});
+    full.updateCombat(0.f, CombatMode::Direct, activate);
+    full.updateCombat(1.50f, CombatMode::Direct, {});
+    CHECK(full.twinShears().empty());
+    CHECK(std::fabs(get(full, mid).hp - (1000.f - full.dragon().attack() * skill.power)) < .01f);
+    World locked;
+    setup(locked, 13);
+    enemy(locked, {660.f, 430.f});
+    locked.updateCombat(0.f, CombatMode::Direct, activate);
+    CHECK(locked.twinShears().empty());
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5579,8 +5651,9 @@ static void testDemonDragon() {
     testDemonRiftbolt(demon);
     testDemonBloodseal(demon);
     testDemonSkyRift(demon);
+    testDemonTwinShear(demon);
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() == 4 && !def.idleBob && def.selectionPortrait && def.demonAura);
+    CHECK(def.name == "악마룡" && def.skills.size() >= 4 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];

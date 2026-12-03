@@ -2,6 +2,7 @@
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
 #include "DemonSkyRiftArt.h"
+#include "DemonTwinShearArt.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -1815,12 +1816,14 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         std::any_of(w.party().begin(), w.party().end(), [&](const PartyMember& m) { return hasBlackwind(m.actor); });
     const bool bloodseal = std::any_of(w.dots().begin(), w.dots().end(),
                                       [](const DotZone& zone) { return zone.bloodseal.has_value(); });
-    const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal || !w.skyRifts().empty();
+    const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal || !w.skyRifts().empty() ||
+        !w.twinShears().empty();
     if (deferHealth) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
     drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
     for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
+    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
     }
@@ -1836,6 +1839,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
     }
     for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
+    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
 
@@ -2409,6 +2413,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawBlackwind(g, w, sprites, charScale, false);
         drawRiftLash(g, w, sprites, charScale, false);
         for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
+        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
     }
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
@@ -2441,6 +2446,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
         drawRiftLash(g, w, sprites, charScale, true);
         for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
+        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
     }
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
