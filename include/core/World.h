@@ -449,6 +449,21 @@ struct BreathCast {
 
 // 2026-11-18: hit_frame= 을 적은 스킬의 진행 상태. 시전부터 타격까지는 제자리에 서서
 // 모션만 재생하고, fx_frame 에 효과를, hit_frame 에 피해를 낸다(SkillDef::usesTimedHit).
+// A released sky rift lives independently of the caster's recovery animation.
+struct SkyRiftZone {
+    Vec2 center{};
+    float radius = 0.f;
+    float search = 0.f;
+    float damage = 0.f;
+    float scale = 1.f;
+    float elapsed = 0.f;
+    float duration = 0.f;
+    float nextPulse = 0.f;
+    int targetId = 0;
+    Vec2 caster{};
+    bool casterLeft = false;
+};
+
 struct BlackwindCast {
     Vec2 center;
     float radius = 0.f;
@@ -703,6 +718,7 @@ public:
         return false;
     }
     std::vector<Enemy>& enemiesMutable() { return enemies_; }
+    const std::vector<SkyRiftZone>& skyRifts() const { return skyRifts_; }
     const std::vector<AttackZone>& zones() const { return zones_; }
     const std::vector<EnemyShot>& enemyShots() const { return enemyShots_; }
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
@@ -819,6 +835,8 @@ private:
     Rng soulfireVisualRng_{0xA65E10u};
     DragonActor dragon_;
     std::vector<Enemy> enemies_;
+    void advanceSkyRifts(float dt);
+    std::vector<SkyRiftZone> skyRifts_;
     std::vector<AttackZone> zones_;
     std::vector<EnemyShot> enemyShots_;
     std::vector<Projectile> projectiles_;

@@ -2,6 +2,7 @@
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
+#include "core/DemonSkyRift.h"
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -260,6 +261,7 @@ void World::clearEnemies(bool withPoof) {
     }
     enemies_.clear();
     zones_.clear();
+    skyRifts_.clear();
     enemyShots_.clear();
     projectiles_.clear();
     dots_.clear();
@@ -1143,6 +1145,20 @@ bool World::castSkill(int i, bool aiChoice) {
             break;
         }
         case SkillKind::Zone: {
+            if (s.demonSkyRift) {
+                if (sp.key != "demon" || d.held || d.flying || d.dashTime > 0.f ||
+                    (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f ||
+                    s.range <= 0.f || s.duration <= demonSkyRift::firstPulse + demonSkyRift::closeTime) return false;
+                const Vec2 front = bounds_.clampPoint(Vec2{d.pos.x, d.pos.y + cfg::kDragonRadius} +
+                    facingDir.normalized() * (demonSkyRift::frontDistance * sizeScale_), 0.f);
+                if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
+                    return enemy.alive && !enemy.hopping() &&
+                           distance(furnaceFoot(enemy), front) <= s.range * sizeScale_;
+                })) return false;
+                skyRifts_.push_back({front, skillRadius(s), s.range * sizeScale_, d.attack() * s.power,
+                    sizeScale_, 0.f, s.duration, demonSkyRift::firstPulse, 0, d.pos, facingDir.x < 0.f});
+                break;
+            }
             Enemy* t = nearestEnemy(d.pos, skillRange(s));
             if (s.demonBloodseal) {
                 if (sp.key != "demon" || !t || d.held || d.flying || d.dashTime > 0.f ||
@@ -2761,6 +2777,57 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         advanceCarpetCast(dt, mode == CombatMode::Auto ? Vec2{} : Vec2{in.moveX, in.moveY});
 }
 
+void World::advanceSkyRifts(float dt) {
+    if (dt <= 0.f || skyRifts_.empty()) return;
+    for (SkyRiftZone& rift : skyRifts_) {
+        const float end = std::min(rift.elapsed + dt, rift.duration);
+        const float activeEnd = rift.duration - demonSkyRift::closeTime;
+        // Split at the exact pulse boundaries so a slow frame never loses a pulse.
+        auto moveUntil = [&](float next) {
+            const float travel = std::max(0.f, std::min(next, activeEnd) -
+                                                   std::max(rift.elapsed, demonSkyRift::openTime));
+            rift.elapsed = next;
+            if (travel <= 0.f) return;
+            Enemy* target = rift.targetId != 0 ? findEnemy(rift.targetId) : nullptr;
+            if (target && (!target->alive || target->hopping() ||
+                distance(furnaceFoot(*target), rift.center) > rift.search * demonSkyRift::releaseMultiplier))
+                target = nullptr;
+            if (!target) {
+                float best = rift.search;
+                for (Enemy& enemy : enemies_) {
+                    if (!enemy.alive || enemy.hopping()) continue;
+                    const float dist = distance(furnaceFoot(enemy), rift.center);
+                    if (dist > best) continue;
+                    if (!target || dist < best || (dist == best && enemy.id < target->id)) {
+                        best = dist;
+                        target = &enemy;
+                    }
+                }
+            }
+            rift.targetId = target ? target->id : 0;
+            if (!target) return;
+            const Vec2 destination = bounds_.clampPoint(furnaceFoot(*target), 0.f);
+            const Vec2 delta = destination - rift.center;
+            const float remaining = delta.length();
+            if (remaining <= .001f) return;
+            rift.center += delta * std::min(1.f, travel * demonSkyRift::followSpeed * rift.scale / remaining);
+        };
+        while (rift.nextPulse <= end && rift.nextPulse < activeEnd) {
+            moveUntil(rift.nextPulse);
+            for (Enemy& enemy : enemies_) {
+                if (!enemy.alive || enemy.hopping()) continue;
+                const Vec2 delta = furnaceFoot(enemy) - rift.center;
+                if (demonSkyRift::inside(delta.x, delta.y, rift.radius))
+                    damageEnemy(enemy, rift.damage, false);
+            }
+            rift.nextPulse += demonSkyRift::interval;
+        }
+        moveUntil(end);
+    }
+    skyRifts_.erase(std::remove_if(skyRifts_.begin(), skyRifts_.end(),
+        [](const SkyRiftZone& rift) { return rift.elapsed >= rift.duration; }), skyRifts_.end());
+}
+
 void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     currentMode_ = mode;
     DragonActor& d = dragon_;
@@ -2798,6 +2865,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
         resolveFurnaceGate(dt);
         swapAlly(k);
     }
+
+    advanceSkyRifts(dt);
 
     // 공격 예고 판정
     for (AttackZone& z : zones_) z.t += dt;
@@ -3022,6 +3091,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
 void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
+        skyRifts_.clear();
         advanceRiftLash(dt, true);
         for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
             if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;

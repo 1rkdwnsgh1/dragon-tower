@@ -80,3 +80,18 @@ range=315
 radius=150
 scale_with_size=yes
 demon_riftbolt=yes
+
+; 검수용 수치: 선행 개문 뒤 표적 추적, 접지 영역에 0.25초마다 연속 피해.
+[skill.4]
+name=심연의 인도
+desc=전방의 하늘 차원문이 가까운 적을 따라간다. 떨어지는 심연 에너지가 닿는 영역에 지속 피해를 준다.
+kind=Zone
+level=9
+cooldown=15
+power=0.34
+duration=3.25
+range=225
+radius=76
+scale_with_size=yes
+demon_sky_rift=yes
+fx_fps=30

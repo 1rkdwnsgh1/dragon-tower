@@ -1,6 +1,7 @@
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
+#include "core/DemonSkyRift.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
@@ -5470,6 +5471,104 @@ static void testDemonBloodseal(Species demon) {
           coarse.dots().front().bloodseal->nextPulse == demonBloodseal::pulses.size());
 }
 
+static void testDemonSkyRift(Species demon) {
+    const auto& def = speciesDef(demon);
+    CHECK(def.skills.size() >= 4);
+    if (def.skills.size() < 4) return;
+    const auto& skill = def.skills[demonSkyRift::slot];
+    CHECK(skill.demonSkyRift && skill.kind == SkillKind::Zone && skill.unlockLevel == 9);
+    const auto prepare = [&](World& world, float direction, float scale = 1.f, int level = 9) {
+        world.setBounds(kDesk);
+        world.setSizeScale(scale);
+        world.setupDragon(demon, level, 0.f, {500.f, 400.f});
+        world.setSlots({demonSkyRift::slot, -1, -1, -1});
+        world.dragon().facing = {direction, 0.f};
+        world.dragon().basicCd = 999.f;
+    };
+    const auto add = [](World& world, Vec2 foot) {
+        auto& enemy = world.spawnEnemy(defaultMelee(), 1, foot, false);
+        enemy.radius = 10.f;
+        enemy.pos.y -= enemy.radius;
+        enemy.hp = enemy.maxHp = 1000.f;
+        enemy.def = 0.f;
+        enemy.stun = 999.f;
+        return enemy.id;
+    };
+    auto at = [](World& world, int id) -> Enemy& {
+        return *std::find_if(world.enemiesMutable().begin(), world.enemiesMutable().end(),
+            [&](const Enemy& enemy) { return enemy.id == id; });
+    };
+    PlayerInput use;
+    use.skill[0] = true;
+    for (float dir : {-1.f, 1.f}) {
+        World w;
+        prepare(w, dir, 1.25f);
+        const Vec2 front{500.f + dir * demonSkyRift::frontDistance * 1.25f, 400.f + cfg::kDragonRadius};
+        const int first = add(w, front + Vec2{dir * 66.f, 0.f});
+        const int secondary = add(w, front + Vec2{dir * 90.f, 30.f});
+        const int boundary = add(w, front + Vec2{-dir * 70.f, -skill.radius * 1.25f * demonSkyRift::depthRatio - 2.f});
+        w.updateCombat(0.f, CombatMode::Direct, use);
+        CHECK(w.skyRifts().size() == 1);
+        if (w.skyRifts().empty()) continue;
+        CHECK(w.dragon().skillCd[demonSkyRift::slot] > 0.f);
+        CHECK(distance(w.skyRifts().front().center, front) < .01f);
+        CHECK(std::fabs(w.skyRifts().front().radius - skill.radius * 1.25f) < .01f);
+        w.updateCombat(.33f, CombatMode::Direct, {});
+        CHECK(distance(w.skyRifts().front().center, front) < .01f);
+        CHECK(at(w, first).hp == 1000.f && at(w, secondary).hp == 1000.f);
+        // This deliberately displaces the nearest competing enemy after acquisition so no re-selection occurs.
+        w.updateCombat(.14f, CombatMode::Direct, {});
+        CHECK(w.skyRifts().front().targetId == first);
+        CHECK((w.skyRifts().front().center.x - front.x) * dir > 5.f);
+        CHECK(at(w, first).hp == 1000.f && at(w, secondary).hp == 1000.f);
+        w.updateCombat(.05f, CombatMode::Direct, {});
+        const float hpFirst = at(w, first).hp, hpSecond = at(w, secondary).hp;
+        CHECK(hpFirst < 1000.f && hpSecond < 1000.f && at(w, boundary).hp == 1000.f);
+        const float x = w.skyRifts().front().center.x;
+        at(w, first).pos.x += dir * 40.f;
+        const Vec2 before = at(w, first).pos;
+        w.updateCombat(.25f, CombatMode::Direct, {});
+        CHECK((w.skyRifts().front().center.x - x) * dir > 15.f);
+        CHECK(at(w, first).hp < hpFirst && at(w, secondary).hp < hpSecond);
+        CHECK(distance(at(w, first).pos, before) < .01f);  // damage never pushes or pulls
+        at(w, first).alive = false;
+        w.updateCombat(.10f, CombatMode::Direct, {});
+        CHECK(w.skyRifts().front().targetId == secondary);
+        const float beforeExit = at(w, secondary).hp;
+        const Vec2 old = w.skyRifts().front().center;
+        at(w, secondary).pos.x += dir * 450.f;
+        at(w, boundary).alive = false;
+        w.updateCombat(.25f, CombatMode::Direct, {});
+        CHECK(w.skyRifts().front().targetId == 0);
+        CHECK(distance(w.skyRifts().front().center, old) < .01f);
+        CHECK(at(w, secondary).hp == beforeExit);
+        w.updateCombat(5.f, CombatMode::Direct, {});
+        CHECK(w.skyRifts().empty() && at(w, secondary).hp == beforeExit);
+    }
+    World cadence;
+    prepare(cadence, 1.f);
+    const int full = add(cadence, {625.f, 400.f + cfg::kDragonRadius});
+    cadence.updateCombat(0.f, CombatMode::Direct, use);
+    cadence.updateCombat(3.12f, CombatMode::Direct, {});
+    // Eleven pulses .50, .75, ... 3.00. Finishing the closing tail adds no hits.
+    const float expected = 1000.f - 11.f * cadence.dragon().attack() * skill.power;
+    CHECK(std::fabs(at(cadence, full).hp - expected) < .01f);
+    cadence.updateCombat(.13f, CombatMode::Direct, {});
+    CHECK(std::fabs(at(cadence, full).hp - expected) < .01f);
+    cadence.updateFx(0.f, true);
+    CHECK(cadence.skyRifts().empty());
+    World locked;
+    prepare(locked, 1.f, 1.f, 8);
+    locked.updateCombat(0.f, CombatMode::Direct, use);
+    CHECK(locked.skyRifts().empty());
+    World noTargets;
+    prepare(noTargets, 1.f);
+    noTargets.updateCombat(0.f, CombatMode::Direct, use);
+    CHECK(noTargets.skyRifts().size() == 1);
+    noTargets.updateFx(.1f, true);
+    CHECK(noTargets.skyRifts().empty());
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5479,8 +5578,9 @@ static void testDemonDragon() {
     testDemonBlackwind(demon);
     testDemonRiftbolt(demon);
     testDemonBloodseal(demon);
+    testDemonSkyRift(demon);
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() == 3 && !def.idleBob && def.selectionPortrait && def.demonAura);
+    CHECK(def.name == "악마룡" && def.skills.size() == 4 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];
