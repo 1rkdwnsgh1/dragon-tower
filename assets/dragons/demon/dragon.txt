@@ -148,3 +148,27 @@ range=255
 scale_with_size=yes
 demon_spire=yes
 fx_fps=30
+
+; Passive resource. No stat increase or secondary damage.
+[skill.9]
+name=심연의 공명
+desc=다른 일반기가 적중하면 심연각인 1개, 평타가 세 번 적중하면 1개를 얻는다. 최대 6개.
+kind=PassiveStat
+stat=Atk
+power=0
+level=10
+demon_abyss_ledger=yes
+
+[skill.10]
+name=붉은 율법
+desc=심연각인 6개로 거대한 육각 율법을 새긴다. 완성 순간 영역 안의 적에게 한 번 강력한 피해를 준다.
+kind=Burst
+level=15
+cooldown=18
+power=6.25
+range=440
+radius=236
+scale_with_size=yes
+ultimate=yes
+demon_red_law=yes
+fx_fps=30

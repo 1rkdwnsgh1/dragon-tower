@@ -310,6 +310,17 @@ void PreviewWindow::reset() {
         return;
     }
 
+    if (sk && sk->demonAbyssLedger) {
+        target_ = origin + Vec2{direction * 145.f, 0.f};
+        Enemy& target = world_.spawnEnemy(cleaveTargetKind_, 1, target_, false);
+        target.facing = -direction;
+        target.stun = 10000.f;
+        target.hp = target.maxHp = dragon.attack() * 20.f;
+        dragon.basicCd = 0.f;
+        duration_ = 3.4f;
+        stepFps_ = 30.f;
+        return;
+    }
     if (!sk) {
         if (def.demonAura && state != AnimState::Death)
             duration_ = 8.4f;
@@ -370,6 +381,18 @@ void PreviewWindow::reset() {
         enemy.hp = enemy.maxHp = dragon.attack() * 20.f;
         enemy.stun = 10000.f;
         enemy.facing = -direction;
+    } else if (sk->demonRedLaw) {
+        const float x = origin.x + direction * std::clamp(168.f * captureScale_, 100.f, 209.f);
+        const float ry = world_.skillRadius(*sk) * abyss::depth;
+        const auto kind = cleaveTargetKind_;
+        const float radius = enemyDef(kind).radius;
+        const Vec2 offsets[] = {{0.f,0.f},{46.f*direction,-.59f*ry},{88.f*direction,.46f*ry},{125.f*direction,1.16f*ry}};
+        for (const auto offset : offsets) {
+            auto& enemy = world_.spawnEnemy(kind, 1, {x + offset.x, kFloorY + offset.y - radius}, false);
+            enemy.hp = enemy.maxHp = dragon.attack() * 14.f;
+            enemy.stun = 10000.f;
+            enemy.facing = -direction;
+        }
     } else if (sk->demonSkyRift) {
         const auto kind = cleaveTargetKind_;
         for (int i = 0; i < 3; ++i) {
@@ -470,6 +493,7 @@ void PreviewWindow::reset() {
         world_.addSkillFx(*sk, FxType::Heal, target_, origin, 44.f, 0.5f, def.color);
     } else if (!skillIsPassive(sk->kind)) {
         dragon.anim = AnimState::Idle;
+        if (sk->demonRedLaw) dragon.abyssLedger.marks = abyss::cap;
         if (sk->ultimateUsesSouls) dragon.souls = kUltimateSoulCost;
         PlayerInput input{};
         // 궁극기는 장착 칸에 들어가지 않는다 — 게임과 같이 키 5 입력으로 쏜다.
@@ -524,6 +548,7 @@ void PreviewWindow::reset() {
     if (sk->demonSkyRift || sk->demonRecall) duration_ = std::max(duration_, sk->duration);
     if (sk->demonTwinShear) duration_ = demonTwinShear::duration;
     if (sk->demonSpire) duration_ = demonSpire::lifetime;
+    if (sk->demonRedLaw) duration_ = abyss::duration;
     for (const Projectile& projectile : world_.projectiles()) {
         const float impact = sk->fxImpact.empty() ? 0.2f : sk->fxDelay +
             (sk->fxWindup > 0.f ? sk->fxWindup : cfg::kFxWindup) +
@@ -764,7 +789,8 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const float extraRoom = std::clamp((scale - 1.f) / 2.f, 0.f, 1.f);
         const SkillDef* sk = enemy ? nullptr : skill();
         const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath());
-        const float camera = sk && (sk->demonSkyRift || sk->demonTwinShear) ? .90f / std::max(1.f, scale) :
+        const float camera = sk && sk->demonRedLaw ? .80f / std::max(1.f, scale) :
+            sk && (sk->demonSkyRift || sk->demonTwinShear) ? .90f / std::max(1.f, scale) :
             sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSpire) ? .94f / std::max(1.f, scale)
             : longBreath ? .48f / std::max(1.f, scale)
             : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
@@ -774,8 +800,9 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
-                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->usesFurnaceBreath())),
-            captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit);
+                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+            captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
+            sk && sk->demonAbyssLedger);
     }
     CLSID png{};
     if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png))) return false;
@@ -906,14 +933,15 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear && !sk->demonBackdraft && !sk->demonRecall && !sk->demonSpire) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear && !sk->demonBackdraft && !sk->demonRecall && !sk->demonSpire && !sk->demonRedLaw) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->usesFurnaceBreath())));
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+                                               false, sk && sk->demonAbyssLedger);
             }
         }
         Graphics screen(dc);

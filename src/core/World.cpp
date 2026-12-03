@@ -90,6 +90,40 @@ void World::cancelUltimatePayment(uint64_t id) {
     if (pendingUltimatePayment_ == id) pendingUltimatePayment_.reset();
 }
 
+bool World::abyssLedgerUnlocked() const {
+    const auto& d = dragon_;
+    const auto& sp = speciesDef(d.species);
+    return d.alive && sp.key == "demon" &&
+        std::any_of(sp.skills.begin(), sp.skills.end(), [&](const SkillDef& skill) {
+            return skill.demonAbyssLedger && skillIsPassive(skill.kind) && d.level >= skill.unlockLevel;
+        });
+}
+
+void World::recordAbyssSkillHit(int skillIndex, bool& credited) {
+    if (credited || swappedAlly_ >= 0 || skillIndex < 0 || !abyssLedgerUnlocked()) return;
+    const auto& skills = speciesDef(dragon_.species).skills;
+    if (skillIndex >= static_cast<int>(skills.size()) || skills[static_cast<size_t>(skillIndex)].ultimate ||
+        skillIsPassive(skills[static_cast<size_t>(skillIndex)].kind)) return;
+    credited = true;
+    const int before = dragon_.abyssLedger.marks;
+    dragon_.abyssLedger.skill(skillIndex);
+    announceAbyssMark(before);
+}
+
+void World::recordAbyssBasicHit() {
+    if (swappedAlly_ >= 0 || !abyssLedgerUnlocked()) return;
+    const int before = dragon_.abyssLedger.marks;
+    dragon_.abyssLedger.basic();
+    announceAbyssMark(before);
+}
+
+void World::announceAbyssMark(int before) {
+    const auto& d = dragon_;
+    if (d.abyssLedger.marks <= before) return;
+    addText(d.abyssLedger.full() ? "심연각인 완성" : "+1 심연각인",
+            d.pos - Vec2{0.f, 72.f}, 0xFFFF624F, 13.f, .73f);
+}
+
 void World::setupDragon(Species s, int level, float hp, Vec2 pos) {
     clearCarpetBombardment();
     dragon_ = DragonActor{};
@@ -481,7 +515,7 @@ void World::advanceRiftLash(float dt, bool combatEnded) {
         if (cast.elapsed + 1e-6f >= demonRift::hitTime) {
             cast.elapsed = std::max(cast.elapsed, demonRift::hitTime);
             cast.hit = true;
-            damageEnemy(*target, cast.damage);  // ordinary basic power, defense and kill credit
+            if (damageEnemy(*target, cast.damage)) recordAbyssBasicHit();
         }
     } else {
         cast.elapsed += dt;  // contact location is frozen even if the target was killed
@@ -840,9 +874,14 @@ const char* World::ultimateBlockedReason(bool inCombat) const {
     if (s.furnaceGate && (d.furnaceGate || d.flying || d.carpetCast || d.dashTime > 0.f))
         return "지상에서 사용 가능";
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return "궁극기 재사용 대기";
+    if (s.demonRedLaw && (!abyssLedgerUnlocked() || !d.abyssLedger.full())) return "심연각인 6개 필요";
+    if (s.demonRedLaw && (d.flying || d.dashTime > 0.f)) return "지상에서 사용 가능";
     if (s.ultimateUsesSouls && !ultimateCharge().full()) return "영혼 10개 필요";
     if (!inCombat) return "전투 중에 사용 가능";
     if (aliveEnemyCount() == 0) return "대상 없음";
+    if (s.demonRedLaw && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& e) {
+        return e.alive && !e.hopping() && distance(e.pos, d.pos) <= s.range;
+    })) return "사거리 안에 대상 없음";
     return nullptr;
 }
 
@@ -1022,6 +1061,23 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             break;
         }
         case SkillKind::Burst: {
+            if (s.demonRedLaw) {
+                if (i != ultimateSkill() || ultimateBlockedReason(true) || !d.alive ||
+                    (d.riftLash && !d.riftLash->hit) || s.range <= 0.f || skillRadius(s) <= 0.f) return false;
+                const Enemy* target = nearestEnemy(d.pos, s.range);
+                if (!target) return false;
+                SkillCast cast;
+                cast.skill = i;
+                cast.hitTime = abyss::judgment;
+                cast.lockTime = abyss::duration;
+                cast.facingLeft = target->pos.x < d.pos.x;
+                cast.redLaw = RedLawMark{furnaceFoot(*target), skillRadius(s), d.attack() * s.power};
+                d.facing = {cast.facingLeft ? -1.f : 1.f, 0.f};
+                d.moving = false;
+                d.animTime = 0.f;
+                d.skillCast = std::move(cast);
+                break;
+            }
             bool any = false;
             for (Enemy& e : enemies_)
                 if (inSkillCircle(e, d.pos, skillRadius(s), sizeScale_)) any = true;
@@ -1267,6 +1323,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 })) return false;
                 skyRifts_.push_back({front, skillRadius(s), s.range * sizeScale_, d.attack() * s.power,
                     sizeScale_, 0.f, s.duration, demonSkyRift::firstPulse, 0, d.pos, facingDir.x < 0.f});
+                if (swappedAlly_ < 0) skyRifts_.back().abyssSkill = i;
                 break;
             }
             Enemy* t = nearestEnemy(d.pos, skillRange(s));
@@ -1279,6 +1336,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 z.duration = z.remaining = demonBloodseal::duration;
                 z.bloodseal = BloodsealZone{d.attack() * s.power, 0, {},
                     d.pos + Vec2{0.f, cfg::kDragonRadius}};
+                if (swappedAlly_ < 0) z.bloodseal->abyssSkill = i;
                 dots_.push_back(std::move(z));
                 if (t->pos.x != d.pos.x) d.facing = {t->pos.x < d.pos.x ? -1.f : 1.f, 0.f};
                 d.animTime = 0.f;
@@ -1356,7 +1414,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
-    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt) && d.skillCast) hold = d.skillCast->lockTime;
+    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt || s.demonRedLaw) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
@@ -1822,6 +1880,21 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
         }
         return;
     }
+    if (c.redLaw) {
+        if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
+            c.hitDone = true;
+            if (d.abyssLedger.full()) {
+                d.abyssLedger = {};
+                const RedLawMark& mark = *c.redLaw;
+                for (Enemy& enemy : enemies_) {
+                    const Vec2 delta = furnaceFoot(enemy) - mark.center;
+                    if (abyss::inside(delta.x, delta.y, mark.radius)) damageEnemy(enemy, mark.damage);
+                }
+            }
+        }
+        if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
+        return;
+    }
     if (c.blackwind) {
         if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
             c.hitDone = true;
@@ -1830,7 +1903,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                 const Vec2 foot = furnaceFoot(e);
                 if (!e.alive || !demonBlackwind::inside(foot.x - zone.center.x, foot.y - zone.center.y, zone.radius)) continue;
                 zone.impacts.push_back(foot);
-                damageEnemy(e, zone.damage);
+                if (damageEnemy(e, zone.damage)) recordAbyssSkillHit(c.skill, c.abyssCredited);
             }
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
@@ -1873,7 +1946,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             bolt.from = contact;
             bolt.hitIds[static_cast<size_t>(bolt.count++)] = target->id;
             c.hitDone = true;
-            damageEnemy(*target, bolt.damage, false);
+            if (damageEnemy(*target, bolt.damage, false)) recordAbyssSkillHit(c.skill, c.abyssCredited);
             bolt.damage *= demonRiftbolt::damageFalloff;
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
@@ -2561,8 +2634,8 @@ void World::updateEnemies(float dt) {
     }
 }
 
-void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten) {
-    if (!e.alive || e.hopping()) return;  // 분열해 날아가는 중에는 맞지 않는다
+bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten) {
+    if (!e.alive || e.hopping() || !(raw > 0.f) || !std::isfinite(raw)) return false;  // 분열해 날아가는 중에는 맞지 않는다
     const int consumed = detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
     const bool exploded = consumed > 0;
     if (exploded) {
@@ -2573,7 +2646,8 @@ void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
     const EnemyDef& edef = enemyDef(e.kind);
     const bool guarded = edef.splitGuard > 0.f && aliveChildren(e.id) > 0;
     if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
-    if (molten && raw > 0.f && dmg > 0.f) addMoltenPool(molten, e);
+    if (!(dmg > 0.f) || !std::isfinite(dmg)) return false;
+    if (molten) addMoltenPool(molten, e);
     e.hp -= dmg;
     // 분열: 체력이 정해진 만큼 깎일 때마다(죽는 타격이면 낳지 않는다)
     if (edef.splitEvery > 0.f && edef.splitCount > 0 && e.hp > 0.f) {
@@ -2605,6 +2679,7 @@ void World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
         addText("+" + std::to_string(e.expReward) + " EXP", e.pos - Vec2{0.f, e.radius + 34.f}, 0xFFB6E3FF, 14.f, 1.1f);
         onEnemyKilled(e.pos);  // v1.4 처치 패시브
     }
+    return true;
 }
 
 void World::damageDragon(float raw) {
@@ -2627,6 +2702,8 @@ void World::damageDragon(float raw) {
         d.furnaceGate.reset();
         d.flying = false;
         resetSouls();
+        d.abyssLedger = {};
+        if (d.skillCast && d.skillCast->redLaw) cancelSkillCast(0.f);
         d.breath.reset();
         if (d.skillCast && (d.skillCast->soulfireCastId || d.skillCast->blackwind)) advanceSkillCast(0.f, true);
         events_.push_back({WorldEventType::DragonDied, EnemyKind{}, 0, 0, swappedAlly_});
@@ -2835,7 +2912,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         speciesDef(d.species).skills[static_cast<size_t>(d.breath->skill)].usesFurnaceBreath();
     if (!mobileBreath) advanceBreath(dt);
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast &&
-        d.skillCast->soulfireCastId && !d.skillCast->hitDone)
+        (d.skillCast->soulfireCastId || d.skillCast->redLaw) && !d.skillCast->hitDone)
         cancelSkillCast(cfg::kSkillCastCancelCooldown);
     if (mode != CombatMode::Auto && d.skillCast && d.skillCast->boneShotBasic) {
         for (int slot = 0; slot < kSkillSlots; ++slot) {
@@ -2845,7 +2922,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
             }
         }
     }
-    if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt)) advanceSkillCast(dt);
+    if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt && !d.skillCast->redLaw)) advanceSkillCast(dt);
     if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast && !d.skillCast->hitDone)
@@ -2971,8 +3048,8 @@ void World::advanceSkyRifts(float dt) {
             for (Enemy& enemy : enemies_) {
                 if (!enemy.alive || enemy.hopping()) continue;
                 const Vec2 delta = furnaceFoot(enemy) - rift.center;
-                if (demonSkyRift::inside(delta.x, delta.y, rift.radius))
-                    damageEnemy(enemy, rift.damage, false);
+                if (demonSkyRift::inside(delta.x, delta.y, rift.radius) && damageEnemy(enemy, rift.damage, false))
+                    recordAbyssSkillHit(rift.abyssSkill, rift.abyssCredited);
             }
             rift.nextPulse += demonSkyRift::interval;
         }
@@ -3002,8 +3079,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
 
     updateEnemies(dt);
-    // Blackwind and Riftbolt sample actual positions after movement.
-    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt)) advanceSkillCast(dt);
+    // Demon delayed strikes sample actual positions after movement.
+    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw)) advanceSkillCast(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& member = party_[static_cast<size_t>(k)].actor;
         if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt)) continue;
@@ -3160,7 +3237,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                     const Vec2 foot = furnaceFoot(e);
                     if (!demonBloodseal::inside(foot.x - z.pos.x, foot.y - z.pos.y, z.radius)) continue;
                     seal.hits.push_back(foot);
-                    damageEnemy(e, seal.pulseDamage);
+                    if (damageEnemy(e, seal.pulseDamage)) recordAbyssSkillHit(seal.abyssSkill, seal.abyssCredited);
                 }
             }
             continue;
@@ -3248,6 +3325,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
 void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
+        dragon_.abyssLedger = {};
+        if (dragon_.skillCast && dragon_.skillCast->redLaw) cancelSkillCast(0.f);
         skyRifts_.clear();
         twinShears_.clear();
         dragon_.recallAnchor.reset();

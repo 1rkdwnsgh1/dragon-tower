@@ -283,6 +283,8 @@ DragonParseResult parseDragonText(const std::string& text, const std::string& fo
             else if (key == "demon_sky_rift") ok = parseBool(val, s.demonSkyRift);
             else if (key == "demon_twin_shear") ok = parseBool(val, s.demonTwinShear);
             else if (key == "demon_recall") ok = parseBool(val, s.demonRecall);
+            else if (key == "demon_abyss_ledger") ok = parseBool(val, s.demonAbyssLedger);
+            else if (key == "demon_red_law") ok = parseBool(val, s.demonRedLaw);
             else if (key == "core_overheat") ok = parseBool(val, s.coreOverheat);
             else if (key == "carpet_bombardment") ok = parseBool(val, s.carpetBombardment);
             else if (key == "heat_blade_storm") ok = parseBool(val, s.heatBladeStorm);

@@ -109,7 +109,7 @@ public:
     // 제작 도구용. 게임과 같은 본체, 투사체, 효과를 HUD 없이 그린다.
     void drawAnimationPreview(Gdiplus::Graphics& g, const World& world, const Sprites& sprites,
                               float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false,
-                              bool statusReview = false);
+                              bool statusReview = false, bool abyssPreview = false);
     void drawEnemyPreview(Gdiplus::Graphics& g, const Enemy& enemy, const Sprites& sprites,
                           AnimState state, float time, float charScale);
 

@@ -1,5 +1,6 @@
 // 전투 시뮬레이션. 바탕화면 사냥과 탑이 같은 규칙(체력·피해·스킬)을 쓴다.
 #pragma once
+#include "core/DemonAbyss.h"
 
 #include <array>
 #include <cstdint>
@@ -330,6 +331,9 @@ struct BloodsealZone {
     std::size_t nextPulse = 0;
     std::vector<Vec2> hits;
     Vec2 source;
+    // Player cast index; delayed ally damage cannot feed the player gauge.
+    int abyssSkill = -1;
+    bool abyssCredited = false;
 };
 
 struct DotZone {
@@ -488,6 +492,9 @@ struct SkyRiftZone {
     int targetId = 0;
     Vec2 caster{};
     bool casterLeft = false;
+    // Player cast index; delayed ally damage cannot feed the player gauge.
+    int abyssSkill = -1;
+    bool abyssCredited = false;
 };
 
 struct BlackwindCast {
@@ -521,6 +528,8 @@ struct SkillCast {
     unsigned soulfireCastId = 0;
     std::optional<BlackwindCast> blackwind;
     std::optional<RiftboltCast> riftbolt;
+    std::optional<RedLawMark> redLaw;
+    bool abyssCredited = false;
     std::optional<Vec2> boneShotOrigin;
     bool boneShotBasic = false;
     int boneShotTargetId = 0;
@@ -577,6 +586,7 @@ struct DragonActor {
     std::optional<HeatBladeStorm> heatBladeStorm;
     std::optional<CarpetCast> carpetCast;
     std::optional<RiftLashCast> riftLash;
+    abyss::Ledger abyssLedger;
     std::optional<FurnaceGateCast> furnaceGate;
     std::optional<demonSpire::Spire> demonSpire;
     float overheatWindup = 0.f;
@@ -656,6 +666,7 @@ public:
     void setupDragon(Species s, int level, float hp, Vec2 pos);
     void resetSouls();
     UltimateCharge ultimateCharge() const;
+    bool abyssLedgerUnlocked() const;
     bool canUseUltimate(const UltimateUseConditions& conditions) const;
     // 이 종의 궁극기(ultimate=yes) 스킬 번호. 없으면 -1.
     int ultimateSkill() const;
@@ -851,7 +862,10 @@ private:
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
     void resolveFurnaceGate(float dt);
-    void damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
+    void recordAbyssSkillHit(int skillIndex, bool& credited);
+    void recordAbyssBasicHit();
+    void announceAbyssMark(int before);
+    bool damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
                      const MoltenCastRef& molten = {});
     void damageDragon(float raw);
     float dragonDodgeChance() const;

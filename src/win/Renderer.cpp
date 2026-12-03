@@ -13,6 +13,7 @@
 #include "Renderer.h"
 #include "DemonBloodsealArt.h"
 #include "DemonSpireArt.h"
+#include "DemonRedLawArt.h"
 #include "core/DemonFlight.h"
 
 #include <algorithm>
@@ -1826,7 +1827,8 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         std::any_of(w.party().begin(), w.party().end(), [&](const PartyMember& m) { return hasBlackwind(m.actor); });
     const bool bloodseal = std::any_of(w.dots().begin(), w.dots().end(),
                                       [](const DotZone& zone) { return zone.bloodseal.has_value(); });
-    const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal || !w.skyRifts().empty() ||
+    const bool redLaw = w.dragon().skillCast && w.dragon().skillCast->redLaw;
+    const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal || redLaw || !w.skyRifts().empty() ||
         !w.twinShears().empty();
     const bool hasSpire = w.dragon().demonSpire || std::any_of(w.party().begin(), w.party().end(),
         [](const PartyMember& member) { return member.actor.demonSpire.has_value(); });
@@ -1837,6 +1839,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
     spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
+    redLawArt::draw(g, w.dragon(), false);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
     }
@@ -1854,6 +1857,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
     spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
+    redLawArt::draw(g, w.dragon(), true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
 
@@ -2410,7 +2414,7 @@ void Renderer::drawCleaveImpacts(Graphics& g, const World& w, const Sprites& spr
 
 void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& sprites,
                                     float time, bool body, bool effects, float charScale, bool cleaveTarget,
-                                    bool statusReview) {
+                                    bool statusReview, bool abyssPreview) {
     frameCache_.beginFrame(sprites.generation());
     const DragonActor& d = w.dragon();
     const SpeciesDef& species = speciesDef(d.species);
@@ -2428,6 +2432,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawRiftLash(g, w, sprites, charScale, false);
         for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
+        redLawArt::draw(g, w.dragon(), false);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
     std::vector<Enemy> statusTargets;
@@ -2462,6 +2467,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawRiftLash(g, w, sprites, charScale, true);
         for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
+        redLawArt::draw(g, w.dragon(), true);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
     const bool steelMotionFx = species.key == "steel_dragon" &&
@@ -2479,6 +2485,18 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawProjectiles(g, w, sprites, species, charScale);
         drawFx(g, w, sprites, species, charScale, true);
         drawProcession(g, d, sprites, charScale, true);
+    }
+    if (abyssPreview && effects) {
+        const auto& ledger = d.abyssLedger;
+        const float x = d.pos.x - 58.f;
+        const float y = d.pos.y - 92.f;
+        fillRound(g, RectF(x,y,116.f,39.f),5.f,Color(240,26,13,20));
+        text(g, "심연각인 " + std::to_string(ledger.marks) + "/6", x+7.f,y+3.f,11.f,0xFFFF907C);
+        text(g, std::to_string(ledger.basicChain)+"/3",x+110.f,y+3.f,10.f,0xFFA89B9D,2);
+        for (int i=0;i<abyss::cap;++i) {
+            fillRound(g, RectF(x+8.f+static_cast<float>(i)*17.f,y+23.f,13.f,6.f),2.f,
+                      i<ledger.marks ? Color(255,249,45,36) : Color(229,82,34,41));
+        }
     }
     if (statusReview) {
         for (const EnemyHealthLabel& label : previewHealth) drawEnemyHealth(g, label);
@@ -3293,7 +3311,9 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
     const bool soulSpecies = std::any_of(sp.skills.begin(), sp.skills.end(),
                                          [](const SkillDef& skill) { return skill.grantsSoul; });
     const bool showSouls = soulSpecies || (ultimate && ultimate->ultimateUsesSouls);
-    const bool showUltimateRow = showSouls || ultimate != nullptr;
+    const bool showMarks = std::any_of(sp.skills.begin(), sp.skills.end(),
+        [](const SkillDef& skill) { return skill.demonAbyssLedger; });
+    const bool showUltimateRow = showSouls || showMarks || ultimate != nullptr;
     // 탑 도전 버튼은 스킬 칸 아래 줄이다(접으면 숨긴다).
     const float expandedHeight = 292.f + (showUltimateRow ? 48.f : 0.f) + 30.f;
     const float cardH = game.panelCollapsed() ? 44.f : expandedHeight;
@@ -3334,7 +3354,11 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
         bar(g, RectF(r.X + 14.f, r.Y + 32.f, r.Width - 28.f - soulWidth, 8.f),
             d.hp / std::max(1.f, d.stats.maxHp), kHpC);
         const float right = r.GetRight() - 14.f;
-        if (showSouls) {
+        if (showMarks) {
+            const bool full = d.abyssLedger.full();
+            text(g, "각인 " + std::to_string(d.abyssLedger.marks) + "/6", right, r.Y + 28.f,
+                 11.f, full ? 0xFFFF7760 : 0xFFE66054, 2, full);
+        } else if (showSouls) {
             const UltimateCharge charge = world.ultimateCharge();
             if (charge.full())
                 fillRound(g, RectF(right - 64.f, r.Y + 28.f, 67.f, 14.f), 4.f, Color(65, 75, 255, 222));
@@ -3386,7 +3410,20 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
         const float gw = ultimate ? w - icon - 8.f : w;
         const char* status = ultimate ? world.ultimateBlockedReason(inCombat) : nullptr;
         bool ready = false;
-        if (showSouls) {
+        if (showMarks) {
+            const auto& ledger = d.abyssLedger;
+            const bool full = ledger.full();
+            ready = full;
+            text(g, "심연각인 " + std::to_string(ledger.marks) + "/6", x, y, 13.f, 0xFFFF907C, 0, full);
+            text(g, "평타 " + std::to_string(ledger.basicChain) + "/3", x + gw, y, 11.f, kSub, 2);
+            const float pad = 3.f;
+            const float wMark = (gw - (abyss::cap - 1) * pad) / abyss::cap;
+            for (int mark = 0; mark < abyss::cap; ++mark) {
+                const RectF notch(x + mark * (wMark + pad), y + 18.f, wMark, 7.f);
+                fillRound(g, notch, 2.f, mark < ledger.marks ? Color(255,252,55,40) : Color(220,65,27,33));
+            }
+            if (!world.abyssLedgerUnlocked()) status = "심연의 공명 미해금";
+        } else if (showSouls) {
             const UltimateCharge charge = world.ultimateCharge();
             const bool full = charge.full();
             ready = full;

@@ -5744,6 +5744,120 @@ static void testDemonRecall(Species demon) {
 
 #include "demon_spire_tests.inl"
 
+static void testDemonAbyss(Species demon) {
+    CHECK(abyss::inside(236.f, 0.f, 236.f));
+    CHECK(abyss::inside(0.f, 236.f * abyss::depth, 236.f));
+    CHECK(!abyss::inside(200.f, 90.f, 236.f));
+    abyss::Ledger ledger;
+    ledger.skill(7); ledger.skill(7);
+    CHECK(ledger.marks == 1);
+    ledger.skill(0); ledger.skill(7);
+    CHECK(ledger.marks == 3);
+    ledger.basic(); ledger.basic();
+    CHECK(ledger.marks == 3 && ledger.basicChain == 2);
+    ledger.basic();
+    CHECK(ledger.marks == 4 && ledger.basicChain == 0);
+    for (int j = 0; j < 10; ++j) ledger.skill(j);
+    CHECK(ledger.full() && ledger.marks == abyss::cap);
+
+    const auto setup = [&](World& w, int level = 15) {
+        w.setBounds(kDesk);
+        w.setupDragon(demon, level, 0.f, {450.f, 460.f});
+        w.setSlots({0,1,2,3});
+        w.dragon().basicCd = 100.f;
+    };
+    const auto add = [](World& w, float x, float y = 460.f) -> Enemy& {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, {x,y}, false);
+        e.hp = e.maxHp = 10000.f;
+        e.def = 0.f;
+        e.stun = 100.f;
+        return e;
+    };
+    const auto tick = [](World& w, float dt, const PlayerInput& input = {}) {
+        w.updateCombat(dt, CombatMode::Direct, input);
+        w.updateFx(dt);
+    };
+    const auto spell = [&](World& w, int i) {
+        PlayerInput input; input.skill[i] = true;
+        tick(w,0.f,input);
+    };
+    World weave;
+    setup(weave);
+    CHECK(weave.abyssLedgerUnlocked());
+    CHECK(weave.ultimateSkill() == 9);
+    CHECK(std::find(weave.slots().begin(), weave.slots().end(), 9) == weave.slots().end());
+    add(weave, 600.f); add(weave, 635.f); add(weave, 689.f);
+    spell(weave, 0);
+    tick(weave, .59f);
+    CHECK(weave.dragon().abyssLedger.marks == 0);
+    tick(weave, .06f);
+    CHECK(weave.dragon().abyssLedger.marks == 1);
+    tick(weave, .6f);
+    weave.dragon().skillCd[0] = 0.f;
+    spell(weave, 0); tick(weave, 1.20f);
+    CHECK(weave.dragon().abyssLedger.marks == 1);
+    spell(weave, 1); tick(weave, .49f);
+    CHECK(weave.dragon().abyssLedger.marks == 2);
+    tick(weave, 1.67f);
+    CHECK(weave.dragon().abyssLedger.marks == 2);
+    spell(weave, 2); tick(weave,.8f);
+    CHECK(weave.dragon().abyssLedger.marks == 3);
+    spell(weave, 3); tick(weave,.55f);
+    CHECK(weave.dragon().abyssLedger.marks == 4);
+    tick(weave,2.16f);
+    CHECK(weave.dragon().abyssLedger.marks == 4);
+    weave.updateFx(0.f, true);
+    CHECK(weave.dragon().abyssLedger.marks == 0 && weave.dragon().abyssLedger.lastSkill == -1);
+
+    World basic;
+    setup(basic); add(basic, 570.f);
+    for (int i=0; i<3; ++i) {
+        basic.dragon().basicCd = 0.f;
+        tick(basic,0.f);
+        tick(basic,.89f);
+    }
+    CHECK(basic.dragon().abyssLedger.marks == 1 && basic.dragon().abyssLedger.basicChain == 0);
+    World immune;
+    setup(immune); auto& hopping = add(immune, 620.f);
+    hopping.hopLeft = hopping.hopTime = 9.f;
+    spell(immune, 0); tick(immune, .9f);
+    CHECK(immune.dragon().abyssLedger.marks == 0 && immune.enemies()[0].hp == 10000.f);
+
+    PlayerInput ult; ult.ultimate = true;
+    World gate; setup(gate); add(gate, 610.f);
+    tick(gate,0.f,ult);
+    CHECK(!gate.dragon().skillCast && gate.ultimateBlockedReason(true));
+    gate.dragon().abyssLedger.marks = abyss::cap;
+    tick(gate,0.f,ult);
+    CHECK(gate.dragon().skillCast && gate.dragon().skillCast->redLaw && gate.dragon().abyssLedger.full());
+    PlayerInput dodge; dodge.dodge = true;
+    tick(gate, abyss::judgment+.1f, dodge);
+    CHECK(!gate.dragon().skillCast && gate.dragon().abyssLedger.full() && gate.enemies()[0].hp == 10000.f);
+
+    World judged;
+    setup(judged);
+    add(judged, 610.f);
+    add(judged, 700.f, 485.f);
+    add(judged, 760.f, 590.f);
+    judged.dragon().abyssLedger.marks = abyss::cap;
+    tick(judged,0.f,ult);
+    tick(judged,.81f);
+    CHECK(judged.dragon().abyssLedger.full() && judged.enemies()[0].hp == 10000.f);
+    tick(judged,.02f);
+    CHECK(judged.dragon().abyssLedger.marks == 0 && judged.dragon().skillCast && judged.dragon().skillCast->hitDone);
+    CHECK(judged.enemies()[0].hp < 10000.f && judged.enemies()[1].hp < 10000.f && judged.enemies()[2].hp == 10000.f);
+    const float hp = judged.enemies()[0].hp;
+    tick(judged,.8f);
+    CHECK(judged.enemies()[0].hp == hp && !judged.dragon().skillCast && judged.dragon().abyssLedger.marks == 0);
+    World locked;
+    setup(locked, 9);
+    CHECK(!locked.abyssLedgerUnlocked());
+    add(locked,600.f);
+    locked.dragon().abyssLedger.marks = abyss::cap;
+    tick(locked,0.f,ult);
+    CHECK(!locked.dragon().skillCast && locked.ultimateBlockedReason(true));
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5758,6 +5872,7 @@ static void testDemonDragon() {
     testDemonSkyRift(demon);
     testDemonTwinShear(demon);
     testDemonBackdraft(demon);
+    testDemonAbyss(demon);
     const auto& def = speciesDef(demon);
     CHECK(def.name == "악마룡" && def.skills.size() >= 7 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
