@@ -85,18 +85,34 @@ inline void draw(Gdiplus::Graphics& g, const TwinShearZone& s, bool front) {
             g.FillPolygon(&footGlow, foot.data(), static_cast<INT>(foot.size()));
             line(wallX, y - depth, wallX, y + depth, color(228.f, 245, 44, 25), 2.1f);
             // The scarlet membrane bends back into its own wake; its leading floor edge is exact.
-            const std::array<PointF, 5> veil{{{wallX, y - depth}, {wallX + sign * span * .09f, y - depth - h * .65f},
-                {wallX + sign * span * .19f, y - h * .99f}, {wallX + sign * span * .09f, y + depth - h},
-                {wallX, y + depth}}};
-            const std::array<Color, 4> shades{{color(205.f, 21, 11, 16), color(178.f, 126, 20, 18),
-                color(216.f, 203, 27, 20), color(28.f, 210, 25, 18)}};
-            const std::array<REAL, 4> stops{{0.f, .39f, .78f, 1.f}};
-            LinearGradientBrush surface(PointF{wallX + sign * span * .16f, y - h}, PointF{wallX - sign * span * .045f, y - h},
+            const float crest = span * (.28f + .055f * std::sin(progress * 3.141593f));
+            const std::array<PointF, 7> veil{{{wallX, y - depth},
+                {wallX + sign * crest * .23f, y - depth - h * .53f},
+                {wallX + sign * crest * .73f, y - depth - h * .66f},
+                {wallX + sign * crest, y - h * .91f},
+                {wallX + sign * crest * .64f, y - h * .37f},
+                {wallX + sign * crest * .39f, y + depth - h * .61f}, {wallX, y + depth}}};
+            const std::array<Color, 5> shades{{color(205.f, 21, 11, 16), color(209.f, 95, 15, 16),
+                color(220.f, 175, 23, 18), color(246.f, 237, 34, 21), color(31.f, 230, 32, 18)}};
+            const std::array<REAL, 5> stops{{0.f, .36f, .61f, .85f, 1.f}};
+            LinearGradientBrush surface(PointF{wallX + sign * crest, y - h}, PointF{wallX - sign * span * .045f, y - h},
                                         shades.front(), shades.back());
             surface.SetInterpolationColors(shades.data(), stops.data(), static_cast<INT>(shades.size()));
             g.FillPolygon(&surface, veil.data(), static_cast<INT>(veil.size()));
-            Pen za(color(227.f, 238, 39, 27), 2.0f * px);
-            g.DrawLines(&za, veil.data(), 4);
+            Pen glow(color(85.f, 241, 40, 25), 6.2f * px);
+            Pen edge(color(236.f, 246, 42, 26), 1.9f * px);
+            g.DrawLines(&glow, veil.data(), 3);
+            g.DrawLines(&edge, veil.data(), 3);
+            // The foil has multiple unaligned folds, rather than one rigid red polygon.
+            for (int foldIndex = 0; foldIndex < 3; ++foldIndex) {
+                const float f = static_cast<float>(foldIndex);
+                const float shift = std::sin(time * 17.f + f * 3.f) * .035f * crest;
+                Pen crease(color(119.f - f * 21.f, 247, 48, 28), (1.35f - f * .18f) * px);
+                g.DrawBezier(&crease, wallX + sign * crest * (.59f + f * .12f), y - h * (.94f - f * .14f),
+                    wallX + sign * crest * (.44f + f * .10f), y - h * (.50f - f * .09f),
+                    wallX + sign * crest * .24f + shift, y + depth - h * (.53f - f * .06f),
+                    wallX + sign * (f * .052f) * crest, y + depth * (.86f - .19f * f));
+            }
             // Long horizontal wakes make the inward movement visible at game scale.
             for (int trail = 0; trail < 8; ++trail) {
                 const float n = static_cast<float>(trail);
@@ -113,8 +129,8 @@ inline void draw(Gdiplus::Graphics& g, const TwinShearZone& s, bool front) {
                              vx + sign * tail * .15f, vy - 5.f * px, vx, vy);
             }
         } else {
-            line(wallX + sign * span * .09f, y + depth - h, wallX, y + depth,
-                 color(166.f, 252, 57, 33), 1.4f);
+            line(wallX + sign * span * .11f, y + depth - h * .66f, wallX, y + depth,
+                 color(198.f, 252, 53, 31), 1.8f);
             for (int k = 0; k < 7; ++k) {
                 const float n = static_cast<float>(k);
                 const float f = std::fmod(time * (3.7f + .09f * n) + n * .61f, 1.f);
