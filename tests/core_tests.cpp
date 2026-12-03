@@ -5858,6 +5858,44 @@ static void testDemonAbyss(Species demon) {
     CHECK(!locked.dragon().skillCast && locked.ultimateBlockedReason(true));
 }
 
+static void testDemonExpansionAbyss(Species demon) {
+    World world;
+    world.setBounds(kDesk);
+    world.setupDragon(demon, 15, 0.f, {400.f, 400.f});
+    world.setSlots({4, 5, 7, 6});
+    world.dragon().basicCd = 999.f;
+    auto& enemy = world.spawnEnemy(defaultMelee(), 1, {613.f, 400.f}, false);
+    enemy.radius = 8.f;
+    enemy.stun = 100.f;
+    enemy.hp = enemy.maxHp = 10000.f;
+    enemy.def = 0.f;
+    CHECK(world.abyssLedgerUnlocked() && world.dragon().abyssLedger.marks == 0);
+    const auto use = [&](int slot, float dx = 0.f) {
+        PlayerInput input{};
+        input.skill[slot] = true;
+        input.moveX = dx;
+        world.updateCombat(0.f, CombatMode::Direct, input);
+    };
+    const auto wait = [&](int frames) {
+        for (int step = 0; step < frames; ++step)
+            world.updateCombat(.04f, CombatMode::Direct, {});
+    };
+    use(0);
+    wait(45);
+    CHECK(world.dragon().abyssLedger.marks == 1 && world.dragon().abyssLedger.lastSkill == 4);
+    use(1);
+    wait(116);
+    CHECK(world.dragon().abyssLedger.marks == 2 && world.dragon().abyssLedger.lastSkill == 5);
+    use(2);
+    wait(36);
+    CHECK(world.dragon().abyssLedger.marks == 3 && world.dragon().abyssLedger.lastSkill == 7);
+    use(3, -1.f);
+    wait(8);
+    CHECK(world.dragon().recallAnchor.has_value());
+    use(3);
+    CHECK(!world.dragon().recallAnchor && world.dragon().abyssLedger.marks == 3);
+}
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5871,10 +5909,11 @@ static void testDemonDragon() {
     testDemonBloodseal(demon);
     testDemonSkyRift(demon);
     testDemonTwinShear(demon);
+    testDemonExpansionAbyss(demon);
     testDemonBackdraft(demon);
     testDemonAbyss(demon);
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() >= 7 && !def.idleBob && def.selectionPortrait && def.demonAura);
+    CHECK(def.name == "악마룡" && def.skills.size() == 10 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];

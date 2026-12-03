@@ -96,20 +96,6 @@ scale_with_size=yes
 demon_sky_rift=yes
 fx_fps=30
 
-; 검수용 밸런스: 좌우에서 들어오는 차원 단층, 적마다 한 번만 피격
-[skill.8]
-name=쌍문 단층
-desc=적 주변의 양쪽 차원문에서 선홍 단층을 밀어 넣는다. 움직이는 단층에 닿은 적은 시전당 한 번 피해를 받는다.
-kind=Zone
-level=14
-cooldown=16
-power=2.6
-range=350
-radius=132
-scale_with_size=yes
-demon_twin_shear=yes
-fx_fps=30
-
 [skill.5]
 name=지옥 역화
 desc=바라보는 쪽으로 검은 숨결을 뿜는다. 점점 넓어지는 숨결에 닿은 적에게 6번 연속 피해를 준다.
@@ -121,6 +107,19 @@ range=275
 radius=64
 scale_with_size=yes
 demon_backdraft=yes
+fx_fps=30
+
+; Lv.12 / 15 seconds. Power is per separately aimed shot.
+[skill.6]
+name=봉인 첨탑
+desc=바라보는 쪽에 검은 첨탑을 세운다. 첨탑은 가까운 적 하나를 골라 최대 다섯 번 봉인 파편을 발사한다.
+kind=Projectile
+level=12
+cooldown=15
+power=0.62
+range=255
+scale_with_size=yes
+demon_spire=yes
 fx_fps=30
 
 ; Playtest timing: Lv.13, 158 travel, 2.4s return, 15s cooldown.
@@ -136,17 +135,18 @@ duration=2.4
 scale_with_size=yes
 demon_recall=yes
 
-; Lv.12 / 15 seconds. Power is per separately aimed shot.
-[skill.6]
-name=봉인 첨탑
-desc=바라보는 쪽에 검은 첨탑을 세운다. 첨탑은 가까운 적 하나를 골라 최대 다섯 번 봉인 파편을 발사한다.
-kind=Projectile
-level=12
-cooldown=15
-power=0.62
-range=255
+; 검수용 밸런스: 좌우에서 들어오는 차원 단층, 적마다 한 번만 피격
+[skill.8]
+name=쌍문 단층
+desc=적 주변의 양쪽 차원문에서 선홍 단층을 밀어 넣는다. 움직이는 단층에 닿은 적은 시전당 한 번 피해를 받는다.
+kind=Zone
+level=14
+cooldown=16
+power=2.6
+range=350
+radius=132
 scale_with_size=yes
-demon_spire=yes
+demon_twin_shear=yes
 fx_fps=30
 
 ; Passive resource. No stat increase or secondary damage.

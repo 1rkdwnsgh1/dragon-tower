@@ -53,7 +53,8 @@ void World::advanceDemonSpire(DragonActor& actor, float dt) {
             spire.impactDirection = aim;
             spire.impactLeft = std::max(0.f, demonSpire::impactLife - (elapsed - arrival));
             spire.bolt.reset();
-            damageEnemy(*enemy, spire.damage);
+            if (damageEnemy(*enemy, spire.damage) && spire.playerOwned)
+                recordAbyssSkillHit(spire.skillIndex, spire.passiveCredited);
             return;
         }
         bolt.position += aim * (travel * speed);

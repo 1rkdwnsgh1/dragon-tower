@@ -1758,7 +1758,8 @@ void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
         for (Enemy& enemy : enemies_) {
             if (!enemy.alive || enemy.hopping() || !backdraft::intersects(enemy.pos - cast.origin, cast.aim,
                 cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_))) continue;
-            damageEnemy(enemy, cast.damage / backdraft::ticks);
+            if (damageEnemy(enemy, cast.damage / backdraft::ticks))
+                recordAbyssSkillHit(cast.skill, cast.backdraftAbyssCredited);
         }
         return;
     }
@@ -2999,7 +3000,8 @@ void World::advanceTwinShears(float dt) {
             };
             if (!crosses(-1) && !crosses(1)) continue;
             shear.struck.push_back(enemy.id);
-            damageEnemy(enemy, shear.damage);
+            if (damageEnemy(enemy, shear.damage) && shear.playerOrigin)
+                recordAbyssSkillHit(shear.skillIndex, shear.credited);
         }
     }
     twinShears_.erase(std::remove_if(twinShears_.begin(), twinShears_.end(),
