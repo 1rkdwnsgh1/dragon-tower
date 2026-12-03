@@ -137,6 +137,7 @@ struct SkillDef {
     bool ultimateUsesSouls = false;
     AnimDef fxAnim{12.f, false, 0, 1.f};
     bool furnaceBurst = false;
+    bool furnaceGate = false;
     bool coreOverheat = false;
     bool carpetBombardment = false;
     bool heatBladeStorm = false;

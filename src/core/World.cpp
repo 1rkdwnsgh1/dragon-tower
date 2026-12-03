@@ -1,5 +1,6 @@
 #include "core/World.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -232,6 +233,8 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    dragon_.furnaceGate.reset();
+    for (auto& member : party_) member.actor.furnaceGate.reset();
     clearCarpetBombardment();
     dragon_.overheatSkill = -1;
     dragon_.heatBladeStorm.reset();
@@ -777,6 +780,8 @@ const char* World::ultimateBlockedReason(bool inCombat) const {
     const SkillDef& s = speciesDef(d.species).skills[static_cast<size_t>(i)];
     if (d.procession || d.skillCast || (d.breath && d.breath->elapsed < d.breath->inputLock) || d.held)
         return "시전 중 잠금";
+    if (s.furnaceGate && (d.furnaceGate || d.flying || d.carpetCast || d.dashTime > 0.f))
+        return "지상에서 사용 가능";
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return "궁극기 재사용 대기";
     if (s.ultimateUsesSouls && !ultimateCharge().full()) return "영혼 10개 필요";
     if (!inCombat) return "전투 중에 사용 가능";
@@ -797,6 +802,14 @@ bool World::castUltimate(bool aiChoice) {
     const bool cast = castSkill(i, aiChoice);
     if (cast && s.ultimateUsesSouls) dragon_.souls = std::max(0, dragon_.souls - kUltimateSoulCost);
     return cast;
+}
+
+static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale, float sizeScale) {
+    const float nearestX = std::clamp(e.pos.x, foot.x - radius, foot.x + radius);
+    const float nearestY = std::clamp(e.pos.y, foot.y - furnaceGate::previewHeight * scale, foot.y);
+    const float reach = scaledBody(e.radius, sizeScale);
+    const float dx = e.pos.x - nearestX, dy = e.pos.y - nearestY;
+    return dx * dx + dy * dy <= reach * reach;
 }
 
 bool World::castSkill(int i, bool aiChoice) {
@@ -907,6 +920,45 @@ bool World::castSkill(int i, bool aiChoice) {
             break;
         }
         case SkillKind::Line: {
+            if (s.furnaceGate) {
+                if (!s.ultimate || s.range <= 0.f || s.radius <= 0.f ||
+                    d.furnaceGate || d.flying || d.dashTime > 0.f) return false;
+                const float scale = s.range / furnaceGate::previewReach;
+                const float foot = std::min(d.pos.y + cfg::kDragonRadius * sizeScale_, bounds_.bottom());
+                const auto positions = [&](bool left) {
+                    std::array<Vec2, 3> centers{};
+                    for (size_t j = 0; j < centers.size(); ++j)
+                        centers[j] = {d.pos.x + (left ? -1.f : 1.f) * furnaceGate::previewOffsets[j] * scale, foot};
+                    return centers;
+                };
+                bool left = d.facing.x < 0.f;
+                if (aiChoice) {
+                    const auto forward = positions(left);
+                    const auto backward = positions(!left);
+                    const Enemy* closest = nullptr;
+                    bool reverse = false;
+                    for (const Enemy& e : enemies_) {
+                        if (!e.alive || e.hopping()) continue;
+                        const auto includes = [&](const auto& centers) {
+                            return std::any_of(centers.begin(), centers.end(), [&](Vec2 point) {
+                                return inFurnacePillar(e, point, s.radius, scale, sizeScale_);
+                            });
+                        };
+                        const bool front = includes(forward);
+                        if (!front && !includes(backward)) continue;
+                        if (!closest || distance(e.pos, d.pos) < distance(closest->pos, d.pos)) {
+                            closest = &e;
+                            reverse = !front;
+                        }
+                    }
+                    if (!closest) return false;
+                    if (reverse) left = !left;
+                }
+                d.furnaceGate = FurnaceGateCast{positions(left), scale, s.radius, d.attack() * s.power,
+                                                left, 0.f, 0, {}};
+                d.facing = {left ? -1.f : 1.f, 0.f};
+                break;
+            }
             if (s.carpetBombardment) {
                 if (d.carpetCast || d.breath || d.skillCast || d.steelAttack) return false;
                 const float direction = d.facing.x < 0.f ? -1.f : 1.f;
@@ -1085,6 +1137,28 @@ bool World::castSkill(int i, bool aiChoice) {
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
+}
+
+void World::advanceFurnaceGate(float dt) {
+    auto& active = dragon_.furnaceGate;
+    if (!active) return;
+    if (!dragon_.alive) {
+        active.reset();
+        return;
+    }
+    auto& cast = *active;
+    cast.elapsed += dt;
+    while (cast.ignited < cast.pillars.size() &&
+           cast.elapsed + 1e-6f >= furnaceGate::seconds(furnaceGate::ignition[cast.ignited])) {
+        const Vec2 foot = cast.pillars[cast.ignited++];
+        for (Enemy& e : enemies_) {
+            if (!e.alive || e.hopping() || !inFurnacePillar(e, foot, cast.radius, cast.scale, sizeScale_) ||
+                std::find(cast.hitIds.begin(), cast.hitIds.end(), e.id) != cast.hitIds.end()) continue;
+            cast.hitIds.push_back(e.id);
+            damageEnemy(e, cast.damage);
+        }
+    }
+    if (cast.elapsed >= furnaceGate::seconds(furnaceGate::frameCount)) active.reset();
 }
 
 void World::cancelProcession() {
@@ -2049,6 +2123,7 @@ void World::damageDragon(float raw) {
         d.hp = 0.f;
         d.alive = false;
         d.carpetCast.reset();
+        d.furnaceGate.reset();
         d.flying = false;
         resetSouls();
         d.breath.reset();
@@ -2249,6 +2324,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         ? d.skillCast->lockTime - d.skillCast->elapsed : 0.f;
     const float moveDt = std::max(0.f, dt - std::max(windupLeft, soulfireLock));
     advanceProcession(dt);
+    advanceFurnaceGate(dt);
     const bool mobileBreath = d.breath &&
         speciesDef(d.species).skills[static_cast<size_t>(d.breath->skill)].usesFurnaceBreath();
     if (!mobileBreath) advanceBreath(dt);
@@ -2528,6 +2604,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 }
 
 void World::updateFx(float dt, bool combatEnded) {
+    if (combatEnded) {
+        dragon_.furnaceGate.reset();
+        for (auto& member : party_) member.actor.furnaceGate.reset();
+    }
     dragon_.overheatResidual = std::max(0.f, dragon_.overheatResidual - dt);
     if (!dragon_.alive) dragon_.heatBladeStorm.reset();
     if (combatEnded) {

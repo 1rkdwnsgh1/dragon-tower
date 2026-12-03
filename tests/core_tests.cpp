@@ -1,3 +1,4 @@
+#include "core/FurnaceGate.h"
 #include "core/CarpetBombardment.h"
 // 핵심 규칙 검증. Windows 없이도 빌드·실행된다.
 #include <cstdio>
@@ -5126,6 +5127,67 @@ static void testDemonDragon() {
     CHECK(restarted.hasDragon() && restarted.dragonRecord().species == demon);
 }
 
+static void testSteelFurnaceGate(Species steel) {
+    World w;
+    w.setBounds(kDesk);
+    w.setupDragon(steel, 15, 0.f, {800.f, 460.f});
+    auto& d = w.dragon();
+    d.basicCd = 100.f;
+    CHECK(w.ultimateSkill() == 5);
+    const auto& skill = speciesDef(steel).skills[5];
+    CHECK(skill.furnaceGate && skill.ultimate && !skill.ultimateUsesSouls);
+    w.setSlots({5, -1, -1, -1});
+    CHECK(w.slotSkill(0) != 5);
+    const auto add = [&](float x) {
+        auto& e = w.spawnEnemy(defaultMelee(), 1, {x, 460.f}, false);
+        e.hp = e.maxHp = 10000.f;
+        e.stun = 100.f;
+    };
+    const float scale = skill.range / furnaceGate::previewReach;
+    add(800.f + furnaceGate::previewOffsets[0] * scale);
+    add(800.f + furnaceGate::previewOffsets[1] * scale);
+    add(800.f + furnaceGate::previewOffsets[2] * scale);
+    add(780.f);
+    PlayerInput fire;
+    fire.ultimate = true;
+    w.updateCombat(0.f, CombatMode::Direct, fire);
+    CHECK(d.furnaceGate && d.souls == 0 && d.skillCd[5] == skill.cooldown);
+    if (!d.furnaceGate) return;
+    const auto first = d.furnaceGate->pillars;
+    CHECK(first[0].x < first[1].x && first[1].x < first[2].x);
+    CHECK(first[0].y == first[1].y && first[1].y == first[2].y);
+    w.updateCombat(.374f, CombatMode::Direct, {});
+    CHECK(d.furnaceGate->ignited == 0 && w.enemies()[0].hp == 10000.f);
+    w.updateCombat(.002f, CombatMode::Direct, {});
+    CHECK(d.furnaceGate->ignited == 1 && w.enemies()[0].hp < 10000.f);
+    CHECK(w.enemies()[1].hp == 10000.f && w.enemies()[2].hp == 10000.f);
+    const float afterHit = w.enemies()[0].hp;
+    w.enemiesMutable()[0].pos.x = first[1].x;
+    d.pos.x += 15.f;
+    d.facing = {-1.f, 0.f};
+    w.updateCombat(.25f, CombatMode::Direct, {});
+    CHECK(d.furnaceGate->ignited == 2 && w.enemies()[1].hp < 10000.f);
+    CHECK(w.enemies()[0].hp == afterHit && d.furnaceGate->pillars[1].x == first[1].x);
+    w.enemiesMutable()[0].pos.x = first[2].x;
+    w.updateCombat(.20f, CombatMode::Direct, {});
+    CHECK(d.furnaceGate->ignited == 3 && w.enemies()[2].hp < 10000.f);
+    CHECK(w.enemies()[0].hp == afterHit && w.enemies()[3].hp == 10000.f && w.dots().empty());
+    w.updateCombat(2.20f, CombatMode::Direct, {});
+    CHECK(!d.furnaceGate && w.enemies()[0].hp == afterHit);
+    CHECK(!w.castUltimate(false));  // 재사용 대기 중
+    d.skillCd[5] = 0.f;
+    CHECK(w.castUltimate(false) && d.furnaceGate && d.furnaceGate->facingLeft);
+    if (d.furnaceGate) {
+        CHECK(d.furnaceGate->pillars[2].x < d.furnaceGate->pillars[1].x);
+        w.enemiesMutable()[0].pos.x = d.furnaceGate->pillars[0].x;
+        w.updateCombat(.38f, CombatMode::Direct, {});
+        CHECK(w.enemies()[0].hp < afterHit);  // 대상 기록은 시전마다 독립
+    }
+    w.clearEnemies(false);
+    CHECK(!d.furnaceGate);
+    CHECK(!w.castUltimate(false));
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -5146,7 +5208,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     CHECK(move.fps == 16.f && move.frameW == 256 && move.loop);
     const auto& attack = def.anims[static_cast<int>(AnimState::Attack)];
     CHECK(attack.fps == kSteelBasicFps && attack.frameW == 256 && !attack.loop);
-    CHECK(def.skills.size() == 5);
+    CHECK(def.skills.size() == 6);
 
     Game game;
     game.init(SaveData{}, kDesk);
@@ -5166,6 +5228,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelHeatBladeStorm(steel);
     testSteelFurnaceBreath(steel);
     testSteelCarpetBombardment(steel);
+    testSteelFurnaceGate(steel);
 
     game.placeDragon({700.f, 500.f});
     auto& world = game.world();
@@ -5206,6 +5269,14 @@ static void testSteelDragon(const std::filesystem::path& assets) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
+        loadDragonFolders("assets/dragons");
+        Species steel{};
+        if (!speciesFromKey("steel_dragon", steel)) return 1;
+        testSteelFurnaceGate(steel);
+        std::printf("%d passed, %d failed\n", g_passed, g_failed);
+        return g_failed ? 1 : 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--bone-shot") {
         testBoneShot(std::filesystem::u8path(argv[2]));
         std::printf("\n%d passed, %d failed\n", g_passed, g_failed);

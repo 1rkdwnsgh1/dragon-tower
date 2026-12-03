@@ -127,3 +127,17 @@ power=2.85
 range=520
 radius=74
 carpet_bombardment=yes
+
+; 궁극기 검수용 임시 밸런스. 패시브와 별도 자원은 적용하지 않는다.
+[skill.6]
+name=용광 개문
+desc=전방에 같은 크기의 세 불기둥을 차례로 분출한다. 적마다 한 시전에 한 번만 피해를 받는다.
+kind=Line
+level=15
+cooldown=32
+power=8
+range=510
+radius=63
+ultimate=yes
+furnace_gate=yes
+fx_fps=24

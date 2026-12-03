@@ -1,6 +1,7 @@
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
+#include "core/FurnaceGate.h"
 #include "Renderer.h"
 
 #include <algorithm>
@@ -2319,6 +2320,34 @@ void Renderer::drawCarpetSprite(Graphics& g, const Sprites& sprites, int layer, 
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront) {
+    // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
+    const auto drawGate = [&](const DragonActor& dragon) {
+        if (!dragon.alive || !dragon.furnaceGate) return;
+        const auto& cast = *dragon.furnaceGate;
+        const int frame = static_cast<int>(cast.elapsed * furnaceGate::fps + 1e-5f);
+        const auto draw = [&](int atlasIndex, int local, Vec2 foot) {
+            const auto& atlas = furnaceGate::atlases[atlasIndex];
+            if (local < 0 || local >= atlas.frames) return;
+            const Sheet sheet = sprites.fxSheet("steel_dragon", std::string("gate_") + atlas.key);
+            const float x = (atlas.width * .5f - atlas.anchorX) * cast.scale * (cast.facingLeft ? -1.f : 1.f);
+            const float y = (atlas.height * .5f - atlas.anchorY) * cast.scale;
+            drawSheetFrame(g, sheet, local, foot.x + x, foot.y + y,
+                           atlas.height * cast.scale, cast.facingLeft, 0.f, 1.f);
+        };
+        for (int i = 0; i < 3; ++i) {
+            const int t = frame - furnaceGate::ignition[i];
+            if (inFront) {
+                draw(3 + i * 3, t, cast.pillars[i]);
+                draw(4 + i * 3, t, cast.pillars[i]);
+            } else {
+                draw(0, t + furnaceGate::ignition.front(), cast.pillars[i]);
+                draw(1, t, cast.pillars[i]);
+                draw(2 + i * 3, t, cast.pillars[i]);
+            }
+        }
+    };
+    drawGate(w.dragon());
+    for (const auto& member : w.party()) drawGate(member.actor);
     if (!inFront) {
         for (int layer = carpet::smoke; layer <= carpet::explosion; ++layer) {
             for (const Fx& f : w.fx()) {
