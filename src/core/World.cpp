@@ -1053,6 +1053,31 @@ bool World::castSkill(int i, bool aiChoice) {
                 d.skillCd[static_cast<size_t>(i)] = s.cooldown;
                 return true;
             }
+            if (s.demonBackdraft) {
+                if (d.breath) return false;
+                const auto& pose = sp.anims[static_cast<int>(AnimState::Attack)];
+                const float bodyHeight = cfg::kDragonRadius * 3.f * sizeScale_ * pose.renderScale;
+                bool left = d.facing.x < 0.f;
+                if (aiChoice) {
+                    const Enemy* target = nearestEnemy(d.pos, s.range + bodyHeight * .45f);
+                    if (!target) return false;
+                    left = target->pos.x < d.pos.x;
+                }
+                const Vec2 mouth = backdraft::mouth(d.pos, left, bodyHeight, cfg::kDragonRadius);
+                const Vec2 direction = backdraft::direction(left);
+                const float radius = skillRadius(s);
+                if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
+                        return enemy.alive && !enemy.hopping() && backdraft::intersects(enemy.pos - mouth,
+                            direction, s.range, radius, scaledBody(enemy.radius, sizeScale_));
+                    })) return false;
+                d.breath = BreathCast{i, mouth, direction, 0.f, s.range, radius,
+                                      d.attack() * s.power, backdraft::end, false, left, true, 0, {}, {}};
+                d.breath->demonBackdraft = true;
+                d.facing = {left ? -1.f : 1.f, 0.f};
+                d.dashTime = 0.f;
+                d.moving = false;
+                break;
+            }
             Enemy* t = nearestEnemy(d.pos, s.spectralCleave ? skillRange(s) : s.range + 80.f);
             if (aiChoice && !t) return false;
             Vec2 dir = t ? (t->pos - d.pos).normalized() : facingDir;
@@ -1607,6 +1632,14 @@ void World::hitLine(Vec2 start, Vec2 end, float radius, float damage, bool deton
 }
 
 void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
+    if (skill.demonBackdraft) {
+        for (Enemy& enemy : enemies_) {
+            if (!enemy.alive || enemy.hopping() || !backdraft::intersects(enemy.pos - cast.origin, cast.aim,
+                cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_))) continue;
+            damageEnemy(enemy, cast.damage / backdraft::ticks);
+        }
+        return;
+    }
     const Vec2 end = cast.origin + cast.aim * cast.range;
     for (Enemy& enemy : enemies_) {
         if (!enemy.alive) continue;
@@ -1653,7 +1686,14 @@ void World::advanceBreath(float dt, bool combatEnded) {
     }
     cast.elapsed += dt;
     constexpr float epsilon = 1e-6f;
-    if (cast.sustained) {
+    if (cast.demonBackdraft) {
+        while (cast.ticksApplied < backdraft::ticks &&
+               cast.elapsed + epsilon >= backdraft::firstHit + cast.ticksApplied * backdraft::interval) {
+            ++cast.ticksApplied;
+            cast.hit = true;
+            hitBreathTick(cast, skill);
+        }
+    } else if (cast.sustained) {
         while (cast.ticksApplied < BreathCast::sustainedTicks &&
                cast.elapsed + epsilon >= BreathCast::impactTime + cast.ticksApplied * BreathCast::tickInterval) {
             ++cast.ticksApplied;
@@ -1664,7 +1704,7 @@ void World::advanceBreath(float dt, bool combatEnded) {
         hitLine(cast.origin, cast.origin + cast.aim * cast.range, cast.radius, cast.damage, skill.detonatesCurse, cast.molten);
     }
     if (cast.elapsed + epsilon >= cast.length()) {
-        const bool animateClosing = !skill.usesUmbralBreath() && !skill.usesFurnaceBreath();
+        const bool animateClosing = !cast.demonBackdraft && !skill.usesUmbralBreath() && !skill.usesFurnaceBreath();
         d.breath.reset();
         if (animateClosing && d.anim == AnimState::Attack) {
             const float fps = speciesDef(d.species).anims[static_cast<int>(AnimState::Attack)].fps;

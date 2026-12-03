@@ -370,6 +370,23 @@ void PreviewWindow::reset() {
             enemy.stun = 10000.f;
             enemy.facing = -direction;
         }
+    } else if (sk->demonBackdraft) {
+        const float height = cfg::kDragonRadius * 3.f * captureScale_ *
+            def.anims[static_cast<int>(AnimState::Attack)].renderScale;
+        const Vec2 mouth = backdraft::mouth(origin, left, height, cfg::kDragonRadius);
+        const Vec2 ray = backdraft::direction(left);
+        const Vec2 cross{-ray.y, ray.x};
+        constexpr float distances[] = {.35f, .78f, .69f};
+        constexpr float lateral[] = {.06f, -.30f, 1.70f};
+        for (int i = 0; i < 3; ++i) {
+            const auto kind = cleaveTargetKind_;
+            const Vec2 pos = mouth + ray * (sk->range * distances[i]) +
+                cross * (lateral[i] * world_.skillRadius(*sk));
+            auto& enemy = world_.spawnEnemy(kind, 1, pos, false);
+            enemy.hp = enemy.maxHp = dragon.attack() * 12.f;
+            enemy.stun = 10000.f;
+            enemy.facing = -direction;
+        }
     } else if (sk->furnaceGate) {
         // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
         for (int i = 0; i < furnaceGate::variants; ++i) {
@@ -509,6 +526,7 @@ void PreviewWindow::reset() {
     if (selected(Layer) == 2 || !body.bmp || skillIsPassive(sk->kind)) stepFps_ = std::max(1.f, sk->fxAnim.fps);
     if (layered) stepFps_ = 1.f / BreathCast::frameSeconds;
     if (sk->usesFurnaceBreath()) stepFps_ = 25.f;
+    if (sk->demonBackdraft) stepFps_ = backdraft::fps;
     if (sk->furnaceGate) stepFps_ = furnaceGate::fps;
     if (sk->demonBlackwind || sk->demonRiftbolt) stepFps_ = demonBlackwind::fps;
 }
@@ -729,7 +747,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
-                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->usesFurnaceBreath())),
+                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit);
     }
     CLSID png{};
@@ -861,14 +879,14 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear && !sk->demonBackdraft) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->usesFurnaceBreath())));
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->usesFurnaceBreath())));
             }
         }
         Graphics screen(dc);

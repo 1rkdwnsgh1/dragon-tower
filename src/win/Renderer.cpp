@@ -3,6 +3,7 @@
 #include "core/DemonRiftbolt.h"
 #include "DemonSkyRiftArt.h"
 #include "DemonTwinShearArt.h"
+#include "DemonBackdraftArt.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -1110,6 +1111,12 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         if (cast.bmp) sh = cast;
         flip = sp.flipAllowed && d.riftLash->facingLeft;
     }
+    const bool backdraftPose = breath && breath->demonBackdraft && d.alive &&
+        state == AnimState::Attack && sprites.fxSheet(sp.key, "demon_rift_body_cast").bmp;
+    if (backdraftPose) {
+        sh = sprites.fxSheet(sp.key, "demon_rift_body_cast");
+        flip = sp.flipAllowed && d.breath->facingLeft;
+    }
     const bool boneShotMotion = skillAnim && d.skillMotion >= 0 && sp.skills[d.skillMotion].boneShot;
     AnimDef awakenedAnim{};
     const bool showAwakened = !preview && d.alive && d.awakened && !breathing && !soulfire &&
@@ -1196,7 +1203,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             markRegion(RectF(x - drawH * 0.5f, cyAdj - drawH * 0.5f, drawH, drawH), 4.f);
         const bool c03 = sp.demonAura && state == AnimState::Fly &&
             sh.frames == static_cast<int>(demonFlight::endsMs.size());
-        int frame = riftPose ? demonRift::frame(d.riftLash->elapsed) :
+        int frame = backdraftPose ? backdraft::bodyFrame(d.breath->elapsed) :
+            riftPose ? demonRift::frame(d.riftLash->elapsed) :
             c03 ? demonFlight::bodyFrame(t) :
             breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
         if (gateCast && !skillAnim) {
@@ -2575,6 +2583,14 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
     const BreathCast& cast = *dragon.breath;
     const SpeciesDef& sp = speciesDef(dragon.species);
     const SkillDef& skill = sp.skills[static_cast<size_t>(cast.skill)];
+    if (cast.demonBackdraft) {
+        const Vec2 tip = cast.origin + cast.aim * cast.range;
+        const float radius = cast.radius + 9.f;
+        markRegion(RectF(std::min(cast.origin.x, tip.x) - radius, std::min(cast.origin.y, tip.y) - radius,
+                         std::fabs(tip.x - cast.origin.x) + 2.f * radius, std::fabs(tip.y - cast.origin.y) + 2.f * radius), 5.f);
+        backdraftArt::draw(g, cast);
+        return;
+    }
     const BreathSheets* pack = sprites.breathSheets(sp.key, skill.layeredBreath);
     const Sheet body = sprites.breathBody(sp, skill);
     const bool furnace = skill.usesFurnaceBreath();

@@ -5641,6 +5641,8 @@ static void testDemonTwinShear(Species demon) {
     CHECK(locked.twinShears().empty());
 }
 
+#include "demon_backdraft_tests.inc"
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5652,8 +5654,9 @@ static void testDemonDragon() {
     testDemonBloodseal(demon);
     testDemonSkyRift(demon);
     testDemonTwinShear(demon);
+    testDemonBackdraft(demon);
     const auto& def = speciesDef(demon);
-    CHECK(def.name == "악마룡" && def.skills.size() >= 4 && !def.idleBob && def.selectionPortrait && def.demonAura);
+    CHECK(def.name == "악마룡" && def.skills.size() >= 5 && !def.idleBob && def.selectionPortrait && def.demonAura);
     const auto& move = def.anims[static_cast<int>(AnimState::Move)];
     CHECK(move.loop && move.frameW == 256 && std::fabs(16.f / move.fps - .96f) < .0001f);
     const auto& fly = def.anims[static_cast<int>(AnimState::Fly)];

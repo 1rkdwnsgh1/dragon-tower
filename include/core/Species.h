@@ -174,6 +174,7 @@ struct SkillDef {
     float processionLifetime = 2.f;
     bool detonatesCurse = false;  // 직접 명중 시 최대 중첩 소비
     bool appliesCurse = false;  // Projectile 명중 또는 Zone 피해 판정에서만 사용한다.
+    bool demonBackdraft = false; // Directional sustained breath; independent of the sprite-atlas breath families.
     bool usesTimedHit() const { return hitFrame > 0 && !motion.empty() && layeredBreath.empty() && kind == SkillKind::Line; }
 };
 

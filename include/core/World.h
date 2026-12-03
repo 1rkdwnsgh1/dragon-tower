@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/Config.h"
+#include "core/DemonBackdraft.h"
 #include "core/MathUtil.h"
 #include "core/SaveData.h"
 #include "core/Species.h"
@@ -430,8 +431,10 @@ struct BreathCast {
     std::vector<int> curseChecked;
     MoltenCastRef molten{};
 
-    float tailStart() const { return sustained ? impactTime + sustainedTicks * tickInterval : endTime; }
-    float length() const { return tailStart() + (duration - endTime); }
+    bool demonBackdraft = false;
+    bool backdraftAbyssCredited = false;
+    float tailStart() const { return demonBackdraft ? backdraft::tailStart : sustained ? impactTime + sustainedTicks * tickInterval : endTime; }
+    float length() const { return demonBackdraft ? backdraft::end : tailStart() + (duration - endTime); }
     int frame() const {
         if (sustained && elapsed >= impactTime && elapsed < tailStart()) return 4;
         if (sustained && elapsed >= tailStart())

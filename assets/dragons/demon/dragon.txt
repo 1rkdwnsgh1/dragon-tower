@@ -109,3 +109,16 @@ radius=132
 scale_with_size=yes
 demon_twin_shear=yes
 fx_fps=30
+
+[skill.5]
+name=지옥 역화
+desc=바라보는 쪽으로 검은 숨결을 뿜는다. 점점 넓어지는 숨결에 닿은 적에게 6번 연속 피해를 준다.
+kind=Line
+level=11
+cooldown=13
+power=3.0
+range=275
+radius=64
+scale_with_size=yes
+demon_backdraft=yes
+fx_fps=30
