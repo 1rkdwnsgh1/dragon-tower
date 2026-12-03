@@ -12,6 +12,7 @@
 #include "core/MoltenDepositArt.h"
 #include "Renderer.h"
 #include "DemonBloodsealArt.h"
+#include "DemonSpireArt.h"
 #include "core/DemonFlight.h"
 
 #include <algorithm>
@@ -1827,18 +1828,21 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
                                       [](const DotZone& zone) { return zone.bloodseal.has_value(); });
     const bool deferHealth = layeredFlames || cleaveImpact || blackwind || bloodseal || !w.skyRifts().empty() ||
         !w.twinShears().empty();
-    if (deferHealth) health.reserve(w.enemies().size());
+    const bool hasSpire = w.dragon().demonSpire || std::any_of(w.party().begin(), w.party().end(),
+        [](const PartyMember& member) { return member.actor.demonSpire.has_value(); });
+    if (deferHealth || hasSpire) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
     drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
     for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
+    spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
     }
     for (const Enemy& e : w.enemies()) {
         const bool towerBoss = game.screen() == Screen::Tower && enemyDef(e.kind).role == EnemyRole::Boss;
-        drawEnemy(g, e, sprites, time, cs, nullptr, deferHealth ? &health : nullptr,
+        drawEnemy(g, e, sprites, time, cs, nullptr, deferHealth || hasSpire ? &health : nullptr,
                   towerBoss ? 0.f : w.moltenStatusRemaining(e));
     }
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
@@ -1849,6 +1853,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     }
     for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
+    spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
 
@@ -2424,6 +2429,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
     }
+    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -2457,6 +2463,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
     }
+    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);

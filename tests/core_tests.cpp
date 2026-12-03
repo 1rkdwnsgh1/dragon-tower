@@ -5742,6 +5742,8 @@ static void testDemonRecall(Species demon) {
     CHECK(autoFight.dragon().recallAnchor && distance(autoFight.dragon().pos, retreat) < .01f);
 }
 
+#include "demon_spire_tests.inl"
+
 static void testDemonDragon() {
     Species demon{};
     const bool registered = speciesFromKey("demon", demon);
@@ -5750,6 +5752,7 @@ static void testDemonDragon() {
     testDemonRecall(demon);
     testDemonRiftLash(demon);
     testDemonBlackwind(demon);
+    testDemonSpire(demon);
     testDemonRiftbolt(demon);
     testDemonBloodseal(demon);
     testDemonSkyRift(demon);

@@ -135,3 +135,16 @@ range=158
 duration=2.4
 scale_with_size=yes
 demon_recall=yes
+
+; Lv.12 / 15 seconds. Power is per separately aimed shot.
+[skill.6]
+name=봉인 첨탑
+desc=바라보는 쪽에 검은 첨탑을 세운다. 첨탑은 가까운 적 하나를 골라 최대 다섯 번 봉인 파편을 발사한다.
+kind=Projectile
+level=12
+cooldown=15
+power=0.62
+range=255
+scale_with_size=yes
+demon_spire=yes
+fx_fps=30

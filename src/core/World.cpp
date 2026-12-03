@@ -983,6 +983,10 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
     Vec2 facingDir = d.facing.length() > 0.01f ? d.facing : Vec2{1.f, 0.f};
     switch (s.kind) {
         case SkillKind::Projectile: {
+            if (s.demonSpire) {
+                if (!placeDemonSpire(i, s, aiChoice)) return false;
+                break;
+            }
             Enemy* t = nearestEnemy(d.pos, s.range);
             if (!t) {
                 if (s.boneShot && !aiChoice) {
@@ -2925,6 +2929,8 @@ void World::advanceTwinShears(float dt) {
         [](const TwinShearZone& shear) { return shear.elapsed >= demonTwinShear::duration; }), twinShears_.end());
 }
 
+#include "WorldDemonSpire.inl"
+
 void World::advanceSkyRifts(float dt) {
     if (dt <= 0.f || skyRifts_.empty()) return;
     for (SkyRiftZone& rift : skyRifts_) {
@@ -3030,6 +3036,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     zones_.swap(keep);
     for (const AttackZone& z : fire) resolveZone(z, mode);
     updateEnemyShots(dt, mode);
+    advanceDemonSpire(d, dt);
+    for (auto& member : party_) advanceDemonSpire(member.actor, dt);
     advanceRiftLash(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;
@@ -3253,7 +3261,11 @@ void World::updateFx(float dt, bool combatEnded) {
         }
         clearMoltenDeposit();
         dragon_.furnaceGate.reset();
-        for (auto& member : party_) member.actor.furnaceGate.reset();
+        dragon_.demonSpire.reset();
+        for (auto& member : party_) {
+            member.actor.furnaceGate.reset();
+            member.actor.demonSpire.reset();
+        }
     }
     dragon_.overheatResidual = std::max(0.f, dragon_.overheatResidual - dt);
     if (!dragon_.alive) dragon_.heatBladeStorm.reset();

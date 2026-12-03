@@ -11,6 +11,7 @@
 
 #include "core/Config.h"
 #include "core/DemonBackdraft.h"
+#include "core/DemonSpire.h"
 #include "core/MathUtil.h"
 #include "core/SaveData.h"
 #include "core/Species.h"
@@ -577,6 +578,7 @@ struct DragonActor {
     std::optional<CarpetCast> carpetCast;
     std::optional<RiftLashCast> riftLash;
     std::optional<FurnaceGateCast> furnaceGate;
+    std::optional<demonSpire::Spire> demonSpire;
     float overheatWindup = 0.f;
     float overheatResidual = 0.f;
     std::optional<SteelAttackCast> steelAttack;  // F06에서 소모한다.
@@ -832,6 +834,8 @@ private:
     void basicAttack(float dt);
     void advanceSteelAttack(float dt);
     void advanceCoreOverheat(float dt);
+    bool placeDemonSpire(int skillIndex, const SkillDef& skill, bool aiChoice);
+    void advanceDemonSpire(DragonActor& actor, float dt);
     void advanceHeatBladeStorm(float dt);
     void advanceHeatBladeFlight(Projectile& shot, float dt);
     void advanceCarpetCast(float dt, Vec2 recoveryInput);
