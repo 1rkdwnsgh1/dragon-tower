@@ -1330,7 +1330,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 const bool left = enemy->pos.x == d.pos.x ? d.facing.x < 0.f : enemy->pos.x < d.pos.x;
                 d.facing = {left ? -1.f : 1.f, 0.f};
                 twinShears_.push_back({furnaceFoot(*enemy), skillRadius(s), d.attack() * s.power,
-                    0.f, left, {}, d.pos, i, false, swappedAlly_ < 0});
+                    0.f, left, {}, d.pos, i, false, swappedAlly_ < 0, {}});
                 break;
             }
             if (s.demonSkyRift) {
@@ -2592,6 +2592,7 @@ bool World::updateEnemy(Enemy& e, float dt) {
         e.stun -= dt;
         return false;
     }
+    if (twinShearCarries(e.id)) return false;
     e.attackCd -= dt;
     if (e.castTimer > 0.f) {
         e.castTimer -= dt;
@@ -2669,8 +2670,10 @@ void World::updateEnemies(float dt) {
             float minD = a.radius + b.radius;
             if (len < minD && len > 0.01f) {
                 Vec2 push = d.normalized() * ((minD - len) * 0.5f);
-                if (enemyDef(a.kind).role != EnemyRole::Boss && !(a.breathSlowLeft > 0.f && a.breathMoveFactor == 0.f)) a.pos -= push;
-                if (enemyDef(b.kind).role != EnemyRole::Boss && !(b.breathSlowLeft > 0.f && b.breathMoveFactor == 0.f)) b.pos += push;
+                if (enemyDef(a.kind).role != EnemyRole::Boss && !twinShearCarries(a.id) &&
+                    !(a.breathSlowLeft > 0.f && a.breathMoveFactor == 0.f)) a.pos -= push;
+                if (enemyDef(b.kind).role != EnemyRole::Boss && !twinShearCarries(b.id) &&
+                    !(b.breathSlowLeft > 0.f && b.breathMoveFactor == 0.f)) b.pos += push;
             }
         }
     }
@@ -3087,27 +3090,65 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         advanceCarpetCast(dt, mode == CombatMode::Auto ? Vec2{} : Vec2{in.moveX, in.moveY});
 }
 
+bool World::twinShearCarries(int enemyId) const {
+    return std::any_of(twinShears_.begin(),twinShears_.end(),[&](const TwinShearZone& z) {
+        return z.elapsed < demonTwinShear::meetTime &&
+            std::any_of(z.carried.begin(),z.carried.end(),[&](const TwinShearCarry& target) {
+                return target.enemyId==enemyId;
+            });
+    });
+}
+
 void World::advanceTwinShears(float dt) {
+    using namespace demonTwinShear;
     if (!(dt > 0.f) || twinShears_.empty()) return;
     for (TwinShearZone& shear : twinShears_) {
-        const float age = shear.elapsed;
-        shear.elapsed = std::min(age + dt, demonTwinShear::duration);
+        const float age=shear.elapsed;
+        shear.elapsed=std::min(age+dt,duration);
+        if (age>=meetTime) continue;
         for (Enemy& enemy : enemies_) {
             if (!enemy.alive || enemy.hopping() ||
-                std::find(shear.struck.begin(), shear.struck.end(), enemy.id) != shear.struck.end()) continue;
-            const Vec2 relative = furnaceFoot(enemy) - shear.center;
-            auto crosses = [&](int side) {
-                return demonTwinShear::swept(relative.x, relative.y, shear.span, age,
-                                             shear.elapsed, side, shear.facingLeft);
-            };
-            if (!crosses(-1) && !crosses(1)) continue;
+                std::find(shear.struck.begin(),shear.struck.end(),enemy.id)!=shear.struck.end()) continue;
+            const Vec2 relative=furnaceFoot(enemy)-shear.center;
+            float impact=2.f;
+            int hitSide=0;
+            // Both advancing bands are monotonic. Find the first contact even in a long update.
+            for (int side : {-1,1}) {
+                if(!swept(relative.x,relative.y,shear.span,age,shear.elapsed,side,shear.facingLeft)) continue;
+                float lo=std::max(age,start(side,shear.facingLeft)), hi=std::min(shear.elapsed,meetTime);
+                const float at=(relative.x*static_cast<float>(side))+shear.span*halfWidthRatio;
+                for(int i=0;i<13;++i) {
+                    const float mid=(lo+hi)*.5f;
+                    if(shear.span*(1.f-progress(mid,side,shear.facingLeft))<=at) hi=mid;
+                    else lo=mid;
+                }
+                if(hi<impact) { impact=hi; hitSide=side; }
+            }
+            if (!hitSide) continue;
             shear.struck.push_back(enemy.id);
-            if (damageEnemy(enemy, shear.damage) && shear.playerOrigin)
-                recordAbyssSkillHit(shear.skillIndex, shear.credited);
+            if (!damageEnemy(enemy,shear.damage)) continue;
+            if (shear.playerOrigin) recordAbyssSkillHit(shear.skillIndex,shear.credited);
+            // A second cast can hit once of its own but cannot take over an existing pull.
+            if (enemy.alive && !twinShearCarries(enemy.id)) {
+                enemy.lungeDash=0.f;
+                shear.carried.push_back({enemy.id,hitSide,progress(impact,hitSide,shear.facingLeft),relative});
+            }
         }
     }
-    twinShears_.erase(std::remove_if(twinShears_.begin(), twinShears_.end(),
-        [](const TwinShearZone& shear) { return shear.elapsed >= demonTwinShear::duration; }), twinShears_.end());
+    for(TwinShearZone& shear:twinShears_) {
+        for(const auto& capture:shear.carried) {
+            Enemy* enemy=findEnemy(capture.enemyId);
+            if(!enemy || enemy->hopping()) continue;
+            const float remaining=1.f-progress(shear.elapsed,capture.side,shear.facingLeft);
+            const float release=shear.elapsed>=meetTime ? 0.f :
+                std::clamp(remaining/std::max(.0001f,1.f-capture.contactProgress),0.f,1.f);
+            const Vec2 foot=shear.center+capture.footOffset*release;
+            enemy->pos=bounds_.clampPoint({foot.x,foot.y-enemy->radius},enemy->radius);
+        }
+        if(shear.elapsed>=meetTime) shear.carried.clear();
+    }
+    twinShears_.erase(std::remove_if(twinShears_.begin(),twinShears_.end(),
+        [](const TwinShearZone& shear) { return shear.elapsed>=duration; }),twinShears_.end());
 }
 
 #include "WorldDemonSpire.inl"

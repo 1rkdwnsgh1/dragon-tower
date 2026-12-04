@@ -13,6 +13,7 @@ inline constexpr float stagger = .07f;
 inline constexpr float travel = .62f;
 inline constexpr float meetTime = leadStart + stagger + travel;
 inline constexpr float duration = 1.36f;
+inline constexpr float baseSpan = 198.f;
 inline constexpr float depthRatio = .46f;
 inline constexpr float halfWidthRatio = .06f;
 

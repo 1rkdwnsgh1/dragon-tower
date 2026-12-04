@@ -138,13 +138,13 @@ demon_recall=yes
 ; 검수용 밸런스: 좌우에서 들어오는 차원 단층, 적마다 한 번만 피격
 [skill.8]
 name=쌍문 단층
-desc=대상의 좌우에서 공간 균열이 출발한다. 가운데로 좁혀지는 균열에 닿은 적은 1회 피해를 받는다.
+desc=대상의 좌우에서 공간 균열이 출발한다. 균열에 닿은 적은 한 번 피해를 받고 균열을 따라 중앙으로 끌려간다.
 kind=Zone
 level=14
 cooldown=16
 power=2.6
 range=350
-radius=132
+radius=198
 scale_with_size=yes
 demon_twin_shear=yes
 fx_fps=30

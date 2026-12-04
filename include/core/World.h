@@ -479,6 +479,12 @@ struct BreathCast {
 
 // 2026-11-18: hit_frame= 을 적은 스킬의 진행 상태. 시전부터 타격까지는 제자리에 서서
 // 모션만 재생하고, fx_frame 에 효과를, hit_frame 에 피해를 낸다(SkillDef::usesTimedHit).
+struct TwinShearCarry {
+    int enemyId = -1;
+    int side = 0;
+    float contactProgress = 0.f;
+    Vec2 footOffset{};
+};
 struct TwinShearZone {
     Vec2 center{};
     float span = 0.f;
@@ -490,6 +496,7 @@ struct TwinShearZone {
     int skillIndex = -1;
     bool credited = false;
     bool playerOrigin = false;
+    std::vector<TwinShearCarry> carried;
 };
 
 // A released sky rift lives independently of the caster's recovery animation.
@@ -903,6 +910,7 @@ private:
     void advanceSkyRifts(float dt);
     std::vector<SkyRiftZone> skyRifts_;
     void advanceTwinShears(float dt);
+    bool twinShearCarries(int enemyId) const;
     std::vector<TwinShearZone> twinShears_;
     std::vector<AttackZone> zones_;
     std::vector<EnemyShot> enemyShots_;

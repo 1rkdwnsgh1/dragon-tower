@@ -52,7 +52,7 @@ inline void scenery(Gdiplus::Graphics& g, const TwinShearZone& z, bool preview) 
     const float strength=smooth(leadStart-.015f,.53f,t)*(1.f-smooth(1.08f,1.345f,t));
     if (strength<.004f) return;
     const float x=z.center.x, y=z.center.y, depth=z.span*depthRatio;
-    const float d=z.span/132.f;
+    const float d=z.span/baseSpan;
     if (preview) {
         Pen tiles(color(44.f*strength,143,132,141),1.1f*d);
         for (int row=-2;row<=3;++row) {
@@ -104,7 +104,7 @@ inline void refract(Gdiplus::Graphics& g, SurfaceView dst,
     for (const auto& z:zones) {
         const float t=z.elapsed;
         if (t<leadStart || t>=duration || z.span<=1.f) continue;
-        const float u=z.span/132.f;
+        const float u=z.span/baseSpan;
         const int l=std::clamp(static_cast<int>(std::floor(px(z.center.x-z.span-18.f*u))),0,dst.width);
         const int r=std::clamp(static_cast<int>(std::ceil(px(z.center.x+z.span+18.f*u))),0,dst.width);
         const int y0=std::clamp(static_cast<int>(std::floor(py(z.center.y-104.f*u))),0,dst.height);
@@ -190,7 +190,7 @@ inline void refract(Gdiplus::Graphics& g, SurfaceView dst,
 inline void draw(Gdiplus::Graphics& g, const TwinShearZone& z, const Sprites& sprites, bool front) {
     using namespace Gdiplus;
     using namespace demonTwinShear;
-    const float t=z.elapsed,x=z.center.x,y=z.center.y,d=z.span/132.f,depth=z.span*depthRatio;
+    const float t=z.elapsed,x=z.center.x,y=z.center.y,d=z.span/baseSpan,depth=z.span*depthRatio;
     const float open=smooth(.025f,.23f,t),fade=1.f-smooth(1.07f,duration,t);
     if (!front) {
         const float clarity=open*fade*(1.f-.40f*smooth(.39f,.82f,t));
