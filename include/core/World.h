@@ -733,7 +733,10 @@ public:
     // 몸 반지름은 항상, 스킬 반경은 scale_with_size 를 켠 스킬만 따라 커진다.
     void setSizeScale(float s) { sizeScale_ = s > 0.f ? s : 1.f; }
     // 스킬 판정 반경. scale_with_size 를 켠 스킬만 보기 크기를 따라 커진다.
-    float skillRange(const SkillDef& s) const { return (s.soulfire || s.spectralCleave) ? s.range * sizeScale_ : s.range; }
+    float skillRange(const SkillDef& s) const {
+        return (s.soulfire || s.spectralCleave || (s.demonBackdraft && s.scaleWithSize))
+            ? s.range * sizeScale_ : s.range;
+    }
     float skillRadius(const SkillDef& s) const { return s.scaleWithSize ? s.radius * sizeScale_ : s.radius; }
     std::optional<SoulfireBeam> soulfireBeam(bool includeLanding = false) const;
     float sizeScale() const { return sizeScale_; }

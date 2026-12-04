@@ -7,8 +7,8 @@ inline constexpr int width = 744, height = 164, columns = 5, rows = 10, frames =
 inline constexpr float anchorX = 38.f, anchorY = 78.f;
 // Match the visible sustain core of Steel Furnace Breath at 100%.
 // The same world-size setting now scales both beams proportionally.
-inline constexpr float steelLengthFit = 1.01f;
-inline constexpr float steelCoreWidthFit = 1.95f;
+using backdraft::steelLengthFit;
+using backdraft::steelCoreWidthFit;
 inline constexpr std::array<const char*, 3> layers = {
     "L1-haze", "L2-energy-and-original-branches", "L3-flare-and-runes"
 };

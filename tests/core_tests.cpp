@@ -5864,7 +5864,8 @@ static void testDemonExpansionAbyss(Species demon) {
     world.setupDragon(demon, 15, 0.f, {400.f, 400.f});
     world.setSlots({4, 5, 7, 6});
     world.dragon().basicCd = 999.f;
-    auto& enemy = world.spawnEnemy(defaultMelee(), 1, {613.f, 400.f}, false);
+    // Keep the shared target in range of subsequent skills while checking ledger credit.
+    auto& enemy = world.spawnEnemy(defaultMelee(), 15, {613.f, 400.f}, false);
     enemy.radius = 8.f;
     enemy.stun = 100.f;
     enemy.hp = enemy.maxHp = 10000.f;

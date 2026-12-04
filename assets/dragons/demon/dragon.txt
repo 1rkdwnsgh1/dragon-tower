@@ -98,13 +98,13 @@ fx_fps=30
 
 [skill.5]
 name=지옥 역화
-desc=전방으로 넓은 선홍 압력파를 내뿜어 범위 안 적에게 최대 10번 피해를 준다.
+desc=선홍빛 브레스로 전방과 몸통에 겹친 적을 최대 10번 타격한다. 적 레벨에 따라 이동을 늦추고 약한 적은 밀어낸다.
 kind=Line
 level=11
 cooldown=13
 power=15.6
-range=275
-radius=80
+range=636.3
+radius=99.45
 scale_with_size=yes
 demon_backdraft=yes
 fx_fps=30

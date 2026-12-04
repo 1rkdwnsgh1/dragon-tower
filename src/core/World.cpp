@@ -1175,19 +1175,21 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             }
             if (s.demonBackdraft) {
                 if (d.breath) return false;
+                const float length = skillRange(s);
+                const float radius = skillRadius(s);
                 const auto& pose = sp.anims[static_cast<int>(AnimState::Attack)];
                 const float bodyHeight = cfg::kDragonRadius * 3.f * sizeScale_ * pose.renderScale;
                 bool left = d.facing.x < 0.f;
                 const Enemy* target = nullptr;
                 if (aiChoice) {
-                    target = nearestEnemy(d.pos, s.range + bodyHeight * .45f);
+                    target = nearestEnemy(d.pos, length + radius + bodyHeight * .45f);
                     if (!target) return false;
                     left = target->pos.x < d.pos.x;
                 }
                 const Vec2 mouth = backdraft::mouth(d.pos, left, bodyHeight, cfg::kDragonRadius);
                 if (!aiChoice) {
                     const float sign = left ? -1.f : 1.f;
-                    float best = s.range;
+                    float best = length + radius;
                     for (const auto& candidate : enemies_) {
                         if (!candidate.alive || candidate.hopping() ||
                             (candidate.pos.x - mouth.x) * sign <= 0.f) continue;
@@ -1199,12 +1201,12 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                     target->pos.y + scaledBody(target->radius, sizeScale_) - (d.pos.y + cfg::kDragonRadius) : 0.f;
                 const Vec2 direction = backdraft::direction(left, target ? target->pos - mouth : Vec2{},
                                                            footDelta, sizeScale_);
-                const float radius = skillRadius(s);
                 if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
-                        return enemy.alive && !enemy.hopping() && backdraft::intersects(enemy.pos - mouth,
-                            direction, s.range, radius, scaledBody(enemy.radius, sizeScale_));
+                        return enemy.alive && !enemy.hopping() && backdraft::hits(enemy.pos, d.pos, mouth,
+                            direction, length, radius, scaledBody(enemy.radius, sizeScale_),
+                            cfg::kDragonRadius * .75f * sizeScale_);
                     })) return false;
-                d.breath = BreathCast{i, mouth, direction, 0.f, s.range, radius,
+                d.breath = BreathCast{i, mouth, direction, 0.f, length, radius,
                                       d.attack() * s.power, backdraft::end, false, left, true, 0, {}, {}};
                 d.breath->demonBackdraft = true;
                 d.facing = {left ? -1.f : 1.f, 0.f};
@@ -1767,17 +1769,29 @@ void World::hitLine(Vec2 start, Vec2 end, float radius, float damage, bool deton
     }
 }
 
+static void applySustainedBreathControl(Enemy& enemy, int dragonLevel, Vec2 aim, const RectF& bounds) {
+    if (!enemy.alive || enemyDef(enemy.kind).role == EnemyRole::Boss) return;
+    const int gap = enemy.level - dragonLevel;
+    enemy.breathSlowLeft = BreathCast::tickInterval;
+    enemy.breathMoveFactor = gap <= 0 ? 0.f : std::min(0.75f, 0.30f + 0.05f * gap);
+    if (gap < 0 && !enemy.entering) {
+        const float push = std::min(30.f, 12.f + 3.f * (-gap - 1));
+        enemy.pos = bounds.clampPoint(enemy.pos + aim * push, enemy.radius);
+    }
+}
+
 void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
     if (skill.demonBackdraft) {
-        std::vector<int> targets;
-        for (const Enemy& enemy : enemies_) {
-            if (enemy.alive && !enemy.hopping() && backdraft::intersects(enemy.pos - cast.origin, cast.aim,
-                cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_))) targets.push_back(enemy.id);
-        }
-        // Hitting a splitting enemy can spawn a new one and invalidate vector references.
-        for (int id : targets) {
-            if (Enemy* enemy = findEnemy(id); enemy && damageEnemy(*enemy, cast.damage / backdraft::ticks))
+        const float bodyRadius = cfg::kDragonRadius * .75f * sizeScale_;
+        const float tickDamage = cast.damage / backdraft::ticks;
+        // Damage queues splits for later; each enemy is considered just once per tick.
+        for (Enemy& enemy : enemies_) {
+            if (!enemy.alive || enemy.hopping() || !backdraft::hits(enemy.pos, dragon_.pos, cast.origin,
+                cast.aim, cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_), bodyRadius)) continue;
+            if (damageEnemy(enemy, tickDamage)) {
                 recordAbyssSkillHit(cast.skill, cast.backdraftAbyssCredited);
+                applySustainedBreathControl(enemy, dragon_.level, cast.aim, bounds_);
+            }
         }
         return;
     }
@@ -1793,14 +1807,7 @@ void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
             std::find(cast.curseChecked.begin(), cast.curseChecked.end(), enemy.id) == cast.curseChecked.end();
         if (firstHit) cast.curseChecked.push_back(enemy.id);
         damageEnemy(enemy, cast.damage / BreathCast::sustainedTicks, true, firstHit, cast.molten);
-        if (skill.usesFurnaceBreath() || !enemy.alive || enemyDef(enemy.kind).role == EnemyRole::Boss) continue;
-        const int gap = enemy.level - dragon_.level;
-        enemy.breathSlowLeft = BreathCast::tickInterval;
-        enemy.breathMoveFactor = gap <= 0 ? 0.f : std::min(0.75f, 0.30f + 0.05f * gap);
-        if (gap < 0 && !enemy.entering) {
-            const float push = std::min(30.f, 12.f + 3.f * (-gap - 1));
-            enemy.pos = bounds_.clampPoint(enemy.pos + cast.aim * push, enemy.radius);
-        }
+        if (!skill.usesFurnaceBreath()) applySustainedBreathControl(enemy, dragon_.level, cast.aim, bounds_);
     }
 }
 

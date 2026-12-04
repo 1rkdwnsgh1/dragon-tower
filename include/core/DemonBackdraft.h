@@ -3,6 +3,7 @@
 #include "core/MathUtil.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 // Shared gameplay timeline for sustained breaths, including Revenant Bonestorm.
@@ -35,12 +36,63 @@ inline Vec2 mouth(Vec2 actor, bool left, float bodyHeight, float footOffset) {
     return actor + Vec2{(left ? -1.f : 1.f) * (mouthX / 256.f - .5f) * bodyHeight,
                        footOffset + (mouthY - 240.f) / 256.f * bodyHeight};
 }
-inline float width(float radius, float u) { return radius * (.08f + .92f * std::clamp(u, 0.f, 1.f)); }
+// World-space scale of the approved pressure atlas at 100% character size.
+inline constexpr float steelLengthFit = 1.01f, steelCoreWidthFit = 1.95f;
+inline constexpr float coreEnd = 630.f;
+inline constexpr float coreHalfWidth = 51.f;
+inline constexpr float baseRange = coreEnd * steelLengthFit;
+inline constexpr float baseRadius = coreHalfWidth * steelCoreWidthFit;
+
+struct CoreSection { float x, above, below; };
+// Smoothed scarlet core envelope, sampled from the live sustain atlas, relative to
+// the mouth. Keep it stable across ticks; faint smoke, stray branches and the
+// transparent tip do not extend the damaging area.
+inline constexpr std::array<CoreSection, 9> core{{
+    {  0.f, 33.f, 26.f}, { 45.f, 42.f, 51.f}, {145.f, 38.f, 43.f},
+    {220.f, 25.f, 34.f}, {300.f, 26.f, 39.f}, {400.f, 38.f, 37.f},
+    {540.f, 27.f, 29.f}, {600.f, 20.f, 18.f}, {coreEnd, 6.f, 6.f},
+}};
+inline float width(float radius, float u) {
+    const float x = std::clamp(u, 0.f, 1.f) * coreEnd;
+    for (std::size_t i = 1; i < core.size(); ++i) {
+        const auto a = core[i-1], b = core[i];
+        if (x <= b.x) {
+            const float f = (x-a.x)/(b.x-a.x);
+            return radius / coreHalfWidth * std::max(a.above+(b.above-a.above)*f,
+                                                      a.below+(b.below-a.below)*f);
+        }
+    }
+    return radius * core.back().below / coreHalfWidth;
+}
 inline bool intersects(Vec2 offset, Vec2 aim, float length, float radius, float reach) {
     if (length <= 0.f || radius <= 0.f) return false;
-    const float u = offset.x * aim.x + offset.y * aim.y;
-    const float v = offset.x * -aim.y + offset.y * aim.x;
-    return u >= 0.f && u <= length + reach && std::fabs(v) <= width(radius, u / length) + reach;
+    const Vec2 p{offset.x * aim.x + offset.y * aim.y,
+                 (offset.x * -aim.y + offset.y * aim.x) * (aim.x < 0.f ? -1.f : 1.f)};
+    if (p.x < -reach || p.x > length + reach || std::fabs(p.y) > radius + reach) return false;
+    const float sx = length / coreEnd, sy = radius / coreHalfWidth;
+    for (std::size_t i = 1; i < core.size(); ++i) {
+        const auto a = core[i-1], b = core[i];
+        const float x0 = a.x*sx, x1 = b.x*sx;
+        if (p.x < x0-reach || p.x > x1+reach) continue;
+        const Vec2 top0{x0,-a.above*sy}, top1{x1,-b.above*sy};
+        const Vec2 bottom0{x0,a.below*sy}, bottom1{x1,b.below*sy};
+        if (p.x >= x0 && p.x <= x1) {
+            const float f = (p.x-x0)/(x1-x0);
+            if (p.y >= top0.y+(top1.y-top0.y)*f &&
+                p.y <= bottom0.y+(bottom1.y-bottom0.y)*f) return true;
+        }
+        if (distancePointSegment(p, top0, top1) <= reach ||
+            distancePointSegment(p, bottom0, bottom1) <= reach ||
+            (i == 1 && distancePointSegment(p, top0, bottom0) <= reach) ||
+            (i+1 == core.size() && distancePointSegment(p, top1, bottom1) <= reach)) return true;
+    }
+    return false;
+}
+inline bool hits(Vec2 p, Vec2 actor, Vec2 origin, Vec2 aim,
+                 float length, float radius, float reach, float bodyRadius) {
+    // Capsule covering the torso and neck up to the mouth, not a second damage pass.
+    return intersects(p-origin, aim, length, radius, reach) ||
+           distancePointSegment(p, actor, origin) <= bodyRadius + reach;
 }
 inline int bodyFrame(float t) {
     // Existing approved casting atlas supplies the pose; hold the loaded position, then release into its recovery.
