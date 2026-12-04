@@ -4,6 +4,7 @@
 #include "Sprites.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
+#include "DemonBackdraftAtlas.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -532,6 +533,25 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonBackdraft; })) {
+        using namespace backdraftAtlas;
+        for (const char* layer : layers) {
+            const auto relative = std::string("backdraft_pressure/") + layer + ".png";
+            auto image = loadPng(dir / relative, detachFiles_);
+            if (!image || image->GetWidth() != width * columns || image->GetHeight() != height * rows) {
+                warnings_.push_back(label + "/" + relative + ": invalid Backdraft pressure atlas");
+                continue;
+            }
+            SheetData sheet;
+            sheet.bmp = std::move(image);
+            sheet.frames = frames;
+            sheet.frameW = width;
+            sheet.frameH = height;
+            sheet.columns = columns;
+            sheets_[def.key + "/fx_backdraft_" + layer] = std::move(sheet);
         }
     }
     if (def.demonAura) {

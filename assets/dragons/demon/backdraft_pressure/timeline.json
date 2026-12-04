@@ -1,0 +1,48 @@
+{
+  "fps": 30,
+  "frame_count": 49,
+  "sheet_grid": [
+    5,
+    10
+  ],
+  "cell": [
+    744,
+    164
+  ],
+  "anchor": [
+    38,
+    78
+  ],
+  "preview_dimensions": [
+    680,
+    120
+  ],
+  "layers": [
+    "L1-haze",
+    "L2-energy-and-original-branches",
+    "L3-flare-and-runes"
+  ],
+  "branches": {
+    "count": 7,
+    "source": "Approved pressure breath source; hand traced and darkness keyed",
+    "speed_x_px_s": [
+      940,
+      995,
+      845,
+      1035,
+      960,
+      990,
+      1010
+    ],
+    "period_s": [
+      0.43,
+      0.57,
+      0.65,
+      0.66,
+      0.59,
+      0.68,
+      0.72
+    ]
+  },
+  "usage": "Visual only. 680x120 is the nominal preview, not the damage range."
+}
