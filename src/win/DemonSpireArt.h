@@ -43,7 +43,7 @@ inline void paint(Graphics& g, const Sprites& sprites, const char* asset, Vec2 c
 
 inline void structure(Graphics& g, const demonSpire::Spire& spire, const Sprites& sprites) {
     const float t = spire.age, z = spire.scale;
-    const float live = fade(t, 4.21f, .37f);
+    const float live = fade(t, spire.expiresAt-.37f, .37f);
     const auto place = [&](float x, float y) { return spire.foot + Vec2{x*z, y*z}; };
     const float settle = (t - .22f) / .085f;
     const float jolt = std::exp(-settle * settle);
@@ -91,9 +91,9 @@ inline void foreground(Graphics& g, const demonSpire::Spire& spire, const Sprite
     }
 
     const Vec2 from = spire.nozzle();
-    const float grow = curve((t - demonSpire::fireTime)/.055f);
-    const float charge = curve((t-.48f)/.19f)*fade(t,demonSpire::detonationTime,.085f);
-    if (!spire.resolved && charge > .004f) {
+    const float grow = curve((t - spire.nextFire)/.055f);
+    const float charge = curve((t-(spire.nextFire-.19f))/.19f)*fade(t,spire.nextFire+demonSpire::linkTime,.085f);
+    if (charge > .004f) {
         const Vec2 aim = spire.links.empty() ? Vec2{1.f, 0.f} : spire.links.front().contact - from;
         paint(g, sprites, "aperture", from, (17.f+9.f*(1.f-grow))*z, 18.f*z, charge,
               std::atan2(aim.y,aim.x));
@@ -105,13 +105,13 @@ inline void foreground(Graphics& g, const demonSpire::Spire& spire, const Sprite
         const Vec2 trail = from + delta*grow;
         paint(g, sprites, "laser", (trail+from)*.5f, delta.length()*grow, thickness, .97f, angle);
         if (grow < .85f) continue;
-        const float phase = std::fmod((t-demonSpire::fireTime)*2.4f,1.f);
+        const float phase = std::fmod((t-spire.nextFire)*2.4f,1.f);
         paint(g, sprites, "contact", from+delta*phase, 11.f*z, 4.f*z, .54f*std::sin(pi*phase), angle);
         paint(g, sprites, "contact", link.contact, 15.f*z, 11.f*z, .84f, angle);
         paint(g, sprites, "mark", link.contact - Vec2{0.f, 11.f*z}, 17.f*z, 18.f*z,
-              .85f*curve((t-demonSpire::fireTime)/.17f));
+              .85f*curve((t-spire.nextFire)/.17f));
     }
-    const float age = t - demonSpire::detonationTime;
+    const float age = t - spire.lastImpactAt;
     const float spread = curve(age/.31f);
     const float pulse = fade(age,.065f,.30f);
     for (Vec2 p : spire.impacts) {

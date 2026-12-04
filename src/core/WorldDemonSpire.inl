@@ -32,16 +32,12 @@ bool World::placeDemonSpire(int skillIndex, const SkillDef& skill, bool aiChoice
 void World::advanceDemonSpire(DragonActor& actor, float dt) {
     if (!actor.demonSpire || dt <= 0.f) return;
     auto& spire = *actor.demonSpire;
-    spire.age = std::min(spire.age + dt, demonSpire::lifetime);
+    const float end = spire.age + dt;
+    constexpr float epsilon = 1.e-6f;
     const auto eligible = [&](const Enemy& e) {
         return e.alive && !e.hopping() && distance(spire.foot, e.pos) <= spire.attackRadius;
     };
-    if (!spire.fired && spire.age + 1.e-6f >= demonSpire::fireTime) {
-        spire.fired = true;
-        for (const Enemy& e : enemies_)
-            if (eligible(e)) spire.links.push_back({e.id, e.pos});
-    }
-    if (!spire.links.empty()) {
+    const auto pruneLinks = [&] {
         auto it = std::remove_if(spire.links.begin(), spire.links.end(), [&](demonSpire::Link& link) {
             const Enemy* e = findEnemy(link.target);
             if (!e || !eligible(*e)) return true;
@@ -49,18 +45,33 @@ void World::advanceDemonSpire(DragonActor& actor, float dt) {
             return false;
         });
         spire.links.erase(it, spire.links.end());
-    }
-    if (!spire.resolved && spire.age + 1.e-6f >= demonSpire::detonationTime) {
-        spire.resolved = true;
-        for (const auto& link : spire.links) {
-            // Damage can spawn enemies and reallocate enemies_; resolve each tracked ID afresh.
-            if (Enemy* e = findEnemy(link.target); e && eligible(*e) && damageEnemy(*e, spire.damage)) {
-                spire.impacts.push_back(link.contact);
-                if (spire.playerOwned) recordAbyssSkillHit(spire.skillIndex, spire.passiveCredited);
+    };
+    while (true) {
+        const float at = spire.fired ? spire.nextFire + demonSpire::linkTime : spire.nextFire;
+        if (at > end + epsilon || at > spire.expiresAt + epsilon) break;
+        if (!spire.fired) {
+            spire.fired = true;
+            for (const Enemy& e : enemies_)
+                if (eligible(e)) spire.links.push_back({e.id, e.pos});
+        } else {
+            pruneLinks();
+            spire.impacts.clear();
+            for (const auto& link : spire.links) {
+                // Damage can spawn enemies and reallocate enemies_; resolve IDs afresh.
+                if (Enemy* e = findEnemy(link.target); e && eligible(*e) && damageEnemy(*e,spire.damage)) {
+                    spire.impacts.push_back(link.contact);
+                    spire.expiresAt = std::min(demonSpire::maxLifetime,spire.expiresAt + demonSpire::extensionPerBurst);
+                    if (spire.playerOwned) recordAbyssSkillHit(spire.skillIndex,spire.passiveCredited);
+                }
             }
+            if (!spire.impacts.empty()) spire.lastImpactAt = at;
+            spire.links.clear();
+            spire.fired = false;
+            spire.nextFire = at + demonSpire::rearm;
         }
-        spire.links.clear();
     }
-    if (spire.age >= demonSpire::detonationTime + demonSpire::impactLife) spire.impacts.clear();
-    if (spire.age + 1.e-6f >= demonSpire::lifetime) actor.demonSpire.reset();
+    spire.age = std::min(end,spire.expiresAt);
+    if (spire.age >= spire.lastImpactAt + demonSpire::impactLife) spire.impacts.clear();
+    if (spire.age + epsilon >= spire.expiresAt) { actor.demonSpire.reset(); return; }
+    if (spire.fired) pruneLinks();
 }

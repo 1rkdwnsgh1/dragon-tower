@@ -562,7 +562,7 @@ void PreviewWindow::reset() {
     if (sk->demonRecall) duration_ = captureGateCluster_ ? demonRecall::finish+sk->duration+.3f :
                                                         3.15f+demonRecall::finish+.7f;
     if (sk->demonTwinShear) duration_ = demonTwinShear::duration;
-    if (sk->demonSpire) duration_ = demonSpire::lifetime;
+    if (sk->demonSpire) duration_ = demonSpire::maxLifetime;
     if (sk->demonRedLaw) duration_ = abyss::duration;
     for (const Projectile& projectile : world_.projectiles()) {
         const float impact = sk->fxImpact.empty() ? 0.2f : sk->fxDelay +

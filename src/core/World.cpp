@@ -284,7 +284,11 @@ void World::clearEnemies(bool withPoof) {
     for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
     dragon_.furnaceGate.reset();
-    for (auto& member : party_) member.actor.furnaceGate.reset();
+    dragon_.demonSpire.reset();
+    for (auto& member : party_) {
+        member.actor.furnaceGate.reset();
+        member.actor.demonSpire.reset();
+    }
     clearCarpetBombardment();
     dragon_.overheatSkill = -1;
     dragon_.heatBladeStorm.reset();
@@ -2764,6 +2768,7 @@ void World::damageDragon(float raw) {
         d.recallFlight.reset();
         d.carpetCast.reset();
         d.furnaceGate.reset();
+        d.demonSpire.reset();
         d.flying = false;
         resetSouls();
         d.abyssLedger = {};
