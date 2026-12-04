@@ -605,6 +605,19 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonAbyssLedger; })) {
+        auto image = loadPng(dir / "red_law_v6" / "runestones.png", true);
+        if (image && image->GetWidth() == 64u * abyss::cap && image->GetHeight() == 64u) {
+            SheetData data;
+            data.bmp = std::move(image);
+            data.frameW = data.frameH = 64;
+            data.frames = data.columns = abyss::cap;
+            sheets_[def.key + "/fx_runestones"] = std::move(data);
+        } else {
+            warnings_.push_back(label + "/red_law_v6/runestones.png: rune atlas unavailable");
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
             [](const SkillDef& sk) { return sk.demonRedLaw; })) {
         std::array<std::unique_ptr<Gdiplus::Bitmap>, std::size(redLawArt::pages)> pages;
         for (std::size_t i = 0; i < pages.size(); ++i) {

@@ -3518,6 +3518,7 @@ void World::updateFx(float dt, bool combatEnded) {
             member.actor.demonSpire.reset();
         }
     }
+    dragon_.abyssLedger.ageRunes(dt);
     dragon_.overheatResidual = std::max(0.f, dragon_.overheatResidual - dt);
     if (!dragon_.alive) dragon_.heatBladeStorm.reset();
     if (combatEnded) {

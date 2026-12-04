@@ -5946,6 +5946,26 @@ static void testDemonRecall(Species demon) {
 #include "demon_spire_tests.inl"
 
 static void testDemonAbyss(Species demon) {
+    {
+        abyss::Ledger ledger;
+        std::array<bool, abyss::cap> seen{};
+        for (int i = 0; i < abyss::cap; ++i) {
+            ledger.skill(i);
+            const auto k = static_cast<std::size_t>(i);
+            CHECK(ledger.marks == i+1 && ledger.runeAge[k] == 0.f);
+            ledger.ageRunes(.25f);
+            CHECK(ledger.runeAge[k] == .25f);
+            const auto rune = static_cast<std::size_t>(abyss::runeOrder[k]);
+            CHECK(rune < seen.size() && !seen[rune]);
+            seen[rune] = true;
+            const Vec2 right = abyss::runePin(rune,false), left = abyss::runePin(rune,true);
+            CHECK(left.x == -right.x && left.y == right.y);
+            const auto end = abyss::runeSeats[rune];
+            CHECK(distance(abyss::runeRoute(left,end,0.f,12.f),left) < .0001f);
+            CHECK(distance(abyss::runeRoute(left,end,1.f,12.f),end) < .0001f);
+        }
+        CHECK(ledger.full());
+    }
     CHECK(abyss::inside(236.f, 0.f, 236.f));
     CHECK(abyss::inside(0.f, 236.f * abyss::depth, 236.f));
     CHECK(!abyss::inside(200.f, 90.f, 236.f));

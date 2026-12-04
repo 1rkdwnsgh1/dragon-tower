@@ -506,7 +506,10 @@ void PreviewWindow::reset() {
         world_.addSkillFx(*sk, FxType::Heal, target_, origin, 44.f, 0.5f, def.color);
     } else if (!skillIsPassive(sk->kind)) {
         dragon.anim = AnimState::Idle;
-        if (sk->demonRedLaw) dragon.abyssLedger.marks = abyss::cap;
+        if (sk->demonRedLaw) {
+            dragon.abyssLedger.marks = abyss::cap;
+            dragon.abyssLedger.runeAge.fill(2.f);
+        }
         if (sk->ultimateUsesSouls) dragon.souls = kUltimateSoulCost;
         PlayerInput input{};
         // 궁극기는 장착 칸에 들어가지 않는다 — 게임과 같이 키 5 입력으로 쏜다.
@@ -927,6 +930,13 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
             CheckDlgButton(hwnd_, Flip, direction == 'L' ? BST_CHECKED : BST_UNCHECKED);
             reset();
             seek(time);
+            // Seed chosen mark counts only for the opt-in visual review capture.
+            if (skill() && skill()->demonAbyssLedger && captureGateCluster_) {
+                auto& ledger = world_.dragon().abyssLedger;
+                ledger.marks = std::clamp(static_cast<int>(time / .48f) + 1, 1, abyss::cap);
+                for (int k = 0; k < ledger.marks; ++k)
+                    ledger.runeAge[static_cast<std::size_t>(k)] = std::clamp(time - .48f*k, 0.f, 2.f);
+            }
             // Heat alignment review: for this skill the optional capture angle selects a moving pose.
             if (skill() && (skill()->coreOverheat || skill()->heatBladeStorm || skill()->usesFurnaceBreath()) && aim != 0.f) {
                 auto& actor = world_.dragon();

@@ -52,6 +52,8 @@ inline Gdiplus::RectF draw(Gdiplus::Graphics& g, const DragonActor& d, const Spr
     if (!d.skillCast || !d.skillCast->redLaw) return {};
     const auto& c = *d.skillCast;
     const auto& m = *c.redLaw;
+    // The body-attached stones replace the baked stones during the initial flight.
+    if (c.elapsed + .000001f < abyss::runeHandoff && sprites.fxSheet("demon", "runestones").bmp) return {};
     const auto index = std::clamp(static_cast<int>(c.elapsed * 20.f + .00001f), 0, 87);
     const Cell& frame = fg ? front[index] : rear[index];
     const float xScale = m.radius / (390.f * .60f);

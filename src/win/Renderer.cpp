@@ -1116,6 +1116,52 @@ bool Renderer::drawRecallLayer(Graphics& g, const Sprites& sprites, const char* 
 
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
                           float height, bool preview, bool showBody, bool effects, double effectTime) {
+    const auto drawRunestones = [&](Vec2 pivot, float h, bool left, float opacity, bool front) {
+        if (preview || !effects || !d.alive || d.abyssLedger.marks == 0) return;
+        const auto sheet = sprites.fxSheet("demon", "runestones");
+        if (!sheet.bmp) return;
+        const SkillCast* cast = d.skillCast && d.skillCast->redLaw ? &*d.skillCast : nullptr;
+        if (cast && cast->elapsed + .000001f >= abyss::runeHandoff) return;
+        for (int i = 0; i < std::min(d.abyssLedger.marks, abyss::cap); ++i) {
+            const auto k = static_cast<std::size_t>(i);
+            const auto rune = static_cast<std::size_t>(abyss::runeOrder[k]);
+            if ((rune == 0 || rune == 5) == front) continue; // back and far wing behind the model
+            const float age = d.abyssLedger.runeAge[k];
+            const float birth = cast ? 1.f : std::clamp(age / .26f, 0.f, 1.f);
+            const float tick = static_cast<float>(effectTime >= 0.0 ? effectTime : time);
+            const float bob = .013f * std::sin((cast ? tick - cast->elapsed : tick) * 2.35f + i * 1.19f);
+            const Vec2 local = abyss::runePin(rune, cast ? cast->facingLeft : left);
+            const Vec2 a = pivot + (local * (.68f + .32f*birth) + Vec2{0.f, bob + (1.f-birth)*.07f})*h;
+            Vec2 center = a;
+            float spriteH = h * (.075f + .047f*birth);
+            if (cast) {
+                const auto& mark = *cast->redLaw;
+                const Vec2 b = mark.center + abyss::runeSeats[rune]*mark.radius;
+                const float delay = .011f * static_cast<float>(i%3);
+                const float u = (cast->elapsed-delay)/(abyss::runeHandoff-delay);
+                center = abyss::runeRoute(a,b,u,h*.12f);
+                spriteH += (mark.radius*.051f - spriteH)*std::clamp(u,0.f,1.f);
+                for (int j=3; j>=1; --j) {
+                    if (u <= .05f*j || u >= .99f) continue;
+                    const Vec2 p = abyss::runeRoute(a,b,u-.072f*j,h*.12f);
+                    drawSheetFrame(g,sheet,static_cast<int>(rune),p.x,p.y,spriteH*(1.f-.12f*j),
+                        false,0.f,opacity*.16f*(4-j)*std::sin(std::clamp(u,0.f,1.f)*3.14159265f));
+                    markRegion(RectF(p.x-spriteH*.5f,p.y-spriteH*.5f,spriteH,spriteH),2.f);
+                }
+            }
+            const float burst = cast ? 0.f : std::max(0.f,1.f-age/.32f);
+            const float phase = (d.abyssLedger.runeAge.back() - .14f - .028f*i)/.14f;
+            const float full = !cast && d.abyssLedger.full() ? std::max(0.f,1.f-std::abs(phase))*.78f : 0.f;
+            const float flare = std::max(burst,full);
+            if (flare > .02f && birth > 0.f) {
+                const float rr = spriteH*(.40f + .17f*flare);
+                fillCircle(g,center.x,center.y,rr,Color(static_cast<BYTE>(65.f*flare*birth*opacity),238,39,23));
+            }
+            drawSheetFrame(g,sheet,static_cast<int>(rune),center.x,center.y,spriteH,
+                           false,.17f*flare,opacity*birth);
+            markRegion(RectF(center.x-spriteH*.65f,center.y-spriteH*.65f,spriteH*1.3f,spriteH*1.3f),2.f);
+        }
+    };
     if (!preview && d.alive && d.recallFlight && sprites.fxTrack("demon_recall_entry") &&
         sprites.fxTrack("demon_recall_exit")) {
         const auto& cast = *d.recallFlight;
@@ -1137,10 +1183,14 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         const float scale = demonBlackwind::actorPixelsToWorld * height / (cfg::kDragonRadius * 3.f);
         const Vec2 anchor{x, y + (240.f / 256.f - .5f) * height};
         const float opacity = d.invuln > 0.f ? .55f : 1.f;
+        const float runeH = height * 1.308f;
+        const Vec2 runePivot{x, anchor.y - .4375f*runeH};
+        drawRunestones(runePivot,runeH,cast.facingLeft,opacity,false);
         if (effects) drawBlackwindLayer(g, sprites, 6, frame, anchor, scale, cast.facingLeft);
         if (showBody) drawBlackwindLayer(g, sprites, 8, frame, anchor, scale, cast.facingLeft,
                                          opacity, d.hitFlash > 0.f ? .25f : 0.f);
         if (effects) drawBlackwindLayer(g, sprites, 7, frame, anchor, scale, cast.facingLeft);
+        drawRunestones(runePivot,runeH,cast.facingLeft,opacity,true);
         return;
     }
     const bool soulfire = !preview && d.skillCast && d.skillCast->soulfireCastId;
@@ -1408,6 +1458,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             gateOrbit(g, {x, drawY + drawH * .18f}, drawH * .56f, drawH * .16f,
                       std::clamp(drawH * .13f, 7.f, 22.f), gateFrame, charge, front, alpha);
         };
+        drawRunestones({x,cyAdj},drawH,flip,alpha,false);
         castOrbit(false);
         if (effects && gateCast)
             gateSteam(g, {x - dir * .08f * drawH, drawY + .07f * drawH}, drawH, dir, gateFrame, alpha);
@@ -1425,6 +1476,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         if (effects && gateCast)
             gateCore(g, {x + dir * .12f * drawH, drawY + .18f * drawH}, drawH, dir, gateFrame, alpha);
         castOrbit(true);
+        drawRunestones({x,cyAdj},drawH,flip,alpha,true);
         if (steelMotion && effects && (d.overheatSkill >= 0 || d.overheatResidual > 0.f)) {
             const char* mask = nullptr;
             if (state == AnimState::Idle) mask = idleVentFrame >= 0 ? "overheat_idle_vent" : "overheat_idle";
