@@ -23,7 +23,6 @@ using sustainedBreathTiming::end;
 inline constexpr int fps = 30;
 inline constexpr float mouthX = 237.f, mouthY = 164.f;
 inline constexpr float levelTolerance = 24.f, maxSlope = .62f;
-inline constexpr float streamWidthScale = 1.25f;
 inline Vec2 direction(bool left, Vec2 fromMouth = {}, float footDelta = 0.f, float size = 1.f) {
     const float sign = left ? -1.f : 1.f;
     const float ahead = sign * fromMouth.x;

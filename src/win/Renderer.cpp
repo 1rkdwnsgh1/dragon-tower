@@ -2630,11 +2630,12 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
             sheets[i] = sprites.fxSheet(sp.key, std::string("backdraft_") + layers[i]);
         if (std::all_of(sheets.begin(), sheets.end(), [](const Sheet& s) { return s.bmp != nullptr; })) {
             const Sample sampleFrame = sample(cast.elapsed);
-            // Broaden the painted core across its axis, preserving length and the mouth pivot.
-            constexpr float thickness = backdraft::streamWidthScale;
+            // Match Steel Furnace Breath at the same character size, preserving the mouth pivot.
+            const float length = steelLengthFit * charScale;
+            const float thickness = steelCoreWidthFit * charScale;
             const bool left = cast.aim.x < 0.f;
-            const Vec2 start = cast.origin - cast.aim * anchorX;
-            const Vec2 finish = start + cast.aim * static_cast<float>(width);
+            const Vec2 start = cast.origin - cast.aim * (anchorX*length);
+            const Vec2 finish = start + cast.aim * (static_cast<float>(width)*length);
             const float pad = thickness * std::max(anchorY, static_cast<float>(height) - anchorY);
             markRegion(RectF(std::min(start.x, finish.x) - pad, std::min(start.y, finish.y) - pad,
                              std::fabs(finish.x - start.x) + 2.f * pad,
@@ -2649,8 +2650,8 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
                 for (const Sheet& sheet : sheets) {
                     const FrameCache::Source source{sheet.bmp, width*(frame % columns),
                                                     height*(frame / columns), width, height};
-                    drawFrameDirect(g, source, width*.5f-anchorX, (height*.5f-anchorY)*thickness,
-                                    static_cast<float>(width), thickness*height, false, 0.f, alpha);
+                    drawFrameDirect(g, source, (width*.5f-anchorX)*length, (height*.5f-anchorY)*thickness,
+                                    length*width, thickness*height, false, 0.f, alpha);
                 }
             };
             pastePass(sampleFrame.current, 1.f-sampleFrame.fade);

@@ -799,13 +799,15 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const float extraRoom = std::clamp((scale - 1.f) / 2.f, 0.f, 1.f);
         const SkillDef* sk = enemy ? nullptr : skill();
         const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath());
-        const float camera = sk && sk->demonBackdraft ? .87f / std::max(1.f, scale * .75f) :
+        const bool breathParity = sk && (sk->demonBackdraft || sk->usesFurnaceBreath());
+        const float camera = breathParity ? .48f / std::max(1.f, scale) :
             sk && sk->demonRedLaw ? .80f / std::max(1.f, scale) :
             sk && (sk->demonSkyRift || sk->demonTwinShear) ? .90f / std::max(1.f, scale) :
             sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSpire) ? .94f / std::max(1.f, scale)
             : longBreath ? .48f / std::max(1.f, scale)
             : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
-        canvas.TranslateTransform(width * 0.5f, height * (sk && sk->demonSkyRift ? .72f : longBreath ? 0.5f : 0.65f - 0.10f * extraRoom));
+        canvas.TranslateTransform(width * 0.5f, height * (sk && sk->demonSkyRift ? .72f :
+                                  (longBreath || breathParity) ? .5f : .65f - .10f * extraRoom));
         canvas.ScaleTransform(camera, camera);
         const float breathRoom = sk && sk->demonBackdraft ? (checked(Flip) ? -155.f : 155.f) : 0.f;
         canvas.TranslateTransform(-kWorldWidth * 0.5f - breathRoom, -kFloorY);
