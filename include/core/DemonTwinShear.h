@@ -17,6 +17,12 @@ inline constexpr float baseSpan = 198.f;
 inline constexpr float depthRatio = .46f;
 inline constexpr float halfWidthRatio = .06f;
 
+inline float castRange(float configuredRange,float span) {
+    const float width=2.f*span*(1.f+halfWidthRatio);
+    const float depth=2.f*span*depthRatio;
+    return std::max(configuredRange,std::hypot(width,depth));
+}
+
 inline float ease(float u) {
     u = std::clamp(u, 0.f, 1.f);
     return u * u * (3.f - 2.f * u);

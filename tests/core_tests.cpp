@@ -5734,6 +5734,32 @@ static void testDemonTwinShear(Species demon) {
         w.updateFx(0.f, true);
         CHECK(w.twinShears().empty());
     }
+    for (float size : {1.f,1.5f}) {
+        const Vec2 diagonal{2.f*skill.radius*(1.f+demonTwinShear::halfWidthRatio)*size,
+                            2.f*skill.radius*demonTwinShear::depthRatio*size};
+        const float reach=diagonal.length();
+        CHECK(reach>skill.range*size);
+        for (const bool outside : {false,true}) {
+            World ranged;
+            setup(ranged);
+            ranged.setSizeScale(size);
+            CHECK(std::fabs(ranged.skillRange(skill)-reach)<.01f);
+            const Vec2 target=ranged.dragon().pos+diagonal.normalized()*(reach+(outside?2.f:-2.f));
+            enemy(ranged,target+Vec2{0.f,8.f});
+            ranged.updateCombat(0.f,CombatMode::Direct,activate);
+            CHECK(ranged.twinShears().empty()==outside);
+            if (!outside && !ranged.twinShears().empty()) {
+                CHECK(distance(ranged.twinShears().front().center,target+Vec2{0.f,8.f})<.01f);
+                CHECK(std::fabs(ranged.twinShears().front().span-skill.radius*size)<.01f);
+            }
+        }
+    }
+    World autoRanged;
+    setup(autoRanged);
+    enemy(autoRanged,{500.f+autoRanged.skillRange(skill)-2.f,408.f});
+    autoRanged.updateCombat(0.f,CombatMode::Auto,{});
+    CHECK(autoRanged.twinShears().size()==1);
+
     World full;
     setup(full);
     const int mid = enemy(full, {680.f, 430.f});

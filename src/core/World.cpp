@@ -852,6 +852,13 @@ void World::beginBoneShot(int skillIndex, const Enemy& target, bool basic) {
     }
 }
 
+float World::skillRange(const SkillDef& s) const {
+    if (s.demonTwinShear)
+        return demonTwinShear::castRange(s.range*sizeScale_,skillRadius(s));
+    return (s.soulfire || s.spectralCleave || (s.demonBackdraft && s.scaleWithSize))
+        ? s.range*sizeScale_ : s.range;
+}
+
 void World::setSlots(const std::array<int, kSkillSlots>& s) {
     slots_ = s;
     const SpeciesDef& sp = speciesDef(dragon_.species);
@@ -1318,7 +1325,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 if (sp.key != "demon" || d.held || d.flying || d.dashTime > 0.f ||
                     (d.riftLash && !d.riftLash->hit) || s.range <= 0.f || skillRadius(s) <= 0.f) return false;
                 const Enemy* enemy = nullptr;
-                float nearest = s.range * sizeScale_;
+                float nearest = skillRange(s);
                 for (const Enemy& e : enemies_) {
                     if (!e.alive || e.hopping()) continue;
                     const float dist = distance(e.pos, d.pos);
