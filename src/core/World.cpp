@@ -2023,6 +2023,15 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                 const float damage = bolt.damage * std::pow(damageFalloff, static_cast<float>(bolt.hop)) / beats;
                 if (damageEnemy(*target, damage, false)) {
                     target->riftboltFlash = std::max(target->riftboltFlash, outlineLife - eventAge);
+                    if (target->alive && bolt.beat == 0) {
+                        // Lock continuously from this enemy's first hit through its final outline.
+                        target->riftboltLock = std::max(target->riftboltLock, actionLockLife - eventAge);
+                        target->castTimer = target->castTotal = target->lungeDash = 0.f;
+                        // Unreleased attacks are interrupted; projectiles already in flight are independent.
+                        zones_.erase(std::remove_if(zones_.begin(), zones_.end(), [&](const AttackZone& z) {
+                            return z.ownerId == target->id;
+                        }), zones_.end());
+                    }
                     recordAbyssSkillHit(c.skill, c.abyssCredited);
                 }
             }
@@ -2622,21 +2631,27 @@ bool World::updateEnemy(Enemy& e, float dt) {
     if (!e.alive) return false;
     e.hitFlash = std::max(0.f, e.hitFlash - dt);
     e.riftboltFlash = std::max(0.f, e.riftboltFlash - dt);
+    const float locked = std::min(dt, e.riftboltLock);
+    e.riftboltLock = std::max(0.f, e.riftboltLock - dt);
     const float slowed = std::min(dt, e.breathSlowLeft);
     const float breathReduction = 1.f - e.breathMoveFactor;
     const float contactTime = moltenContact(e).activeTime;
     const float moltenTime = std::min(dt, contactTime > 0.f ? contactTime + kMoltenLinger :
                                       static_cast<float>(e.moltenLinger));
     const float moltenReduction = enemyDef(e.kind).role == EnemyRole::Boss ? kMoltenBossSlow : kMoltenSlow;
-    const float overlap = std::min(slowed, moltenTime);
-    const float moveTime = dt - (slowed - overlap) * breathReduction - (moltenTime - overlap) * moltenReduction -
+    const float slowedWhileFree = std::max(0.f, slowed - locked);
+    const float moltenWhileFree = std::max(0.f, moltenTime - locked);
+    const float overlap = std::min(slowedWhileFree, moltenWhileFree);
+    const float moveTime = dt - locked - (slowedWhileFree - overlap) * breathReduction -
+                           (moltenWhileFree - overlap) * moltenReduction -
                            overlap * std::max(breathReduction, moltenReduction);
     e.breathSlowLeft -= slowed;
     if (e.stun > 0.f) {
         e.stun -= dt;
         return false;
     }
-    if (twinShearCarries(e.id)) return false;
+    if (e.riftboltLock > 0.f || (locked > 0.f && locked >= dt) || twinShearCarries(e.id)) return false;
+    dt -= locked;
     e.attackCd -= dt;
     if (e.castTimer > 0.f) {
         e.castTimer -= dt;
@@ -2714,9 +2729,9 @@ void World::updateEnemies(float dt) {
             float minD = a.radius + b.radius;
             if (len < minD && len > 0.01f) {
                 Vec2 push = d.normalized() * ((minD - len) * 0.5f);
-                if (enemyDef(a.kind).role != EnemyRole::Boss && !twinShearCarries(a.id) &&
+                if (enemyDef(a.kind).role != EnemyRole::Boss && a.riftboltLock <= 0.f && !twinShearCarries(a.id) &&
                     !(a.breathSlowLeft > 0.f && a.breathMoveFactor == 0.f)) a.pos -= push;
-                if (enemyDef(b.kind).role != EnemyRole::Boss && !twinShearCarries(b.id) &&
+                if (enemyDef(b.kind).role != EnemyRole::Boss && b.riftboltLock <= 0.f && !twinShearCarries(b.id) &&
                     !(b.breathSlowLeft > 0.f && b.breathMoveFactor == 0.f)) b.pos += push;
             }
         }
@@ -3594,7 +3609,10 @@ void World::updateFx(float dt, bool combatEnded) {
         dragon_.steelAttack.reset();
         projectiles_.erase(std::remove_if(projectiles_.begin(), projectiles_.end(),
             [](const Projectile& projectile) { return projectile.boneShot.has_value() || projectile.steelBasic.has_value() || projectile.furnace.has_value() || projectile.heatBlade.has_value(); }), projectiles_.end());
-        for (Enemy& enemy : enemies_) enemy.soulfireHit = {};
+        for (Enemy& enemy : enemies_) {
+            enemy.soulfireHit = {};
+            enemy.riftboltLock = enemy.riftboltFlash = 0.f;
+        }
         cancelProcession();
         dots_.erase(std::remove_if(dots_.begin(), dots_.end(), [](const DotZone& z) { return z.soulfireCastId != 0 || z.bloodseal.has_value(); }),
                     dots_.end());
@@ -3607,7 +3625,7 @@ void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
         for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
             const auto& ally = party_[static_cast<size_t>(k)].actor;
-            if (!ally.skillCast || !ally.skillCast->blackwind) continue;
+            if (!ally.skillCast || (!ally.skillCast->blackwind && !ally.skillCast->riftbolt)) continue;
             swapAlly(k);
             advanceSkillCast(dt, true);
             swapAlly(k);

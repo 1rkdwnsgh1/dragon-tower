@@ -11,5 +11,6 @@ inline constexpr float damageFalloff = .78f;
 inline constexpr float linkLife = .18f;
 inline constexpr float outlineLife = .164f;
 constexpr float time(int beat, int hop) { return release + beat * beatInterval + hop * interval; }
+constexpr float actionLockLife = (beats - 1) * beatInterval + outlineLife;
 static_assert(time(beats - 1, maxHits - 1) < duration);
 }  // namespace dt::demonRiftbolt

@@ -5426,6 +5426,55 @@ static void testDemonRiftbolt(Species demon) {
     tick(overlap,.85f);
     CHECK(overlap.enemies().back().hp<survivorHp);
 
+    World lock;
+    setup(lock);
+    add(lock, {700.f, 400.f});
+    add(lock, {770.f, 400.f});
+    add(lock, {1080.f, 400.f});
+    for (auto& enemy : lock.enemiesMutable()) {
+        enemy.stun = 0.f;
+        enemy.attackCd = 99.f;
+    }
+    const Vec2 unaffectedStart = lock.enemies()[2].pos;
+    tap(lock);
+    tick(lock, .11f);
+    const Vec2 firstHit = lock.enemies()[0].pos;
+    const Vec2 secondBeforeHit = lock.enemies()[1].pos;
+    CHECK(lock.enemies()[0].riftboltLock > .87f && lock.enemies()[1].riftboltLock == 0.f);
+    tick(lock, .05f);
+    const Vec2 secondHit = lock.enemies()[1].pos;
+    CHECK(distance(secondBeforeHit, secondHit) > .01f);
+    CHECK(distance(lock.enemies()[0].pos, firstHit) < .001f);
+    tick(lock, .115f);  // Between the first and second pulses: no gap in the lock.
+    CHECK(lock.enemies()[0].riftboltFlash == 0.f && lock.enemies()[0].riftboltLock > 0.f);
+    CHECK(distance(lock.enemies()[0].pos, firstHit) < .001f);
+    CHECK(distance(lock.enemies()[1].pos, secondHit) < .001f);
+    CHECK(lock.enemies()[2].riftboltLock == 0.f && distance(lock.enemies()[2].pos, unaffectedStart) > .01f);
+    tick(lock, .72f);  // .995: target one released, target two is still stunned.
+    CHECK(lock.enemies()[0].riftboltLock == 0.f && distance(lock.enemies()[0].pos, firstHit) > .01f);
+    CHECK(lock.enemies()[1].riftboltLock > 0.f && distance(lock.enemies()[1].pos, secondHit) < .001f);
+    tick(lock, .03f);
+    CHECK(lock.enemies()[1].riftboltLock == 0.f && distance(lock.enemies()[1].pos, secondHit) > .01f);
+
+    World interrupt;
+    setup(interrupt);
+    add(interrupt, {545.f, 400.f});
+    auto& attacker = interrupt.enemiesMutable().front();
+    attacker.stun = 0.f;
+    attacker.attackCd = 0.f;
+    attacker.speed = 0.f;
+    tick(interrupt, .01f);
+    CHECK(!interrupt.zones().empty() && attacker.castTimer > 0.f);
+    tap(interrupt);
+    const float dragonHp = interrupt.dragon().hp;
+    tick(interrupt, .11f);
+    CHECK(attacker.riftboltLock > 0.f && attacker.castTimer == 0.f && interrupt.zones().empty());
+    attacker.attackCd = 0.f;
+    tick(interrupt, .60f);
+    CHECK(attacker.riftboltLock > 0.f && interrupt.zones().empty() && interrupt.dragon().hp == dragonHp);
+    tick(interrupt, .32f);
+    CHECK(attacker.riftboltLock == 0.f && !interrupt.zones().empty());
+
     World tie;
     setup(tie);
     add(tie, {700.f, 400.f});

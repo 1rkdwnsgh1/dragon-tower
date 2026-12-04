@@ -104,6 +104,7 @@ struct Enemy {
     float stun = 0.f;
     float hitFlash = 0.f;
     float riftboltFlash = 0.f;
+    float riftboltLock = 0.f;
     float facing = 1.f;      // 1 오른쪽, -1 왼쪽
     bool alive = true;
     // 화면 밖에서 들어오는 중이면 경계에 가두지 않는다(디펜스 전투의 등장 연출)

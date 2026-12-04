@@ -1638,7 +1638,7 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
     AnimState st = AnimState::Idle;
     if (e.hitFlash > 0.f) st = AnimState::Hit;
     else if (e.castTimer > 0.f) st = AnimState::Attack;
-    else if (e.stun <= 0.f) st = AnimState::Move;
+    else if (e.stun <= 0.f && e.riftboltLock <= 0.f) st = AnimState::Move;
     if (forcedState) st = *forcedState;
     const Sheet sh2 = sprites.sheet("enemy:" + ed.key, st);
     const bool drawnBySheet = sh2.bmp != nullptr;
