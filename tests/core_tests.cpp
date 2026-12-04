@@ -3161,6 +3161,82 @@ static void testFrameStats() {
     CHECK(st.row(FrameStage::Clear).avgMs == 0.0);
 }
 
+static void testSharedBreathRules() {
+    for (const char* key : {"demon", "revenant", "shadow", "steel_dragon"}) {
+        Species species{};
+        CHECK(speciesFromKey(key, species));
+        if (!speciesFromKey(key, species)) continue;
+        const auto& skills = speciesDef(species).skills;
+        const auto it = std::find_if(skills.begin(), skills.end(), [](const SkillDef& s) {
+            return s.demonBackdraft || !s.layeredBreath.empty();
+        });
+        CHECK(it != skills.end());
+        if (it == skills.end()) continue;
+        const int slot = static_cast<int>(it-skills.begin());
+        for (float sign : {-1.f, 1.f}) {
+            const Vec2 center{750.f,420.f};
+            const auto start = [&](World& w) {
+                w.setBounds(kDesk);
+                w.setupDragon(species,15,0.f,center);
+                w.setSlots({slot,-1,-1,-1});
+                w.dragon().basicCd = 100.f;
+                w.dragon().facing = {sign,0.f};
+            };
+            const auto add = [&](World& w, EnemyKind kind, int level, Vec2 p) -> Enemy& {
+                auto& e = w.spawnEnemy(kind,level,p,false);
+                e.radius = 8.f;
+                e.hp = e.maxHp = 10000.f;
+                e.def = 0.f;
+                e.stun = 100.f;
+                return e;
+            };
+            const auto tick = [&](World& w) {
+                PlayerInput fire{};
+                fire.skill[0] = true;
+                w.updateCombat(0.f,CombatMode::Direct,fire);
+                CHECK(w.dragon().breath.has_value());
+                if (it->sustainedBreath || it->demonBackdraft) {
+                    w.updateCombat(BreathCast::impactTime-.001f,CombatMode::Direct,{});
+                    w.updateCombat(.002f,CombatMode::Direct,{});
+                }
+            };
+            {
+                World w;
+                start(w);
+                // Body-only, distant non-overlap and a front target of the same level.
+                add(w,defaultMelee(),15,center + Vec2{-13.f*sign,0.f});
+                add(w,defaultMelee(),15,center + Vec2{-85.f*sign,0.f});
+                add(w,defaultMelee(),15,center + Vec2{205.f*sign,-8.f});
+                tick(w);
+                const float hp = 10000.f - mitigate(w.dragon().attack()*it->power /
+                    (it->sustainedBreath || it->demonBackdraft ? BreathCast::sustainedTicks : 1),0.f);
+                CHECK(std::fabs(w.enemies()[0].hp-hp) < .02f);
+                CHECK(w.enemies()[1].hp == 10000.f);
+                CHECK(std::fabs(w.enemies()[2].hp-hp) < .02f);
+                CHECK(w.enemies()[0].breathMoveFactor == 0.f && w.enemies()[0].breathSlowLeft > 0.f);
+            }
+            for (const auto& [kind, level] : {std::pair{defaultMelee(),14}, std::pair{defaultMelee(),17},
+                                              std::pair{defaultBoss(),14}}) {
+                World w;
+                start(w);
+                const Vec2 at = center + Vec2{190.f*sign,0.f};
+                add(w,kind,level,at);
+                tick(w);
+                const auto& e = w.enemies().front();
+                CHECK(e.hp < 10000.f);
+                const bool pushes = kind != defaultBoss() && level == 14;
+                if (pushes) {
+                    CHECK(w.dragon().breath && distance(e.pos, at + w.dragon().breath->aim*12.f) < .02f);
+                    CHECK((e.pos.x - at.x)*sign > 0.f);
+                } else CHECK(distance(e.pos,at) < .02f);
+                if (kind == defaultBoss()) CHECK(e.breathSlowLeft == 0.f);
+                else CHECK(e.breathSlowLeft > 0.f &&
+                           std::fabs(e.breathMoveFactor - (level == 14 ? 0.f : .4f)) < .001f);
+            }
+        }
+    }
+}
+
 static void testLayeredBreath() {
     const auto spec = parseDragonText(
         "[dragon]\nname=Breath test\n[skill.1]\nkind=Line\nrange=300\nradius=70\npower=2.6\ncooldown=14\n"
@@ -4953,7 +5029,8 @@ static void testSteelFurnaceBreath(Species steel) {
     const SkillDef& skill = speciesDef(steel).skills[3];
     CHECK(skill.usesFurnaceBreath() && skill.sustainedBreath);
     const auto add = [&](Vec2 pos, bool flew) {
-        auto& enemy = w.spawnEnemy(defaultMelee(), 1, pos, flew);
+        // Keep the target stationary to count all ten pulses and separate pool damage.
+        auto& enemy = w.spawnEnemy(defaultMelee(), dragon.level, pos, flew);
         enemy.hp = enemy.maxHp = 1000.f;
         enemy.stun = 100.f;
     };
@@ -6386,6 +6463,13 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && std::string(argv[1]) == "--zone-sprite") {
         testZoneSprite();
+        std::printf("%d passed, %d failed\n", g_passed, g_failed);
+        return g_failed == 0 ? 0 : 1;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--shared-breath") {
+        loadDragonFolders("assets/dragons");
+        loadEnemyFolders("assets/enemies");
+        testSharedBreathRules();
         std::printf("%d passed, %d failed\n", g_passed, g_failed);
         return g_failed == 0 ? 0 : 1;
     }

@@ -2636,12 +2636,11 @@ static void drawLineBlast(Graphics& g, const Fx& f, float fade) {
 static float breathScale(const SpeciesDef& sp, const SkillDef& skill, float range, float charScale) {
     // Keep the visible stream at the configured reach from the mouth, even when
     // the enlarged sprite's muzzle is beyond the center-based hit segment.
-    if (skill.usesUmbralBreath()) return range / (967.f - bonestorm::anchorX);
     // At alpha 128 the firing body silhouette is 175px high and the core is 88px high.
     // Scale both axes from that thickness so the internal shapes keep their proportions.
     const AnimDef& pose = sp.anims[static_cast<int>(AnimState::Attack)];
     const float bodyHeight = cfg::kDragonRadius * 3.f * charScale * pose.renderScale;
-    return bodyHeight * (175.f / 256.f) / 88.f;
+    return breathHit::layeredScale(skill.usesUmbralBreath(), range, bodyHeight);
 }
 
 void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites& sprites, float charScale) {
@@ -2744,10 +2743,7 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
     const float bodyHeight = cfg::kDragonRadius * 3.f * charScale * pose.renderScale;
     const bool left = sp.flipAllowed && (furnace ? dragon.facing.x < 0.f : cast.facingLeft);
     // Mouth landmarks in the right-facing 256px body cells, including the closing frames.
-    static const Vec2 shadowMouth[] = {{232, 112}, {233, 110}, {225, 100}, {229, 100},
-                                      {224, 99}, {239, 104}, {246, 108}, {248, 110},
-                                      {245, 113}, {232, 116}, {230, 117}, {232, 117}};
-    Vec2 anchor = umbral ? shadowMouth[cast.bodyFrame(skill)] : Vec2{243.f, 129.f};
+    Vec2 anchor = umbral ? breathHit::shadowMouth[cast.bodyFrame(skill)] : breathHit::revenantMouth;
     if (furnace) {
         const Sheet sheet = sprites.sheet(sp.key, bodyState);
         int index = animFrame(dragon.animTime, pose.fps, sheet.frames, pose.loop);
@@ -2763,9 +2759,7 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
         anchor = furnaceBreathMouth(bodyState, index, vent);
     }
     const float bodyAspect = furnace ? 1.f : static_cast<float>(body.frameW) / body.frameH;
-    const Vec2 mouth = dragon.pos + Vec2{(left ? -1.f : 1.f) * (anchor.x - 128.f) / 256.f *
-                                            bodyHeight * bodyAspect,
-                                        cfg::kDragonRadius + (anchor.y - 240.f) / 256.f * bodyHeight};
+    const Vec2 mouth = breathHit::mouthPosition(dragon.pos, anchor, left, bodyHeight, cfg::kDragonRadius, bodyAspect);
     const float scale = breathScale(sp, skill, cast.range, charScale);
     if (scale <= 0.f) return;
     const float center = (512.f - bonestorm::anchorX) * scale;

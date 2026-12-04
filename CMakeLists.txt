@@ -66,6 +66,8 @@ if(DRAGON_BUILD_TESTS)
     target_link_libraries(core_tests PRIVATE dragon_core)
     add_test(NAME core_tests COMMAND core_tests "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_test(NAME layered_breath COMMAND core_tests --layered-breath)
+    add_test(NAME shared_breath COMMAND core_tests --shared-breath
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME zone_sprite COMMAND core_tests --zone-sprite)
     add_test(NAME steel_furnace_gate COMMAND core_tests --steel-furnace-gate
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

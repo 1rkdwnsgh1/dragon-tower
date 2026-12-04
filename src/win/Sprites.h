@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "WinCommon.h"
+#include "core/BreathHit.h"
 #include "core/Enemy.h"
 #include "core/Species.h"
 
@@ -53,7 +54,7 @@ inline constexpr int idleCycleFrames = 2 * idleFrames + ventFrames - 1;
 }
 
 namespace bonestorm {
-inline constexpr float anchorX = 64.f;
+inline constexpr float anchorX = breathHit::anchorX;
 inline constexpr float coreTipX = 965.f;
 inline constexpr float reachScale = 1.15f;
 }
