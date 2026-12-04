@@ -801,7 +801,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
     const int width = benchmark ? 1920 : 900;
     const int height = benchmark ? 1080 : 500;
     double renderUs = 0.0;
-    const bool shearCapture=!enemy && skill() && skill()->demonTwinShear;
+    const bool shearCapture=!enemy && skill() && (skill()->demonTwinShear || skill()->demonRedLaw);
     std::vector<uint32_t> pixels(shearCapture?static_cast<size_t>(width)*height:0);
     std::unique_ptr<Bitmap> buffer;
     if(shearCapture) buffer=std::make_unique<Bitmap>(width,height,width*4,PixelFormat32bppPARGB,
@@ -820,7 +820,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath());
         const bool breathParity = sk && (sk->demonBackdraft || sk->usesFurnaceBreath());
         const float camera = breathParity ? .48f / std::max(1.f, scale) :
-            sk && sk->demonRedLaw ? .80f / std::max(1.f, scale) :
+            sk && sk->demonRedLaw ? .63f / std::max(1.f, scale) :
             sk && (sk->demonSkyRift || sk->demonTwinShear) ? .90f / std::max(1.f, scale) :
             sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSpire) ? .94f / std::max(1.f, scale)
             : longBreath ? .48f / std::max(1.f, scale)

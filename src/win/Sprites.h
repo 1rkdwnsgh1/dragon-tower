@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -84,6 +85,7 @@ struct PreparedFxFrame {
     std::unique_ptr<Gdiplus::Bitmap> bitmap;
     int x = 0, y = 0;
     int w = 0, h = 0;
+    std::vector<std::uint32_t> pargb;
 };
 using PreparedFxTrack = std::vector<PreparedFxFrame>;
 

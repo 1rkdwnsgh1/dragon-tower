@@ -10,11 +10,11 @@ namespace dt {
 namespace abyss {
 inline constexpr int cap = 6;
 inline constexpr int basicsPerMark = 3;
-inline constexpr std::array<float, 4> pulseTimes{.90f, 1.35f, 1.80f, 2.25f};
+inline constexpr std::array<float, 10> pulseTimes{.90f, 1.05f, 1.20f, 1.35f, 1.50f, 1.65f, 1.80f, 1.95f, 2.10f, 2.25f};
 inline constexpr float judgment = 3.10f;
 inline constexpr float duration = 4.40f;
 inline constexpr float depth = .260f;
-inline constexpr float pulseDamage = .10f;
+inline constexpr float pulseDamage = .40f / pulseTimes.size();
 inline constexpr float finalDamage = .60f;
 
 // The authored oval is on the ground plane; both hit phases use this footprint.

@@ -1928,7 +1928,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
             markRegion(RectF(at.x-42.f*z, at.y-42.f*z, 84.f*z, 84.f*z));
         spireArt::structure(g, spire, sprites);
     });
-    const Gdiplus::RectF redLawRear = redLawArt::draw(g, w.dragon(), sprites, false);
+    const Gdiplus::RectF redLawRear = redLawArt::draw(g, w.dragon(), sprites, false, ctx.refraction.pixels, ctx.refraction.width, ctx.refraction.height);
     if (!redLawRear.IsEmptyArea()) markRegion(redLawRear);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
@@ -1993,7 +1993,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         const float dh = cfg::kDragonRadius * 3.f * cs;
         const float dcy = d.pos.y + cfg::kDragonRadius - (240.f / 256.f - 0.5f) * dh;
         drawDragon(g, d, sprites, time, d.pos.x, dcy, dh, false, true, true, ctx.effectTime);
-        const Gdiplus::RectF redLawFront = redLawArt::draw(g,d,sprites,true);
+        const Gdiplus::RectF redLawFront = redLawArt::draw(g,d,sprites,true,ctx.refraction.pixels,ctx.refraction.width,ctx.refraction.height);
         if (!redLawFront.IsEmptyArea()) markRegion(redLawFront);
         const float dTop = dcy - dh * 0.5f - (d.carpetCast ? carpet::lift(d.carpetCast->time, cs) : 0.f);
         float bw = 74.f;
@@ -2528,7 +2528,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawRiftLash(g, w, sprites, charScale, false);
         for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, false);
-        redLawArt::draw(g, w.dragon(), sprites, false);
+        redLawArt::draw(g, w.dragon(), sprites, false, refraction.pixels, refraction.width, refraction.height);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire, sprites); });
     std::vector<Enemy> statusTargets;
@@ -2575,7 +2575,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawDragon(g, d, sprites, time, d.pos.x, cy, height, false, body, effects);
     }
     if (effects) {
-        redLawArt::draw(g,d,sprites,true);
+        redLawArt::draw(g,d,sprites,true,refraction.pixels,refraction.width,refraction.height);
         drawSoulfire(g, w, sprites, SoulfirePass::Front);
         drawSoulfireImpact(g, w, sprites);
         drawProjectiles(g, w, sprites, species, charScale);

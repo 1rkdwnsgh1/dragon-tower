@@ -1,6 +1,7 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include <cstdio>
+#include <cstring>
 #include "Sprites.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
@@ -607,7 +608,7 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             [](const SkillDef& sk) { return sk.demonRedLaw; })) {
         std::array<std::unique_ptr<Gdiplus::Bitmap>, std::size(redLawArt::pages)> pages;
         for (std::size_t i = 0; i < pages.size(); ++i) {
-            const auto relative = std::string("red_law_v5/") + redLawArt::pages[i] + ".png";
+            const auto relative = std::string("red_law_v6/") + redLawArt::pages[i] + ".png";
             pages[i] = loadPng(dir / relative, true);
             if (!pages[i]) warnings_.push_back(label + "/" + relative + ": Red Law atlas missing");
         }
@@ -621,6 +622,18 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
                     const Gdiplus::Rect rect(cell.sx,cell.sy,cell.w,cell.h);
                     f.bitmap.reset(page->Clone(rect,PixelFormat32bppPARGB));
                     if (f.bitmap && f.bitmap->GetLastStatus() != Gdiplus::Ok) f.bitmap.reset();
+                    if (f.bitmap) {
+                        Gdiplus::BitmapData lock{};
+                        const Gdiplus::Rect cellRect(0,0,cell.w,cell.h);
+                        if (f.bitmap->LockBits(&cellRect,Gdiplus::ImageLockModeRead,PixelFormat32bppPARGB,&lock)==Gdiplus::Ok) {
+                            f.pargb.resize(static_cast<std::size_t>(cell.w)*cell.h);
+                            for (int y=0;y<cell.h;++y)
+                                std::memcpy(f.pargb.data()+static_cast<std::size_t>(y)*cell.w,
+                                    static_cast<const BYTE*>(lock.Scan0)+static_cast<std::ptrdiff_t>(y)*lock.Stride,
+                                    static_cast<std::size_t>(cell.w)*sizeof(std::uint32_t));
+                            f.bitmap->UnlockBits(&lock);
+                        }
+                    }
                 }
                 track.push_back(std::move(f));
             }
