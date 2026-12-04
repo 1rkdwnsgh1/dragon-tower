@@ -210,6 +210,9 @@ private:
     bool drawBlackwindLayer(Gdiplus::Graphics& g, const Sprites& sprites, int atlas, int frame, Vec2 pivot,
                             float scale, bool flip, float alpha = 1.f, float flash = 0.f);
     void drawBlackwind(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front);
+    bool drawRecallLayer(Gdiplus::Graphics& g, const Sprites& sprites, const char* key,
+                         int frame, Vec2 anchor, Vec2 pivot, float sx, float sy,
+                         bool flip, float alpha, float flash = 0.f, bool dirty = true);
     void drawFx(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp,
                 float charScale, bool inFront);
     // 효과 하나를 fx_<key>.png 시트로 그린다. 시트가 없으면 false — 부르는 쪽이 도형으로 그린다.

@@ -5,6 +5,7 @@
 #include "core/DemonTwinShear.h"
 #include "Platform.h"
 #include "Renderer.h"
+#include "core/DemonRecall.h"
 #include "core/TowerData.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -427,7 +428,7 @@ void PreviewWindow::reset() {
         }
     } else if (sk->demonRecall) {
         auto& marker = world_.spawnEnemy(cleaveTargetKind_, 1,
-            origin + Vec2{direction * 232.f, 50.f}, false);
+            origin + Vec2{direction * (sk->range*captureScale_ + 53.f), 57.f}, false);
         marker.stun = 10000.f;
         marker.hp = marker.maxHp = dragon.attack() * 20.f;
         marker.facing = -direction;
@@ -553,7 +554,9 @@ void PreviewWindow::reset() {
     }
     for (const Fx& effect : world_.fx()) duration_ = std::max(duration_, effect.duration - effect.t);
     for (const DotZone& zone : world_.dots()) duration_ = std::max(duration_, zone.duration);
-    if (sk->demonSkyRift || sk->demonRecall) duration_ = std::max(duration_, sk->duration);
+    if (sk->demonSkyRift) duration_ = std::max(duration_, sk->duration);
+    if (sk->demonRecall) duration_ = captureGateCluster_ ? demonRecall::finish+sk->duration+.3f :
+                                                        3.15f+demonRecall::finish+.7f;
     if (sk->demonTwinShear) duration_ = demonTwinShear::duration;
     if (sk->demonSpire) duration_ = demonSpire::lifetime;
     if (sk->demonRedLaw) duration_ = abyss::duration;
@@ -594,8 +597,8 @@ void PreviewWindow::seek(float time) {
             if (skill() && skill()->demonRecall) {
                 const float stepTime = time - remaining;
                 PlayerInput input;
-                // Native manual input enters the outward gate on reset, then returns at .78s.
-                if (!captureGateCluster_ && stepTime < .78f && stepTime + dt >= .78f) input.skill[0] = true;
+                // Native manual input enters the outward gate on reset, then returns once at 3.15s.
+                if (!captureGateCluster_ && stepTime < 3.15f && stepTime + dt >= 3.15f) input.skill[0] = true;
                 world_.updateFx(dt);
                 world_.updateCombat(dt, CombatMode::Direct, input);
                 continue;

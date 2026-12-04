@@ -4,6 +4,7 @@
 #include "core/DemonSkyRift.h"
 #include "core/DemonTwinShear.h"
 #include "core/DemonRiftLash.h"
+#include "core/DemonRecall.h"
 #include "core/DemonFlight.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -5721,102 +5722,141 @@ static void testDemonTwinShear(Species demon) {
 #include "demon_backdraft_tests.inc"
 
 static void testDemonRecall(Species demon) {
+    using namespace demonRecall;
     const auto& def = speciesDef(demon);
     CHECK(def.skills.size() >= 7);
     if (def.skills.size() < 7) return;
     const auto& skill = def.skills[6];
     CHECK(skill.demonRecall && skill.kind == SkillKind::Dash && skill.unlockLevel == 13);
-    const Vec2 start{520.f, 400.f};
-    auto setup = [&](World& w, Vec2 location = {520.f, 400.f}, int level = 13, float scale = 1.f) {
+    CHECK(skill.range == 316.f && skill.duration == 2.4f);
+    const Vec2 start{520.f,400.f};
+    const auto setup = [&](World& w, Vec2 pos = {520.f,400.f}, int level = 13, float scale = 1.f) {
         w.setBounds(kDesk);
         w.setSizeScale(scale);
-        w.setupDragon(demon, level, 0.f, location);
-        w.setSlots({6, -1, -1, -1});
-        w.dragon().facing = {1.f, 0.f};
+        w.setupDragon(demon,level,0.f,pos);
+        w.setSlots({6,-1,-1,-1});
+        w.dragon().facing = {1,0};
         w.dragon().basicCd = 1000.f;
     };
-    auto tap = [](World& w, Vec2 dir = {}, float dt = 0.f, CombatMode mode = CombatMode::Direct) {
-        PlayerInput in;
-        in.skill[0] = true;
-        in.moveX = dir.x;
-        in.moveY = dir.y;
-        w.updateCombat(dt, mode, in);
+    const auto step = [](World& w, float dt, bool press = false, Vec2 direction = {},
+                         CombatMode mode = CombatMode::Direct) {
+        PlayerInput in{};
+        in.skill[0] = press;
+        in.moveX = direction.x; in.moveY = direction.y;
+        w.updateCombat(dt,mode,in);
     };
-    auto tick = [](World& w, float dt) { w.updateCombat(dt, CombatMode::Direct, {}); };
+    const auto dummy = [](World& w, Vec2 pos) {
+        auto& e=w.spawnEnemy(defaultMelee(),1,pos,false);
+        e.hp=e.maxHp=1000.f; e.stun=1000.f;
+    };
+
     World w;
     setup(w);
-    auto& nearby = w.spawnEnemy(defaultMelee(), 1, {600.f, 460.f}, false);
-    nearby.hp = nearby.maxHp = 1000.f;
-    nearby.stun = 1000.f;
-    tap(w);
-    CHECK(w.dragon().recallAnchor && distance(w.dragon().recallAnchor->origin, start) < .01f);
-    CHECK(distance(w.dragon().pos, {start.x + skill.range, start.y}) < .01f);
-    CHECK(w.dragon().invuln == 0.f && w.dragon().dashTime == 0.f);
-    CHECK(w.enemies().front().hp == 1000.f);
-    CHECK(!w.fx().empty() && w.fx().back().type == FxType::RecallTransit);
-    CHECK(!w.skillReady(6));
-    tap(w, {}, .15f);
-    CHECK(w.dragon().recallAnchor && distance(w.dragon().pos, start) > 100.f);
-    tap(w, {}, .015f);
-    CHECK(!w.dragon().recallAnchor && distance(w.dragon().pos, start) < .01f);
-    CHECK(w.dragon().invuln == 0.f && w.enemies().front().hp == 1000.f);
-    const size_t transits = w.fx().size();
-    tap(w);
-    CHECK(w.fx().size() == transits && !w.skillReady(6));
+    dummy(w,{600.f,480.f});
+    const Vec2 finishPos = start + Vec2{skill.range,0};
+    step(w,0.f,true);
+    CHECK(w.dragon().recallFlight && !w.dragon().recallAnchor &&
+          distance(w.dragon().recallFlight->to,finishPos)<.01f);
+    CHECK(distance(w.dragon().pos,start)<.01f && !w.skillReady(6));
+    step(w,flightStart-.001f,true,{-1,0});
+    CHECK(w.dragon().recallFlight && !w.dragon().recallFlight->flightChecked &&
+          distance(w.dragon().pos,start)<.01f);
+    step(w,.002f);
+    CHECK(w.dragon().recallFlight && w.dragon().recallFlight->flightChecked &&
+          !w.dragon().recallFlight->gateChecked && distance(w.dragon().pos,start)<.01f);
+    step(w,gateArrival-flightStart);
+    CHECK(w.dragon().recallFlight && w.dragon().recallFlight->gateChecked &&
+          !w.dragon().recallFlight->emerged && distance(w.dragon().pos,start)<.01f);
+    step(w,emerge-gateArrival);
+    CHECK(w.dragon().recallFlight && w.dragon().recallFlight->emerged &&
+          distance(w.dragon().pos,finishPos)<.01f && !w.dragon().recallAnchor);
+    CHECK(w.dragon().invuln==0.f && w.dragon().dashTime==0.f && w.enemies().front().hp==1000.f);
+    step(w,finish-emerge);
+    CHECK(!w.dragon().recallFlight && w.dragon().recallAnchor &&
+          distance(w.dragon().recallAnchor->origin,start)<.01f);
+    step(w,armTime-.01f,true);
+    CHECK(!w.dragon().recallFlight && w.dragon().recallAnchor);
+    step(w,.02f,true);
+    CHECK(w.dragon().recallFlight && w.dragon().recallFlight->returning &&
+          !w.dragon().recallAnchor && distance(w.dragon().pos,finishPos)<.01f);
+    const float remaining=w.dragon().skillCd[6];
+    step(w,finish+.02f);
+    CHECK(!w.dragon().recallFlight && !w.dragon().recallAnchor &&
+          distance(w.dragon().pos,start)<.01f && w.dragon().skillCd[6]<remaining);
+    CHECK(w.enemies().front().hp==1000.f && w.dragon().invuln==0.f);
 
     World vertical;
-    setup(vertical, start, 13, 1.5f);
-    tap(vertical, {0.f, -1.f});
-    CHECK(distance(vertical.dragon().pos, {start.x, start.y - skill.range * 1.5f}) < .01f);
-    const Vec2 elsewhere = vertical.dragon().pos;
-    tick(vertical, skill.duration + .01f);
-    tap(vertical);
-    CHECK(!vertical.dragon().recallAnchor && distance(vertical.dragon().pos, elsewhere) < .01f);
+    setup(vertical,{520.f,650.f},13,1.5f);
+    step(vertical,0.f,true,{0,-1});
+    step(vertical,finish+.001f);
+    const Vec2 there = {520.f,650.f-skill.range*1.5f};
+    CHECK(distance(vertical.dragon().pos,there)<.01f && vertical.dragon().recallAnchor);
+    step(vertical,skill.duration+.01f,true);
+    CHECK(!vertical.dragon().recallAnchor && !vertical.dragon().recallFlight &&
+          distance(vertical.dragon().pos,there)<.01f);
 
     World edge;
-    setup(edge, {cfg::kDragonRadius, start.y});
-    tap(edge, {-1.f, 0.f});
-    CHECK(!edge.dragon().recallAnchor && edge.skillReady(6));
-    CHECK(distance(edge.dragon().pos, {cfg::kDragonRadius, start.y}) < .01f);
-
+    setup(edge,{cfg::kDragonRadius,start.y});
+    step(edge,0.f,true,{-1,0});
+    CHECK(!edge.dragon().recallFlight && edge.skillReady(6));
     World locked;
-    setup(locked, start, 12);
-    tap(locked);
-    CHECK(!locked.dragon().recallAnchor && distance(locked.dragon().pos, start) < .01f);
+    setup(locked,start,12);
+    step(locked,0.f,true);
+    CHECK(!locked.dragon().recallFlight && distance(locked.dragon().pos,start)<.01f);
 
     World blocked;
     setup(blocked);
-    auto& body = blocked.spawnEnemy(defaultMelee(), 1, {start.x + skill.range, start.y}, false);
-    body.hp = body.maxHp = 1000.f;
-    body.stun = 1000.f;
-    tap(blocked);
-    CHECK(blocked.dragon().recallAnchor && blocked.dragon().pos.x < start.x + skill.range);
-    CHECK(blocked.enemies().front().hp == 1000.f);
-    blocked.updateFx(0.f, true);
-    CHECK(!blocked.dragon().recallAnchor);
-    const Vec2 afterEnd = blocked.dragon().pos;
-    tap(blocked);
-    CHECK(distance(blocked.dragon().pos, afterEnd) < .01f);
+    dummy(blocked,finishPos);
+    step(blocked,0.f,true);
+    step(blocked,finish+.01f);
+    CHECK(blocked.dragon().recallAnchor && blocked.dragon().pos.x < finishPos.x &&
+          distance(blocked.dragon().pos,start)>100.f);
+    CHECK(blocked.enemies().front().hp==1000.f);
+    dummy(blocked,start);
+    step(blocked,armTime+.01f,true);
+    CHECK(!blocked.dragon().recallFlight && blocked.dragon().recallAnchor);
 
-    World manualSkill;
+    World late, duringGate, ended, grabbed;
+    for (World* test : {&late,&duringGate,&ended,&grabbed}) {
+        setup(*test);
+        step(*test,0.f,true);
+        step(*test,flightStart+.01f);
+        CHECK(test->dragon().recallFlight && test->dragon().recallFlight->flightChecked);
+    }
+    dummy(late,finishPos);
+    step(late,gateArrival-flightStart);
+    CHECK(!late.dragon().recallFlight && distance(late.dragon().pos,start)<.01f);
+    step(duringGate,gateArrival-flightStart);
+    CHECK(duringGate.dragon().recallFlight && duringGate.dragon().recallFlight->gateChecked);
+    dummy(duringGate,finishPos);
+    step(duringGate,emerge-gateArrival);
+    CHECK(!duringGate.dragon().recallFlight && distance(duringGate.dragon().pos,start)<.01f);
+    ended.updateFx(0.f,true);
+    CHECK(!ended.dragon().recallFlight && !ended.dragon().recallAnchor);
+    grabbed.dragon().held=true;
+    step(grabbed,0.f);
+    CHECK(!grabbed.dragon().recallFlight && distance(grabbed.dragon().pos,start)<.01f);
+
+    World manualSkill, autoFight;
     setup(manualSkill);
-    manualSkill.spawnEnemy(defaultMelee(), 1, {760.f, 570.f}, false).stun = 1000.f;
-    tap(manualSkill, {-1.f, 0.f}, 0.f, CombatMode::SkillManual);
-    CHECK(manualSkill.dragon().recallAnchor && manualSkill.dragon().pos.x < start.x);
-    tap(manualSkill, {}, .18f, CombatMode::SkillManual);
-    CHECK(!manualSkill.dragon().recallAnchor && distance(manualSkill.dragon().pos, start) < .01f);
+    dummy(manualSkill,{760.f,570.f});
+    step(manualSkill,0.f,true,{-1,0},CombatMode::SkillManual);
+    step(manualSkill,finish+.01f,false,{},CombatMode::SkillManual);
+    CHECK(manualSkill.dragon().recallAnchor && manualSkill.dragon().pos.x<start.x);
+    step(manualSkill,armTime+.01f,true,{},CombatMode::SkillManual);
+    step(manualSkill,finish+.01f,false,{},CombatMode::SkillManual);
+    CHECK(!manualSkill.dragon().recallAnchor && distance(manualSkill.dragon().pos,start)<.01f);
 
-    World autoFight;
     setup(autoFight);
-    auto& threat = autoFight.spawnEnemy(defaultMelee(), 1, {start.x + 60.f, start.y}, false);
-    threat.hp = threat.maxHp = 1000.f;
-    threat.stun = 1000.f;
-    autoFight.updateCombat(0.f, CombatMode::Auto, {});
+    dummy(autoFight,start+Vec2{60,0});
+    step(autoFight,0.f,false,{},CombatMode::Auto);
+    CHECK(autoFight.dragon().recallFlight && !autoFight.dragon().recallFlight->manual);
+    step(autoFight,finish+.01f,false,{},CombatMode::Auto);
     CHECK(autoFight.dragon().recallAnchor && !autoFight.dragon().recallAnchor->manual &&
-          autoFight.dragon().pos.x < start.x);
-    const Vec2 retreat = autoFight.dragon().pos;
-    tap(autoFight, {}, .18f);
-    CHECK(autoFight.dragon().recallAnchor && distance(autoFight.dragon().pos, retreat) < .01f);
+          autoFight.dragon().pos.x<start.x);
+    const Vec2 retreat=autoFight.dragon().pos;
+    step(autoFight,armTime+.02f,true);
+    CHECK(!autoFight.dragon().recallFlight && distance(autoFight.dragon().pos,retreat)<.01f);
 }
 
 #include "demon_spire_tests.inl"
@@ -5968,10 +6008,11 @@ static void testDemonExpansionAbyss(Species demon) {
     wait(36);
     CHECK(world.dragon().abyssLedger.marks == 3 && world.dragon().abyssLedger.lastSkill == 7);
     use(3, -1.f);
-    wait(8);
+    wait(static_cast<int>(std::ceil((demonRecall::finish+demonRecall::armTime)/.04f))+2);
     CHECK(world.dragon().recallAnchor.has_value());
     use(3);
-    CHECK(!world.dragon().recallAnchor && world.dragon().abyssLedger.marks == 3);
+    wait(static_cast<int>(std::ceil(demonRecall::finish/.04f))+1);
+    CHECK(!world.dragon().recallFlight && !world.dragon().recallAnchor && world.dragon().abyssLedger.marks == 3);
 }
 
 static void testDemonDragon() {

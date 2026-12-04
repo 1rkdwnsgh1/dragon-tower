@@ -6,6 +6,7 @@
 #include "DemonBackdraftArt.h"
 #include "DemonBackdraftAtlas.h"
 #include "core/DemonRecall.h"
+#include "DemonRecallArt.h"
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
@@ -1084,8 +1085,51 @@ void Renderer::drawSoulfireBodyVfx(Graphics& g, const DragonActor& d, const Spri
     g.Restore(state);
 }
 
+namespace {
+struct RecallDrawRoute { Vec2 origin, landing; float sx, sy; };
+RecallDrawRoute recallDrawRoute(const DemonRecallFlight& cast) {
+    const float sign = cast.facingLeft ? -1.f : 1.f;
+    const float scale = recallArt::artToWorld * cast.scale;
+    const float length = distance(cast.from,cast.to);
+    const float offset = std::min(recallArt::bodyPivotOffset * scale, length * .27f);
+    return {cast.from + Vec2{sign*offset,cfg::kDragonRadius},
+            cast.to + Vec2{-sign*offset,cfg::kDragonRadius},
+            offset / recallArt::bodyPivotOffset, scale};
+}
+}
+
+bool Renderer::drawRecallLayer(Graphics& g, const Sprites& sprites, const char* key, int frame, Vec2 anchor,
+                               Vec2 pivot, float sx, float sy, bool flip, float alpha, float flash, bool dirty) {
+    const auto* track = sprites.fxTrack(std::string("demon_recall_")+key);
+    if (!track || frame < 0 || static_cast<size_t>(frame) >= track->size()) return false;
+    const auto& tile = (*track)[frame];
+    if (!tile.bitmap || alpha < .005f) return true;
+    const float x = anchor.x + (tile.x+tile.w*.5f-pivot.x)*sx*(flip?-1.f:1.f);
+    const float y = anchor.y + (tile.y+tile.h*.5f-pivot.y)*sy;
+    const float w = tile.w*sx, h = tile.h*sy;
+    const RectF rect(x-w*.5f,y-h*.5f,w,h);
+    if (!g.IsVisible(rect)) return true;
+    if (dirty) markRegion(rect, 4.f);
+    drawFrameDirect(g,{tile.bitmap.get(),0,0,tile.w,tile.h},x,y,w,h,flip,flash,alpha);
+    return true;
+}
+
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
                           float height, bool preview, bool showBody, bool effects, double effectTime) {
+    if (!preview && d.alive && d.recallFlight && sprites.fxTrack("demon_recall_entry") &&
+        sprites.fxTrack("demon_recall_exit")) {
+        const auto& cast = *d.recallFlight;
+        const auto route = recallDrawRoute(cast);
+        const auto& atlas = cast.emerged ? recallArt::exit : recallArt::entry;
+        if (showBody && (cast.emerged || cast.elapsed < demonRecall::flightStart)) {
+            const float t = cast.emerged ? cast.elapsed-demonRecall::emerge : cast.elapsed;
+            drawRecallLayer(g,sprites,atlas.key,recallArt::frame(atlas,t),
+                            cast.emerged ? route.landing : route.origin,{atlas.pivotX,atlas.pivotY},
+                            route.sx,route.sy,cast.facingLeft,d.invuln > 0.f ? .55f : 1.f,
+                            d.hitFlash > 0.f ? .25f : 0.f);
+        }
+        return;
+    }
     if (!preview && d.alive && d.skillCast && d.skillCast->blackwind &&
         sprites.fxSheet("demon", "blackwind_body").bmp) {
         const auto& cast = *d.skillCast;
@@ -3073,16 +3117,51 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
     // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
     if (!inFront) {
         const auto drawAnchor = [&](const DragonActor& caster) {
-            if (!caster.alive || !caster.recallAnchor || !caster.recallAnchor->manual) return;
+            if (!caster.alive) return;
+            using namespace recallArt;
+            const auto gate = [&](const Atlas& a, Vec2 pos, float local, float scale, float opacity, bool loop) {
+                if (opacity <= .005f) return;
+                if (!drawRecallLayer(g,sprites,a.key,frame(a,local,loop),pos,{a.pivotX,a.pivotY},scale,scale,false,opacity))
+                    drawRecallGate(g,pos-Vec2{0.f,85.f*scale},170.f*scale,.86f,opacity,local*3.3f,true);
+            };
+            if (caster.recallFlight) {
+                const auto& cast = *caster.recallFlight;
+                const auto route = recallDrawRoute(cast);
+                const float t = cast.elapsed;
+                const float originFade = 1.f - std::clamp((t-demonRecall::flightStart)/.28f,0.f,1.f);
+                gate(portal,route.origin,t,route.sy,originFade,false);
+                if (cast.manual && !cast.returning) {
+                    const float grow = std::clamp((t-demonRecall::flightStart-.15f)/.36f,0.f,1.f);
+                    gate(mark,cast.from+Vec2{0.f,cfg::kDragonRadius},t,route.sy,grow*.82f,true);
+                }
+                const float age = t-demonRecall::flightStart;
+                const Vec2 delta = route.landing-route.origin;
+                if (age >= 0.f && age < float(wind.frames)/demonRecall::artFps && delta.length() > 1.f) {
+                    const float pad = 230.f*route.sy;
+                    markRegion(RectF(std::min(route.origin.x,route.landing.x)-pad,
+                        std::min(route.origin.y,route.landing.y)-pad,std::fabs(delta.x)+2.f*pad,
+                        std::fabs(delta.y)+2.f*pad),4.f);
+                    const auto state = g.Save();
+                    g.TranslateTransform(route.origin.x,route.origin.y);
+                    g.RotateTransform(std::atan2(delta.y,delta.x)*57.2957795f);
+                    if (delta.x < 0.f) g.ScaleTransform(1.f,-1.f);
+                    drawRecallLayer(g,sprites,wind.key,frame(wind,age),{}, {wind.pivotX,wind.pivotY},
+                                    delta.length()/windReferenceDistance,route.sy,false,1.f,0.f,false);
+                    g.Restore(state);
+                }
+                if (cast.gateChecked) {
+                    const float close = 1.f-std::clamp((t-demonRecall::emerge-.25f)/.24f,0.f,1.f);
+                    gate(portal,route.landing,t-demonRecall::gateArrival,route.sy,close,false);
+                }
+            }
+            if (!caster.recallAnchor || !caster.recallAnchor->manual) return;
             const auto& portal = *caster.recallAnchor;
             const float progress = std::clamp(portal.elapsed / portal.duration, 0.f, 1.f);
-            const float grow = std::clamp((portal.elapsed - .13f) * 8.f, 0.f, 1.f);
+            const float grow = 1.f;
             const float shrink = std::clamp((portal.duration - portal.elapsed) * 3.f, 0.f, 1.f);
             if (grow <= 0.f || shrink <= 0.f) return;
-            const float height = 65.f * portal.scale;
-            drawRecallGate(g, portal.origin - Vec2{0.f, height * .12f}, height,
-                           grow * shrink * .55f, grow * shrink * (.85f - .27f * progress),
-                           portal.elapsed * 3.3f, portal.elapsed >= demonRecall::armTime);
+            gate(mark,portal.origin+Vec2{0.f,cfg::kDragonRadius},portal.elapsed,artToWorld*portal.scale,
+                 grow*shrink*(.85f-.27f*progress),true);
         };
         drawAnchor(w.dragon());
         for (const auto& member : w.party()) drawAnchor(member.actor);
@@ -3387,7 +3466,8 @@ void Renderer::drawSkillBox(Graphics& g, const Sprites& sprites, const SpeciesDe
              0xFF8A8FA0, 1, true);
     }
     // 패시브는 대기시간이 없다. 액티브만 남은 시간을 덮어 그린다.
-    const bool canRecall = d.recallAnchor && d.recallAnchor->skill == skillIndex && d.recallAnchor->manual;
+    const bool canRecall = d.recallAnchor && d.recallAnchor->skill == skillIndex && d.recallAnchor->manual &&
+                           d.recallAnchor->elapsed >= demonRecall::armTime;
     if (canRecall) {
         const float remain = (d.recallAnchor->duration - d.recallAnchor->elapsed) / d.recallAnchor->duration;
         fillRound(g, RectF(b.X + 3.f, b.Y + b.Height - 5.f, (b.Width - 6.f) * remain, 3.f),

@@ -275,7 +275,11 @@ Vec2 World::randomEdgePoint(float margin) {
 
 void World::clearEnemies(bool withPoof) {
     dragon_.recallAnchor.reset();
-    for (auto& member : party_) member.actor.recallAnchor.reset();
+    dragon_.recallFlight.reset();
+    for (auto& member : party_) {
+        member.actor.recallAnchor.reset();
+        member.actor.recallFlight.reset();
+    }
     dragon_.riftLash.reset();
     for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
@@ -914,7 +918,7 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
 
 bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
     DragonActor& d = dragon_;
-    if (d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
+    if (d.recallFlight || d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
     if (d.skillCast || d.procession) return false;  // 2026-11-18: 타격 프레임 스킬이 끝날 때까지 다른 스킬을 막는다
     const SpeciesDef& sp = speciesDef(d.species);
@@ -965,12 +969,14 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             (d.riftLash && !d.riftLash->hit) || s.ultimate) return false;
         const Vec2 start = d.pos;
         Vec2 landing;
-        if (d.recallAnchor) {
+        const bool returning = d.recallAnchor.has_value();
+        if (returning) {
             const auto& anchor = *d.recallAnchor;
             if (aiChoice || !anchor.manual || anchor.skill != i ||
                 anchor.elapsed + 1e-6f < demonRecall::armTime || anchor.elapsed >= anchor.duration)
                 return false;
             landing = bounds_.clampPoint(anchor.origin, cfg::kDragonRadius);
+            if (!recallLandingClear(landing) || distance(start, landing) < 2.f) return false;
             d.recallAnchor.reset();
         } else {
             if (d.skillCd[static_cast<size_t>(i)] > 0.f || s.range <= 0.f ||
@@ -983,38 +989,20 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             }
             if (dir.length() < .01f) dir = d.facing;
             if (dir.length() < .01f) dir = {1.f, 0.f};
-            dir = dir.normalized();
-            const float range = s.range * (s.scaleWithSize ? sizeScale_ : 1.f);
-            const float minimum = demonRecall::minimumTravel * sizeScale_;
-            bool viable = false;
-            // Shrink travel rather than land directly inside a solid enemy body.
-            // No attack invulnerability is granted on either route.
-            for (float fraction : {1.f, .8f, .6f, .4f, .2f}) {
-                const Vec2 probe = bounds_.clampPoint(start + dir * (range * fraction), cfg::kDragonRadius);
-                if (distance(start, probe) < minimum) break;
-                const bool occupied = std::any_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
-                    return enemy.alive && !enemy.hopping() && distance(enemy.pos, probe) <
-                        scaledBody(enemy.radius, sizeScale_) + cfg::kDragonRadius;
-                });
-                if (!occupied) {
-                    landing = probe;
-                    viable = true;
-                    break;
-                }
-            }
-            if (!viable) return false;
-            d.recallAnchor = DemonRecallAnchor{i, start, 0.f, s.duration, sizeScale_, !aiChoice};
+            const auto spot = recallLanding(start, start + dir.normalized() *
+                                           (s.range * (s.scaleWithSize ? sizeScale_ : 1.f)));
+            if (!spot) return false;
+            landing = *spot;
             d.skillCd[static_cast<size_t>(i)] = s.cooldown;
         }
-        d.pos = landing;
+
+        const bool left = std::fabs(landing.x - start.x) > .01f ? landing.x < start.x : d.facing.x < 0.f;
+        d.recallFlight = DemonRecallFlight{i, start, landing, 0.f, sizeScale_, left, returning, !aiChoice};
         d.moving = false;
-        if (std::fabs(landing.x - start.x) > .01f)
-            d.facing = {landing.x < start.x ? -1.f : 1.f, 0.f};
+        d.facing = {left ? -1.f : 1.f, 0.f};
         d.skillMotion = -1;
         d.animTime = 0.f;
-        setDragonAnim(AnimState::Attack, demonRecall::armTime);
-        const float portalHeight = 88.f * sizeScale_;
-        addFx(FxType::RecallTransit, start, landing, portalHeight, demonRecall::transitLife, 0xFFD4291D);
+        setDragonAnim(AnimState::Idle, 0.f);
         return true;
     }
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return false;
@@ -2751,6 +2739,8 @@ void World::damageDragon(float raw) {
     if (d.hp <= 0.f) {
         d.hp = 0.f;
         d.alive = false;
+        d.recallAnchor.reset();
+        d.recallFlight.reset();
         d.carpetCast.reset();
         d.furnaceGate.reset();
         d.flying = false;
@@ -2927,6 +2917,59 @@ void World::advanceBoneShot(Projectile& shot, BoneShotFlight& flight, float dt) 
     shot.alive = step < limit;
 }
 
+bool World::recallLandingClear(Vec2 pos) const {
+    return std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
+        return enemy.alive && !enemy.hopping() && distance(enemy.pos, pos) <
+            scaledBody(enemy.radius, sizeScale_) + cfg::kDragonRadius;
+    });
+}
+
+std::optional<Vec2> World::recallLanding(Vec2 from, Vec2 to) const {
+    for (float fraction : {1.f, .8f, .6f, .4f, .2f}) {
+        const Vec2 point = bounds_.clampPoint(from + (to - from) * fraction, cfg::kDragonRadius);
+        if (distance(point, from) < demonRecall::minimumTravel * sizeScale_) break;
+        if (recallLandingClear(point)) return point;
+    }
+    return std::nullopt;
+}
+
+void World::advanceRecall(float dt) {
+    using namespace demonRecall;
+    auto& d = dragon_;
+    if (!d.recallFlight) return;
+    if (!d.alive || d.held) { d.recallFlight.reset(); return; }
+    auto& route = *d.recallFlight;
+    route.elapsed += std::max(0.f, dt);
+    d.moving = false;
+    constexpr float eps = .00001f;
+    if (!route.flightChecked && route.elapsed + eps >= flightStart) {
+        route.flightChecked = true;
+        // Once the visible wind launches, keep its destination fixed. If occupied later,
+        // cancel safely at the source rather than silently moving the destination portal.
+        const auto target = route.returning
+            ? (recallLandingClear(route.to) ? std::optional<Vec2>(route.to) : std::nullopt)
+            : recallLanding(route.from, route.to);
+        if (!target) { d.recallFlight.reset(); return; }
+        route.to = *target;
+    }
+    if (!route.gateChecked && route.elapsed + eps >= gateArrival) {
+        if (!recallLandingClear(route.to)) { d.recallFlight.reset(); return; }
+        route.gateChecked = true;
+    }
+    if (!route.emerged && route.elapsed + eps >= emerge) {
+        if (!recallLandingClear(route.to)) { d.recallFlight.reset(); return; }
+        route.emerged = true;
+        d.pos = route.to;
+    }
+    if (route.elapsed + eps >= finish) {
+        const auto& skill = speciesDef(d.species).skills[static_cast<size_t>(route.skill)];
+        if (!route.returning)
+            d.recallAnchor = DemonRecallAnchor{route.skill, route.from, 0.f, skill.duration, route.scale, route.manual};
+        d.recallFlight.reset();
+        setDragonAnim(AnimState::Idle, 0.f);
+    }
+}
+
 void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool ultimateInput) {
     DragonActor& d = dragon_;
     // 전투 중에는 자동 행동(날기)을 쓰지 않는다. 적이 없어 wander가 돌면 그 안에서 다시 켜진다.
@@ -2949,6 +2992,12 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     d.furyTime = std::max(0.f, d.furyTime - dt);
     d.guardTime = std::max(0.f, d.guardTime - dt);
     d.swiftTime = std::max(0.f, d.swiftTime - dt);
+
+    if (d.recallFlight) {
+        if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
+        advanceRecall(dt);
+        return;
+    }
 
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.procession)
         cancelProcession();
@@ -3022,7 +3071,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
                 castSkill(i, false, Vec2{in.moveX, in.moveY});
             }
         }
-        if (!d.procession) basicAttack(dt);
+        if (!d.procession && !d.recallFlight) basicAttack(dt);
     }
     if (d.riftLash && d.riftLash->hit && d.riftLash->casterPose &&
         (d.moving || d.dashTime > 0.f || d.breath || d.skillCast || d.skillMotion >= 0)) {
@@ -3384,7 +3433,11 @@ void World::updateFx(float dt, bool combatEnded) {
         skyRifts_.clear();
         twinShears_.clear();
         dragon_.recallAnchor.reset();
-        for (auto& member : party_) member.actor.recallAnchor.reset();
+        dragon_.recallFlight.reset();
+        for (auto& member : party_) {
+            member.actor.recallAnchor.reset();
+            member.actor.recallFlight.reset();
+        }
         advanceRiftLash(dt, true);
         for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
             if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;

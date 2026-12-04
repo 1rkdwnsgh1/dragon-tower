@@ -360,6 +360,19 @@ struct DemonRecallAnchor {
     bool manual = true;
 };
 
+struct DemonRecallFlight {
+    int skill = -1;
+    Vec2 from, to;
+    float elapsed = 0.f;
+    float scale = 1.f;
+    bool facingLeft = false;
+    bool returning = false;
+    bool manual = true;
+    bool flightChecked = false;
+    bool gateChecked = false;
+    bool emerged = false;
+};
+
 enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink, RecallTransit };
 
 // v1.6: 효과는 발동 → 지속 → 잔류 세 단계를 지난다.
@@ -599,6 +612,7 @@ struct DragonActor {
     int skillMotion = -1;
     std::optional<BreathCast> breath;
     std::optional<DemonRecallAnchor> recallAnchor;
+    std::optional<DemonRecallFlight> recallFlight;
     std::optional<SkillCast> skillCast;  // 2026-11-18: 타격 프레임 스킬 진행 중
     float dodgeCd = 0.f;
     float dashTime = 0.f;
@@ -754,9 +768,9 @@ public:
     float moltenStatusRemaining(const Enemy& enemy) const;
     // 화면에 아직 움직이는 효과·글자가 남아 있는가(조용할 때 그리기를 줄이는 판단에 쓴다)
     bool hasActiveFx() const {
-        if (!fx_.empty() || !texts_.empty() || dragon_.riftLash) return true;
+        if (!fx_.empty() || !texts_.empty() || dragon_.riftLash || dragon_.recallFlight || dragon_.recallAnchor) return true;
         for (const auto& member : party_)
-            if (member.actor.riftLash) return true;
+            if (member.actor.riftLash || member.actor.recallFlight || member.actor.recallAnchor) return true;
         return false;
     }
     std::vector<Enemy>& enemiesMutable() { return enemies_; }
@@ -830,6 +844,9 @@ private:
     void hitLine(Vec2 start, Vec2 end, float radius, float damage, bool detonatesCurse = false,
                  const MoltenCastRef& molten = {});
     void hitBreathTick(BreathCast& cast, const SkillDef& skill);
+    bool recallLandingClear(Vec2 pos) const;
+    std::optional<Vec2> recallLanding(Vec2 from, Vec2 to) const;
+    void advanceRecall(float dt);
     void advanceBreath(float dt, bool combatEnded = false);
     // 2026-11-18: 타격 프레임 스킬. 타격 전에 끊기면 쿨타임의 일부를 돌려준다.
     void advanceProcession(float dt);

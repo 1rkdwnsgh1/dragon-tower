@@ -5,6 +5,7 @@
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "DemonBackdraftAtlas.h"
+#include "DemonRecallArt.h"
 #include "DemonSpireArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -598,6 +599,30 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonRecall; })) {
+        for (const auto& a : recallArt::atlases) {
+            const auto relative = std::string("recall_v6/") + a.key + ".png";
+            auto image = loadPng(dir / relative, detachFiles_);
+            const int rows = (a.frames+a.cols-1)/a.cols;
+            if (!image || image->GetWidth() != a.w*a.cols || image->GetHeight() != a.h*rows) {
+                warnings_.push_back(label + "/" + relative + ": invalid Recall atlas");
+                continue;
+            }
+            PreparedFxTrack track;
+            track.reserve(a.frames);
+            const Sheet sheet{image.get(), a.frames, a.w, a.h, a.cols};
+            for (int i = 0; i < a.frames; ++i) {
+                const FxPass pass{sheet,i,0,0};
+                auto prepared = prepareFxFrame(a.w,a.h,&pass,1);
+                if (!prepared) break;
+                track.push_back(std::move(*prepared));
+            }
+            if (track.size() == static_cast<size_t>(a.frames))
+                preparedFx_.emplace(std::string("demon_recall_")+a.key,std::move(track));
+            else warnings_.push_back(label + "/" + relative + ": could not prepare Recall frames");
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),

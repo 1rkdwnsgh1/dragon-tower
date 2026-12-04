@@ -125,12 +125,12 @@ fx_fps=30
 ; Playtest timing: Lv.13, 158 travel, 2.4s return, 15s cooldown.
 [skill.7]
 name=역위의 계약
-desc=입력 방향으로 짧게 공간을 건너고 차원문을 남긴다. 문이 닫히기 전에 같은 키를 다시 누르면 출발점으로 한 번 돌아온다.
+desc=차원문으로 낮게 날아들어 입력 방향으로 이동한다. 도착 뒤 같은 키를 다시 누르면 남겨둔 차원문으로 한 번 돌아온다.
 kind=Dash
 level=13
 cooldown=15
 power=0
-range=158
+range=316
 duration=2.4
 scale_with_size=yes
 demon_recall=yes
