@@ -1810,6 +1810,11 @@ void Renderer::drawMoltenBadge(Graphics& g, float x, float y, float remaining) {
 
 void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, const RenderContext& ctx) {
     const World& w = game.world();
+    if (!w.twinShears().empty()) {
+        if (!game.inTowerFlow())
+            for (const auto& shear:w.twinShears()) twinShearArt::scenery(g,shear,false);
+        twinShearArt::refract(g,ctx.refraction,w.twinShears());
+    }
     float time = ctx.time;
     const SpeciesDef& dragonSp = speciesDef(w.dragon().species);
     uint32_t spColor = dragonSp.color;
@@ -1908,7 +1913,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
     for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
-    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
+    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, false);
     spireArt::each(w, [&](const auto& spire) {
         const auto p = spire.foot;
         const float z = spire.scale;
@@ -1939,7 +1944,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
     }
     for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
-    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
+    for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, true);
     spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });
     redLawArt::draw(g, w.dragon(), true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
@@ -2498,10 +2503,15 @@ void Renderer::drawCleaveImpacts(Graphics& g, const World& w, const Sprites& spr
 
 void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& sprites,
                                     float time, bool body, bool effects, float charScale, bool cleaveTarget,
-                                    bool statusReview, bool abyssPreview) {
+                                    bool statusReview, bool abyssPreview,
+                                    twinShearArt::SurfaceView refraction) {
     frameCache_.beginFrame(sprites.generation());
     const DragonActor& d = w.dragon();
     const SpeciesDef& species = speciesDef(d.species);
+    if (effects && !w.twinShears().empty()) {
+        for (const auto& shear:w.twinShears()) twinShearArt::scenery(g,shear,refraction.pixels!=nullptr);
+        twinShearArt::refract(g,refraction,w.twinShears());
+    }
     if (effects) {
         drawDotZones(g, w, sprites, time);
         drawSoulfire(g, w, sprites, SoulfirePass::Ground);
@@ -2515,7 +2525,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawBlackwind(g, w, sprites, charScale, false);
         drawRiftLash(g, w, sprites, charScale, false);
         for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
-        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
+        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, false);
         redLawArt::draw(g, w.dragon(), false);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire, sprites); });
@@ -2550,7 +2560,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
         drawRiftLash(g, w, sprites, charScale, true);
         for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
-        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
+        for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, true);
         redLawArt::draw(g, w.dragon(), true);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });

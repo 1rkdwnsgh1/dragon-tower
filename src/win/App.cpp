@@ -553,6 +553,7 @@ void App::render() {
         const auto now = std::chrono::steady_clock::now();
         static const auto effectOrigin = now;
         ctx.effectTime = std::chrono::duration<double>(now - effectOrigin).count();
+        ctx.refraction = {static_cast<uint32_t*>(overlaySurf_.bits),overlaySurf_.w,overlaySurf_.h};
         ctx.mouseX = mouseX_;
         ctx.mouseY = mouseY_;
         ctx.scale = scale_;

@@ -5649,6 +5649,21 @@ static void testDemonSkyRift(Species demon) {
 }
 
 static void testDemonTwinShear(Species demon) {
+    for (const bool left : {false,true}) for (int side : {-1,1}) {
+        float prev=0.f;
+        for(int i=0;i<=150;++i) {
+            const float t=1.5f*i/150.f, p=demonTwinShear::progress(t,side,left);
+            CHECK(p>=prev-.0001f && p<=1.0001f && p>=-.0001f);
+            CHECK(std::fabs(demonTwinShear::offset(t,132.f,side,left)+
+                            demonTwinShear::offset(t,132.f,-side,!left))<.001f);
+            prev=p;
+        }
+        CHECK(demonTwinShear::offset(demonTwinShear::meetTime+.001f,132.f,side,left)==0.f);
+        CHECK(!demonTwinShear::swept(0.f,0.f,132.f,demonTwinShear::meetTime+.015f,1.31f,side,left));
+        const float t=.70f, at=demonTwinShear::offset(t,132.f,side,left);
+        CHECK(demonTwinShear::swept(at,0.f,132.f,t-.01f,t+.01f,side,left));
+    }
+
     const auto& skills = speciesDef(demon).skills;
     CHECK(skills.size() > demonTwinShear::slot);
     if (skills.size() <= demonTwinShear::slot) return;

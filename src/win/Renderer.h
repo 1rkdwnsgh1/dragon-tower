@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "FrameCache.h"
+#include "DemonTwinShearArt.h"
 #include "Sprites.h"
 #include "WinCommon.h"
 #include "core/FrameStats.h"
@@ -85,6 +86,7 @@ struct RenderContext {
     // 1 이 아니면 논리 좌표와 실제 픽셀 수가 다르다.
     float scale = 1.f;
     double effectTime = -1.0;  // 실제 경과 시간. 캡처에서는 지정 시각을 사용한다.
+    twinShearArt::SurfaceView refraction{};
 };
 
 // 한 프레임에 그린 것들의 위치. 어디서 클릭을 받을지(나머지는 통과)와
@@ -109,7 +111,8 @@ public:
     // 제작 도구용. 게임과 같은 본체, 투사체, 효과를 HUD 없이 그린다.
     void drawAnimationPreview(Gdiplus::Graphics& g, const World& world, const Sprites& sprites,
                               float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false,
-                              bool statusReview = false, bool abyssPreview = false);
+                              bool statusReview = false, bool abyssPreview = false,
+                              twinShearArt::SurfaceView refraction = {});
     void drawEnemyPreview(Gdiplus::Graphics& g, const Enemy& enemy, const Sprites& sprites,
                           AnimState state, float time, float charScale);
 

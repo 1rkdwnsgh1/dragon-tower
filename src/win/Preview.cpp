@@ -799,7 +799,13 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
     const int width = benchmark ? 1920 : 900;
     const int height = benchmark ? 1080 : 500;
     double renderUs = 0.0;
-    Bitmap bitmap(width, height, PixelFormat32bppPARGB);
+    const bool shearCapture=!enemy && skill() && skill()->demonTwinShear;
+    std::vector<uint32_t> pixels(shearCapture?static_cast<size_t>(width)*height:0);
+    std::unique_ptr<Bitmap> buffer;
+    if(shearCapture) buffer=std::make_unique<Bitmap>(width,height,width*4,PixelFormat32bppPARGB,
+        reinterpret_cast<BYTE*>(pixels.data()));
+    else buffer=std::make_unique<Bitmap>(width,height,PixelFormat32bppPARGB);
+    auto& bitmap=*buffer;
     {
         Graphics canvas(&bitmap);
         canvas.Clear(light ? Color(229, 232, 237) : Color(26, 30, 39));
@@ -828,7 +834,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
                 sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
-            sk && sk->demonAbyssLedger);
+            sk && sk->demonAbyssLedger,{shearCapture?pixels.data():nullptr,width,height});
         if (benchmark) {
             canvas.Flush(FlushIntentionSync);
             renderUs = std::chrono::duration<double, std::micro>(Clock::now()-started).count();

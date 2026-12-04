@@ -6,6 +6,7 @@
 #include "DemonAura.h"
 #include "DemonBackdraftAtlas.h"
 #include "DemonRecallArt.h"
+#include "DemonTwinShearArt.h"
 #include "DemonSpireArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
@@ -599,6 +600,30 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(),def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonTwinShear; })) {
+        for (const auto& a : twinShearArt::atlases) {
+            const auto relative=std::string("twin_shear_v3/")+a.key+".png";
+            auto image=loadPng(dir/relative,detachFiles_);
+            const int rows=(a.frames+a.columns-1)/a.columns;
+            if (!image || image->GetWidth()!=a.w*a.columns || image->GetHeight()!=a.h*rows) {
+                warnings_.push_back(label+"/"+relative+": invalid Twin Shear atlas");
+                continue;
+            }
+            PreparedFxTrack track;
+            track.reserve(a.frames);
+            const Sheet sheet{image.get(),a.frames,a.w,a.h,a.columns};
+            for(int i=0;i<a.frames;++i) {
+                const FxPass pass{sheet,i,0,0};
+                auto frame=prepareFxFrame(a.w,a.h,&pass,1);
+                if(!frame) break;
+                track.push_back(std::move(*frame));
+            }
+            if(track.size()==static_cast<size_t>(a.frames))
+                preparedFx_.emplace(std::string("demon_twin_shear_")+a.key,std::move(track));
+            else warnings_.push_back(label+"/"+relative+": could not prepare Twin Shear frames");
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
