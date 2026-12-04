@@ -1119,6 +1119,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 cast.lockTime = demonRiftbolt::duration;
                 cast.riftbolt = RiftboltCast{target->id, d.pos + Vec2{cast.aim.x * 27.f * sizeScale_, -18.f * sizeScale_},
                     skillRadius(s), d.attack() * s.power};
+                cast.riftbolt->source = cast.riftbolt->from;
                 d.facing = cast.aim;
                 d.moving = false;
                 d.animTime = 0.f;
@@ -1979,18 +1980,26 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             return;
         }
         auto& bolt = *c.riftbolt;
-        while (!bolt.stopped && bolt.count < demonRiftbolt::maxHits &&
-               c.elapsed + epsilon >= c.hitTime + bolt.count * demonRiftbolt::interval) {
+        using namespace demonRiftbolt;
+        while (!bolt.stopped && bolt.beat < beats &&
+               c.elapsed + epsilon >= time(bolt.beat, bolt.hop)) {
+            const float eventAge = std::max(0.f, c.elapsed - time(bolt.beat, bolt.hop));
             Enemy* target = nullptr;
-            if (bolt.count == 0) {
-                target = findEnemy(bolt.firstId);
+            if (bolt.beat != 0) {
+                target = findEnemy(bolt.hitIds[bolt.hop]);
                 if (target && (!target->alive || target->hopping())) target = nullptr;
+            } else if (bolt.hop == 0) {
+                target = findEnemy(bolt.firstId);
+                if (!target || !target->alive || target->hopping()) {
+                    bolt.stopped = true;  // Do not jump to a different opening target.
+                    break;
+                }
             } else {
                 float nearest = bolt.jumpRange * bolt.jumpRange;
                 for (Enemy& e : enemies_) {
                     if (!e.alive || e.hopping() ||
-                        std::find(bolt.hitIds.begin(), bolt.hitIds.begin() + bolt.count, e.id) != bolt.hitIds.begin() + bolt.count)
-                        continue;
+                        std::find(bolt.hitIds.begin(), bolt.hitIds.begin() + bolt.count, e.id) !=
+                            bolt.hitIds.begin() + bolt.count) continue;
                     const Vec2 delta = e.pos - bolt.from;
                     const float len2 = delta.x * delta.x + delta.y * delta.y;
                     if (len2 < nearest || (len2 == nearest && (!target || e.id < target->id))) {
@@ -1999,18 +2008,31 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                     }
                 }
             }
-            if (!target) {
-                bolt.stopped = true;
-                break;
+
+            if (target) {
+                if (bolt.beat == 0) bolt.hitIds[bolt.count++] = target->id;
+                const float width = (bolt.hop == 0 ? 7.f : 5.f) * sizeScale_;
+                if (eventAge < linkLife) {
+                    addFx(FxType::RiftboltLink, bolt.from, target->pos, width, linkLife, 0xFFEF2A20);
+                    auto& link = fx_.back();
+                    link.t = eventAge;
+                    link.scale = static_cast<float>(bolt.hop);
+                }
+                bolt.from = target->pos;
+                c.hitDone = true;
+                const float damage = bolt.damage * std::pow(damageFalloff, static_cast<float>(bolt.hop)) / beats;
+                if (damageEnemy(*target, damage, false)) {
+                    target->riftboltFlash = std::max(target->riftboltFlash, outlineLife - eventAge);
+                    recordAbyssSkillHit(c.skill, c.abyssCredited);
+                }
             }
-            const Vec2 contact = target->pos;
-            const float width = (bolt.count == 0 ? 8.f : 6.f) * sizeScale_;
-            addFx(FxType::RiftboltLink, bolt.from, contact, width, demonRiftbolt::linkLife, 0xFFEF2A20);
-            bolt.from = contact;
-            bolt.hitIds[static_cast<size_t>(bolt.count++)] = target->id;
-            c.hitDone = true;
-            if (damageEnemy(*target, bolt.damage, false)) recordAbyssSkillHit(c.skill, c.abyssCredited);
-            bolt.damage *= demonRiftbolt::damageFalloff;
+            ++bolt.hop;
+            if ((bolt.beat == 0 && (!target || bolt.hop == maxHits)) ||
+                (bolt.beat > 0 && bolt.hop >= bolt.count)) {
+                ++bolt.beat;
+                bolt.hop = 0;
+                bolt.from = bolt.source;
+            }
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
@@ -2599,6 +2621,7 @@ bool World::updateEnemy(Enemy& e, float dt) {
     }
     if (!e.alive) return false;
     e.hitFlash = std::max(0.f, e.hitFlash - dt);
+    e.riftboltFlash = std::max(0.f, e.riftboltFlash - dt);
     const float slowed = std::min(dt, e.breathSlowLeft);
     const float breathReduction = 1.f - e.breathMoveFactor;
     const float contactTime = moltenContact(e).activeTime;
@@ -2774,7 +2797,7 @@ void World::damageDragon(float raw) {
         d.abyssLedger = {};
         if (d.skillCast && d.skillCast->redLaw) cancelSkillCast(0.f);
         d.breath.reset();
-        if (d.skillCast && (d.skillCast->soulfireCastId || d.skillCast->blackwind)) advanceSkillCast(0.f, true);
+        if (d.skillCast && (d.skillCast->soulfireCastId || d.skillCast->blackwind || d.skillCast->riftbolt)) advanceSkillCast(0.f, true);
         events_.push_back({WorldEventType::DragonDied, EnemyKind{}, 0, 0, swappedAlly_});
         addFx(FxType::Death, d.pos, d.pos, 90.f, 0.9f, speciesDef(d.species).color);
     }

@@ -281,6 +281,15 @@ void Sprites::loadPreviewDragon(const std::filesystem::path& dir, const SpeciesD
         if (std::filesystem::exists(targetDir))
             loadSheetsFor(targetDir, target->anims, "enemy:" + target->key, target->key);
     }
+    if (std::any_of(def.skills.begin(),def.skills.end(),[](const SkillDef& sk){ return sk.demonRiftbolt; })) {
+        for (const char* key : {"goblin","ogre","lich","slime"}) {
+            EnemyKind kind{};
+            if (!enemyFromKey(key,kind) || (target && target->key==key)) continue;
+            const auto& enemy=enemyDef(kind);
+            const auto art=dir.parent_path().parent_path()/"enemies"/(enemy.artFrom.empty()?enemy.key:enemy.artFrom);
+            if (std::filesystem::exists(art)) loadSheetsFor(art,enemy.anims,"enemy:"+enemy.key,enemy.key);
+        }
+    }
     detachFiles_ = false;
 }
 

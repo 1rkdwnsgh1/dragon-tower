@@ -1,6 +1,7 @@
 // 전투 시뮬레이션. 바탕화면 사냥과 탑이 같은 규칙(체력·피해·스킬)을 쓴다.
 #pragma once
 #include "core/DemonAbyss.h"
+#include "core/DemonRiftbolt.h"
 
 #include <array>
 #include <cstdint>
@@ -102,6 +103,7 @@ struct Enemy {
     float castTimer = 0.f;   // 공격 예고 중에는 멈춰 선다
     float stun = 0.f;
     float hitFlash = 0.f;
+    float riftboltFlash = 0.f;
     float facing = 1.f;      // 1 오른쪽, -1 왼쪽
     bool alive = true;
     // 화면 밖에서 들어오는 중이면 경계에 가두지 않는다(디펜스 전투의 등장 연출)
@@ -534,9 +536,11 @@ struct RiftboltCast {
     Vec2 from;
     float jumpRange = 0.f;
     float damage = 0.f;
-    int count = 0;
-    std::array<int, 4> hitIds{};
+    int count = 0;  // Ordered list acquired on the first surge.
+    std::array<int, demonRiftbolt::maxHits> hitIds{};
     bool stopped = false;
+    int beat = 0, hop = 0;
+    Vec2 source;
 };
 
 struct SkillCast {

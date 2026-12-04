@@ -1,10 +1,15 @@
 #pragma once
 
 namespace dt::demonRiftbolt {
-inline constexpr float release = .32f;
-inline constexpr float interval = .105f;
-inline constexpr float duration = .78f;
-inline constexpr int maxHits = 4;
+inline constexpr float release = .10f;
+inline constexpr float interval = .029f;
+inline constexpr float beatInterval = .18f;
+inline constexpr float duration = 1.f;
+inline constexpr int maxHits = 6;
+inline constexpr int beats = 5;
 inline constexpr float damageFalloff = .78f;
-inline constexpr float linkLife = .23f;
+inline constexpr float linkLife = .18f;
+inline constexpr float outlineLife = .164f;
+constexpr float time(int beat, int hop) { return release + beat * beatInterval + hop * interval; }
+static_assert(time(beats - 1, maxHits - 1) < duration);
 }  // namespace dt::demonRiftbolt

@@ -5379,35 +5379,52 @@ static void testDemonRiftbolt(Species demon) {
     const auto tick = [](World& w, float dt) { w.updateCombat(dt, CombatMode::Direct, {}); };
     World w;
     setup(w);
-    const int first = add(w, {700.f, 400.f});
-    const int second = add(w, {795.f, 400.f});
-    const int third = add(w, {890.f, 400.f});
-    const int fourth = add(w, {985.f, 400.f});
-    const int fifth = add(w, {1080.f, 400.f});
+    using namespace demonRiftbolt;
+    std::array<int,maxHits+1> ids{};
+    for(int i=0;i<=maxHits;++i) ids[i]=add(w,{700.f+95.f*i,400.f});
     auto at = [&](int id) -> Enemy& {
-        return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(), [&](const Enemy& e) { return e.id == id; });
+        return *std::find_if(w.enemiesMutable().begin(), w.enemiesMutable().end(),
+                            [&](const Enemy& e) { return e.id == id; });
     };
     tap(w);
     CHECK(w.dragon().skillCast && w.dragon().skillCast->riftbolt);
     if (!w.dragon().skillCast || !w.dragon().skillCast->riftbolt) return;
-    CHECK(w.dragon().skillCast->riftbolt->firstId == first);
-    at(first).pos.y += 20.f;
-    tick(w, .319f);
-    CHECK(at(first).hp == 1000.f && !w.dragon().skillCast->hitDone);
+    CHECK(w.dragon().skillCast->riftbolt->firstId == ids[0]);
+    at(ids[0]).pos.y += 20.f;
+    tick(w,release-.001f);
+    CHECK(at(ids[0]).hp == 1000.f && !w.dragon().skillCast->hitDone);
     const float raw = w.dragon().attack() * skill.power;
-    tick(w, .0011f);
-    CHECK(std::fabs(at(first).hp - (1000.f - mitigate(raw, 0.f))) < .01f && at(second).hp == 1000.f);
+    tick(w,.0011f);
+    CHECK(std::fabs(at(ids[0]).hp-(1000.f-mitigate(raw/beats,0.f)))<.01f);
+    CHECK(at(ids[1]).hp==1000.f && at(ids[0]).riftboltFlash>.15f && at(ids[1]).riftboltFlash==0.f);
     CHECK(std::any_of(w.fx().begin(), w.fx().end(), [&](const Fx& f) {
-        return f.type == FxType::RiftboltLink && distance(f.b, at(first).pos) < .01f;
+        return f.type == FxType::RiftboltLink && distance(f.b,at(ids[0]).pos) < .01f;
     }));
-    tick(w, .105f);
-    CHECK(std::fabs(at(second).hp - (1000.f - mitigate(raw * demonRiftbolt::damageFalloff, 0.f))) < .01f);
-    tick(w, .21f);
-    CHECK(at(third).hp < 1000.f && at(fourth).hp < 1000.f && at(fifth).hp == 1000.f);
-    CHECK(w.dragon().skillCast && w.dragon().skillCast->riftbolt &&
-        (w.dragon().skillCast->riftbolt->hitIds == std::array<int, 4>{first, second, third, fourth}));
-    tick(w, .20f);
+    tick(w,.15f);
+    const auto& cast=w.dragon().skillCast;
+    CHECK(cast && cast->riftbolt && cast->riftbolt->count==maxHits &&
+          std::equal(cast->riftbolt->hitIds.begin(),cast->riftbolt->hitIds.end(),ids.begin()));
+    CHECK(at(ids[maxHits]).hp==1000.f && at(ids[5]).hp<1000.f);
+    tick(w,.5198f); // .7699s: first four beats completed.
+    CHECK(std::fabs(at(ids[0]).hp-(1000.f-mitigate(raw*4.f/beats,0.f)))<.01f);
+    tick(w,.231f);
     CHECK(!w.dragon().skillCast && !w.skillReady(2));
+    for(int i=0;i<maxHits;++i)
+        CHECK(std::fabs(at(ids[i]).hp-(1000.f-mitigate(raw*std::pow(damageFalloff,float(i)),0.f)))<.01f);
+    CHECK(at(ids[maxHits]).hp==1000.f);
+
+    World overlap;
+    setup(overlap);
+    add(overlap,{700.f,400.f});
+    add(overlap,{700.f,400.f});
+    tap(overlap);
+    tick(overlap,.15f);
+    CHECK(std::all_of(overlap.enemies().begin(),overlap.enemies().end(),
+                      [](const Enemy& e){return e.hp<1000.f && e.riftboltFlash>0.f;}));
+    const float survivorHp=overlap.enemies().back().hp;
+    overlap.enemiesMutable().front().alive=false;
+    tick(overlap,.85f);
+    CHECK(overlap.enemies().back().hp<survivorHp);
 
     World tie;
     setup(tie);
@@ -5416,7 +5433,7 @@ static void testDemonRiftbolt(Species demon) {
     add(tie, {700.f, 500.f});
     std::reverse(tie.enemiesMutable().begin(), tie.enemiesMutable().end());
     tap(tie);
-    tick(tie, .426f);
+    tick(tie, .132f);
     CHECK(tie.dragon().skillCast && tie.dragon().skillCast->riftbolt &&
           tie.dragon().skillCast->riftbolt->hitIds[1] == earlier);
 
@@ -5438,7 +5455,7 @@ static void testDemonRiftbolt(Species demon) {
     tap(dodge);
     PlayerInput roll;
     roll.dodge = true;
-    dodge.updateCombat(.4f, CombatMode::Direct, roll);
+    dodge.updateCombat(.08f, CombatMode::Direct, roll);
     CHECK(dodge.enemies().front().hp == 1000.f && !dodge.dragon().skillCast);
 
     World noRange;
@@ -6052,7 +6069,7 @@ static void testDemonAbyss(Species demon) {
     CHECK(weave.dragon().abyssLedger.marks == 2);
     tick(weave, 1.67f);
     CHECK(weave.dragon().abyssLedger.marks == 2);
-    spell(weave, 2); tick(weave,.8f);
+    spell(weave, 2); tick(weave,demonRiftbolt::duration);
     CHECK(weave.dragon().abyssLedger.marks == 3);
     spell(weave, 3); tick(weave,.55f);
     CHECK(weave.dragon().abyssLedger.marks == 4);

@@ -1,5 +1,6 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
+#include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
 #include "core/DemonSkyRift.h"
 #include "core/DemonTwinShear.h"
@@ -366,16 +367,21 @@ void PreviewWindow::reset() {
             e.facing = -direction;
         }
     } else if (sk->demonRiftbolt) {
-        // Give the gameplay path four distinct links and a target beyond the cap.
-        const float step = world_.skillRadius(*sk) * .69f;
-        const float center = origin.x + direction * (125.f * captureScale_);
-        for (int i = 0; i < 5; ++i) {
-            const auto kind = cleaveTargetKind_;
-            constexpr float dy[] = {0.f, -.28f, .1f, -.30f, .06f};
-            const Vec2 foot{center + direction * i * step, kFloorY + dy[i] * step};
+        const float step = world_.skillRadius(*sk) * .47f;
+        const float center = origin.x + direction * (112.f * captureScale_);
+        for (int i = 0; i <= demonRiftbolt::maxHits; ++i) {
+            EnemyKind kind = cleaveTargetKind_;
+            constexpr const char* kinds[] = {"goblin","ogre","lich","slime","goblin","ogre","lich"};
+            enemyFromKey(kinds[i],kind);
+            constexpr float dy[] = {0.f, -.31f, .11f, -.29f, .19f, -.08f, .02f};
+            constexpr float closeX[] = {0.f,.20f,.32f,.81f,.96f,1.33f,2.1f};
+            const float dx = captureGateCluster_ ? closeX[i] : static_cast<float>(i);
+            const Vec2 foot{center + direction * dx * step, kFloorY + dy[i] * step};
             auto& enemy = world_.spawnEnemy(kind, 1, {foot.x, foot.y - enemyDef(kind).radius}, false);
             enemy.hp = enemy.maxHp = dragon.attack() * 15.f;
             enemy.stun = 10000.f;
+            enemy.breathSlowLeft = 2.f;  // Keep the proof targets overlapped; no combat change.
+            enemy.breathMoveFactor = 0.f;
             enemy.facing = -direction;
             if (i == 0) target_ = enemy.pos;
         }
@@ -562,6 +568,7 @@ void PreviewWindow::reset() {
     for (const Fx& effect : world_.fx()) duration_ = std::max(duration_, effect.duration - effect.t);
     for (const DotZone& zone : world_.dots()) duration_ = std::max(duration_, zone.duration);
     if (sk->demonSkyRift) duration_ = std::max(duration_, sk->duration);
+    if (sk->demonRiftbolt) duration_ = demonRiftbolt::duration + .18f;
     if (sk->demonRecall) duration_ = captureGateCluster_ ? demonRecall::finish+sk->duration+.3f :
                                                         3.15f+demonRecall::finish+.7f;
     if (sk->demonTwinShear) duration_ = demonTwinShear::duration;
@@ -837,7 +844,8 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         canvas.TranslateTransform(width * 0.5f, height * (sk && sk->demonSkyRift ? .72f :
                                   (longBreath || breathParity) ? .5f : .65f - .10f * extraRoom));
         if (!benchmark) canvas.ScaleTransform(camera, camera);
-        const float breathRoom = sk && sk->demonBackdraft ? (checked(Flip) ? -155.f : 155.f) : 0.f;
+        const float breathRoom = sk && (sk->demonBackdraft || sk->demonRiftbolt)
+            ? (checked(Flip) ? -155.f : 155.f) * (sk->demonRiftbolt ? .72f : 1.f) : 0.f;
         canvas.TranslateTransform(-kWorldWidth * 0.5f - breathRoom, -kFloorY);
         const auto started = Clock::now();
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);

@@ -1,6 +1,7 @@
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
+#include "RiftboltOutline.h"
 #include "DemonSkyRiftArt.h"
 #include "DemonTwinShearArt.h"
 #include "DemonBackdraftArt.h"
@@ -1598,7 +1599,7 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
     // v1.5: 적 그림은 왼쪽을 보고 그려져 있다. 드래곤(오른쪽 기준)과 반대라 전에는 거꾸로 걸었다.
     bool flip = edef.artFacesRight ? (e.facing < 0.f) : (e.facing > 0.f);
     // v1.5: 맞았을 때 번쩍임이 너무 밝다는 이야기가 있어 낮췄다(0.7 -> 0.3).
-    float flash = e.hitFlash > 0.f ? 0.3f : 0.f;
+    float flash = e.hitFlash > 0.f ? (e.riftboltFlash > 0.f ? .08f : .3f) : 0.f;
     float bob = std::sin(time * 6.f + e.id) * 2.f;
     // 2026-11-25 분열 연출: 분열체는 포물선으로 떠서 날아가고(그림만 위로), 본체는 움찔 부푼다.
     float hopLift = 0.f;
@@ -1691,18 +1692,40 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
             fillCircle(g, x, foot - e.radius * 0.5f, 36.f * (0.6f + 0.4f * lp), col(0xFF8CFF8C, 0.25f * (1.f - lp)));
         }
     }
+    const auto drawRiftOutline = [&](const Sheet& sheet,int idx,float cy,float h) {
+        if (!e.alive || e.riftboltFlash <= 0.f || !sheet.bmp || sheet.frames<=0 || sheet.frameH<=0) return;
+        const float width=h*static_cast<float>(sheet.frameW)/sheet.frameH;
+        if(!g.IsVisible(RectF(x-width*.5f,cy-h*.5f,width,h))) return;
+        if (riftboltOutlineGeneration_ != sprites.generation()) {
+            riftboltOutlines_.clear();
+            riftboltOutlineGeneration_=sprites.generation();
+        }
+        const int columns=sheet.columns>0?sheet.columns:sheet.frames;
+        const int i=std::clamp(idx,0,sheet.frames-1);
+        const FrameCache::Source cell{sheet.bmp,(i%columns)*sheet.frameW,(i/columns)*sheet.frameH,
+                                     sheet.frameW,sheet.frameH};
+        const OutlineKey key{reinterpret_cast<std::uintptr_t>(cell.bmp),cell.x,cell.y,cell.w,cell.h};
+        if (riftboltOutlines_.size()>=384 && riftboltOutlines_.find(key)==riftboltOutlines_.end())
+            riftboltOutlines_.clear();
+        auto entry=riftboltOutlines_.try_emplace(key);
+        if(entry.second) entry.first->second=riftboltArt::trace(cell);
+        riftboltArt::draw(g,entry.first->second,x,cy,width,h,flip,e.riftboltFlash,e.id);
+    };
     if (drawnBySheet && splitArt) {
         const AnimDef& idleDef = ed.anims[static_cast<int>(AnimState::Idle)];
         const float bodyH = height * idleDef.renderScale;
         const int sf = std::clamp(static_cast<int>(splitAge / cfg::kSplitBodyTime * static_cast<float>(splitBody.frames)), 0,
                                   splitBody.frames - 1);
-        drawSheetFrame(g, splitBody, sf, x, artY - (240.f / 256.f - 0.5f) * height * (idleDef.renderScale - 1.f), bodyH,
-                       flip, flash, 1.f);
+        const float cy=artY-(240.f/256.f-.5f)*height*(idleDef.renderScale-1.f);
+        drawSheetFrame(g, splitBody, sf, x, cy, bodyH, flip, flash, 1.f);
+        drawRiftOutline(splitBody,sf,cy,bodyH);
     } else if (drawnBySheet) {
         const float cyAdj = artY - (240.f / 256.f - 0.5f) * height * (ad.renderScale - 1.f);
         drawSheetFrame(g, sh2, frame, x, cyAdj, height * ad.renderScale, flip, flash, 1.f);
+        drawRiftOutline(sh2,frame,cyAdj,height*ad.renderScale);
     } else if (bmp) {
         drawSprite(g, bmp, x, artY, height, flip, flash, 1.f);
+        drawRiftOutline(Sheet{bmp,1,static_cast<int>(bmp->GetWidth()),static_cast<int>(bmp->GetHeight()),1},0,artY,height);
     } else if (!isBoss) {
         float r = e.radius;
         uint32_t c = flash > 0.f ? 0xFFF0E0FF : 0xFF8E5BD8;
@@ -3073,13 +3096,17 @@ static void drawRiftboltLink(Graphics& g, const Fx& f) {
     const float q = std::clamp(f.t / f.duration, 0.f, 1.f);
     const float fade = std::pow(1.f - q, 1.15f);
     const Vec2 delta = f.b - f.a;
-    const Vec2 unit = delta.normalized();
-    const Vec2 n{-unit.y, unit.x};
+    const float gap=delta.length();
+    const float overlap=std::clamp(1.f-gap/(f.radius*12.f),0.f,1.f);
+    const float lift=f.radius*(2.7f + overlap*(5.5f + 1.4f*std::fmod(f.scale,3.f)));
+    const float spreadSign=(static_cast<int>(f.scale)%2==0)?1.f:-1.f;
     const int phase = static_cast<int>(f.t * 60.f) / 2;
     const float seed = std::sin(f.b.x * .15f + f.b.y * .25f);
     const auto opacity = [&](float a) { return static_cast<BYTE>(std::clamp(a * fade, 0.f, 255.f)); };
     const auto point = [&](float along, float lateral) {
-        const Vec2 p = f.a + delta * along + n * lateral;
+        const float arch=std::sin(along*3.14159265f);
+        const Vec2 p=f.a+delta*along+Vec2{overlap*spreadSign*arch*f.radius*2.1f+lateral*.38f,
+                                         -arch*lift+lateral};
         return PointF(p.x, p.y);
     };
     PointF poly[9];
@@ -3106,7 +3133,7 @@ static void drawRiftboltLink(Graphics& g, const Fx& f) {
         }
     }
     const float spread = f.radius * (1.1f + q * 3.4f);
-    Pen strike(Color(opacity(210.f), 255, 50, 31), std::max(1.f, f.radius * .23f));
+    Pen strike(Color(opacity(210.f), 255, 99, 53), std::max(1.f, f.radius * .23f));
     for (int i = 0; i < 5; ++i) {
         const float a = i * 1.256637f + seed;
         const Vec2 ray{std::cos(a), std::sin(a)};

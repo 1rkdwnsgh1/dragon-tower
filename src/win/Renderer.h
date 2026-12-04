@@ -183,6 +183,9 @@ private:
     // 지금 변환에서 w x h 가 장치 픽셀로 몇 x 몇인가(한 장 상한을 넘으면 줄인 크기). 상한에 걸리면 false.
     static bool frameDeviceSize(Gdiplus::Graphics& g, float w, float h, int& devW, int& devH);
     FrameCache frameCache_;
+    unsigned riftboltOutlineGeneration_ = 0;
+    using OutlineKey = std::tuple<std::uintptr_t, int, int, int, int>;
+    std::map<OutlineKey, std::vector<Vec2>> riftboltOutlines_;
     // 숨결 미리 만들기: 크기를 끄는 동안 매번 맡기지 않게 같은 배율이 몇 프레임 이어진 뒤에 맡긴다.
     float breathWarmScale_ = 0.f;
     int breathWarmFrames_ = 0;

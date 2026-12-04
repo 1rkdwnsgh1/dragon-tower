@@ -71,7 +71,7 @@ fx_fps=30
 ; Playtest tuning. Earlier jumps never repeat a target.
 [skill.3]
 name=흑뢰 도약
-desc=검은 번개가 한 적을 치고 주변의 다른 적에게 차례로 최대 세 번 도약한다. 도약할수록 위력이 감소한다.
+desc=검은 번개가 최대 여섯 적에게 이어지고, 약 1초 동안 연결된 적에게 다섯 번 피해를 준다. 도약할수록 위력이 감소한다.
 kind=Line
 level=6
 cooldown=12
