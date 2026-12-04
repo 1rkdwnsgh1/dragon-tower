@@ -93,6 +93,7 @@ private:
     float captureScale_ = 1.f;
     bool steelBasicPreview_ = false;
     bool demonBasicPreview_ = false;
+    std::ofstream captureTimings_;
     int captureGateCluster_ = 0;  // 용광 개문: 1은 10기둥 중첩. 노심 과열파: 1은 용철 퇴적 검수.
     float captureAim_ = 0.f;  // Degrees above the horizontal.
     Clock::time_point lastTick_{};
@@ -432,10 +433,13 @@ void PreviewWindow::reset() {
         marker.facing = -direction;
     } else if (sk->furnaceGate) {
         // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
-        for (int i = 0; i < furnaceGate::variants; ++i) {
+        const bool stress = captureGateCluster_ && captureTimings_.is_open();
+        const int count = stress ? furnaceGate::maxPillars : furnaceGate::variants;
+        for (int i = 0; i < count; ++i) {
             const EnemyKind kind = cleaveTargetKind_;
-            const float offset = captureGateCluster_ ? (i == 2 ? 375.f : 175.f) : 100.f + 145.f * i;
-            const Vec2 foot{origin.x + direction * offset, kFloorY};
+            const float offset = stress ? 90.f + 60.f*i :
+                captureGateCluster_ ? (i == 2 ? 375.f : 175.f) : 100.f + 145.f * i;
+            const Vec2 foot{origin.x + direction * offset, kFloorY - (stress ? 48.f*(i%4) : 0.f)};
             Enemy& enemy = world_.spawnEnemy(kind, 1, {foot.x, foot.y - enemyDef(kind).radius}, false);
             enemy.hp = enemy.maxHp = 1e20f;
             enemy.stun = 10000.f;
@@ -786,8 +790,10 @@ void PreviewWindow::updateInfo() {
 
 bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimState state, float time, float scale,
                                 int layer, bool light) {
-    constexpr int width = 900;
-    constexpr int height = 500;
+    const bool benchmark = captureTimings_.is_open();
+    const int width = benchmark ? 1920 : 900;
+    const int height = benchmark ? 1080 : 500;
+    double renderUs = 0.0;
     Bitmap bitmap(width, height, PixelFormat32bppPARGB);
     {
         Graphics canvas(&bitmap);
@@ -808,15 +814,24 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
             : (.85f - .20f * extraRoom) / std::max(1.f, scale * .50f);
         canvas.TranslateTransform(width * 0.5f, height * (sk && sk->demonSkyRift ? .72f :
                                   (longBreath || breathParity) ? .5f : .65f - .10f * extraRoom));
-        canvas.ScaleTransform(camera, camera);
+        if (!benchmark) canvas.ScaleTransform(camera, camera);
         const float breathRoom = sk && sk->demonBackdraft ? (checked(Flip) ? -155.f : 155.f) : 0.f;
         canvas.TranslateTransform(-kWorldWidth * 0.5f - breathRoom, -kFloorY);
+        const auto started = Clock::now();
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
                 sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
             sk && sk->demonAbyssLedger);
+        if (benchmark) {
+            canvas.Flush(FlushIntentionSync);
+            renderUs = std::chrono::duration<double, std::micro>(Clock::now()-started).count();
+        }
+    }
+    if (benchmark) {
+        captureTimings_ << file.filename().string() << ',' << time << ',' << scale << ',' << renderUs << '\n';
+        return captureTimings_.good();
     }
     CLSID png{};
     if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png))) return false;
@@ -827,6 +842,14 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
     if (!renderer_.init()) return 3;
     std::ifstream requests(jobs);
     if (!requests) return 2;
+    wchar_t benchFlag[4]{};
+    if (GetEnvironmentVariableW(L"DRAGON_PREVIEW_BENCH", benchFlag, 4) == 1 && benchFlag[0] == L'1') {
+        fs::path log = jobs;
+        log += ".csv";
+        captureTimings_.open(log, std::ios::trunc);
+        if (!captureTimings_) return 2;
+        captureTimings_ << "file,time,scale,render_us\n";
+    }
     Enemy previewEnemy;
     std::error_code ec;
     const bool isEnemy = fs::is_regular_file(initial / "enemy.txt", ec);

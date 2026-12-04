@@ -13,6 +13,12 @@ inline constexpr std::array<const char*, 3> layers = {
     "L1-haze", "L2-energy-and-original-branches", "L3-flare-and-runes"
 };
 struct Sample { int current, next; float fade; };
+// Sample the short overlap at the game's native 120 Hz simulation cadence.
+inline constexpr int blendHz = 120;
+inline constexpr int blendTicks = static_cast<int>(backdraft::end*blendHz) + 1;
+inline int blendTick(float elapsed) {
+    return std::clamp(static_cast<int>(elapsed*blendHz + 1e-4f), 0, blendTicks-1);
+}
 
 inline float ease(float x) { x = std::clamp(x, 0.f, 1.f); return x*x*(3.f-2.f*x); }
 inline Sample sustain(float elapsed) {

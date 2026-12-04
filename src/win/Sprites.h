@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,14 @@ struct BreathSheets {
     std::array<std::vector<OverlayFrame>, 3> overlay; // START, SUSTAIN, END
 };
 
+// Tight PARGB cell with the source canvas offset needed to preserve its authored anchor.
+struct PreparedFxFrame {
+    std::unique_ptr<Gdiplus::Bitmap> bitmap;
+    int x = 0, y = 0;
+    int w = 0, h = 0;
+};
+using PreparedFxTrack = std::vector<PreparedFxFrame>;
+
 class Sprites {
 public:
     // assetDir: 실행 파일 옆 assets 폴더. 기존 정지 이미지와 dragons/ 시트를 모두 읽는다.
@@ -101,6 +110,7 @@ public:
     // v1.6 스킬 효과 시트(assets/dragons/<키>/fx_<fx>.png).
     // 없으면 bmp == nullptr 이고, 그리는 쪽이 예전처럼 도형(FxType)으로 대신 그린다.
     Sheet fxSheet(const std::string& speciesKey, const std::string& fxKey) const;
+    const PreparedFxTrack* fxTrack(const std::string& key) const;
     const BreathSheets* breathSheets(const std::string& speciesKey, const std::string& package) const;
     Sheet breathBody(const SpeciesDef& species, const SkillDef& skill) const;
 
@@ -151,6 +161,7 @@ private:
     std::map<std::string, UiData> ui_;  // "<스킨>/<조각>"
     std::map<std::string, SheetData> sheets_;  // "<키>/<상태>"
     std::map<std::string, BreathSheets> breathSheets_;
+    std::map<std::string, PreparedFxTrack> preparedFx_;
     std::vector<std::string> warnings_;
     bool detachFiles_ = false;
     std::filesystem::path assetDir_;

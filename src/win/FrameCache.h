@@ -61,6 +61,7 @@ public:
     Gdiplus::Bitmap* cell(const Source& src);
     // Bounds of visible pixels in a cached cell, with a one-pixel filter border.
     Source visibleCell(const Source& src);
+    Gdiplus::Bitmap* gateShadow(const Source& src, float progress, int& horizontalPad);
 
     // 뒤 스레드를 멈추고 전부 버린다. GDI+ 를 끄기 전에 부른다.
     void shutdown();
@@ -73,8 +74,9 @@ private:
     struct CellKey {
         const Gdiplus::Bitmap* bmp = nullptr;
         int x = 0, y = 0, w = 0, h = 0;
+        int variant = 0;
         bool operator<(const CellKey& o) const {
-            return std::tie(bmp, x, y, w, h) < std::tie(o.bmp, o.x, o.y, o.w, o.h);
+            return std::tie(bmp, x, y, w, h, variant) < std::tie(o.bmp, o.x, o.y, o.w, o.h, o.variant);
         }
     };
     struct FrameKey {

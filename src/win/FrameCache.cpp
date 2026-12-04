@@ -199,6 +199,62 @@ FrameCache::Source FrameCache::visibleCell(const Source& src) {
     return {bitmap, rect.X, rect.Y, rect.Width, rect.Height};
 }
 
+Bitmap* FrameCache::gateShadow(const Source& src, float progress, int& horizontalPad) {
+    // Preserve the original twelve wobbling bands, but build one small premultiplied
+    // silhouette instead of making twelve GDI+ color-matrix calls for every target.
+    constexpr int steps = 48, bands = 12;
+    if (!src.bmp || src.w <= 0 || src.h <= 0) return nullptr;
+    const int step = static_cast<int>(std::lround(std::clamp(progress,0.f,1.f)*steps));
+    const float p = static_cast<float>(step)/steps;
+    const int pad = static_cast<int>(std::ceil(src.h*.073f)) + 2;
+    horizontalPad = pad;
+    CellKey key = cellKey(src);
+    key.variant = step + 1;
+    if (auto it = cells_.find(key); it != cells_.end()) {
+        it->second.lastUsed = frame_;
+        return it->second.bmp.get();
+    }
+    Bitmap* input = cell(src);
+    if (!input) return nullptr;
+    const int width = src.w + 2*pad;
+    auto out = std::make_unique<Bitmap>(width,src.h,PixelFormat32bppPARGB);
+    if (out->GetLastStatus() != Ok) return nullptr;
+    Rect in(0,0,src.w,src.h), dst(0,0,width,src.h);
+    BitmapData a{}, b{};
+    if (input->LockBits(&in,ImageLockModeRead,PixelFormat32bppPARGB,&a) != Ok) return nullptr;
+    if (out->LockBits(&dst,ImageLockModeWrite,PixelFormat32bppPARGB,&b) != Ok) {
+        input->UnlockBits(&a);
+        return nullptr;
+    }
+    for (int band = 0; band < bands; ++band) {
+        const int y0=band*src.h/bands, y1=(band+1)*src.h/bands;
+        const float frac = static_cast<float>(y0)/src.h;
+        const int offset = static_cast<int>(std::lround(
+            std::sin(13.f*frac-p*14.f)*src.h*(.015f+.057f*p)*(1.f-frac*.55f)));
+        for (int y=y0; y<y1; ++y) {
+            const auto* from = static_cast<const BYTE*>(a.Scan0) + static_cast<ptrdiff_t>(y)*a.Stride;
+            auto* row = static_cast<BYTE*>(b.Scan0) + static_cast<ptrdiff_t>(y)*b.Stride;
+            std::memset(row,0,static_cast<size_t>(width)*4);
+            auto* to = row+4*(pad+offset);
+            for (int x=0; x<src.w; ++x) {
+                const unsigned alpha=from[4*x+3];
+                to[4*x+0]=static_cast<BYTE>((12*alpha+127)/255);
+                to[4*x+1]=static_cast<BYTE>((5*alpha+127)/255);
+                to[4*x+2]=static_cast<BYTE>((9*alpha+127)/255);
+                to[4*x+3]=static_cast<BYTE>(alpha);
+            }
+        }
+    }
+    const auto dstStatus = out->UnlockBits(&b);
+    const auto srcStatus = input->UnlockBits(&a);
+    if (dstStatus != Ok || srcStatus != Ok) return nullptr;
+    const size_t size=static_cast<size_t>(width)*src.h*4;
+    Bitmap* result=out.get();
+    cells_.emplace(key,Entry{std::move(out),frame_,size});
+    bytes_ += size;
+    return result;
+}
+
 void FrameCache::submit(const FrameKey& key, const Source& src) {
     Bitmap* c = cell(src);
     if (!c) return;

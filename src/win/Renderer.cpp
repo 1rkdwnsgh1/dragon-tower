@@ -200,7 +200,7 @@ void gateImpact(Graphics& g, const Fx& fx, float charScale) {
 }
 
 // 피격 스프라이트의 알파를 얇은 수평 띠로 나눠 실제 적의 외곽선을 열기처럼 흔든다.
-void gateSilhouette(Graphics& g, const Sprites& sprites, const Fx& fx, float charScale) {
+void gateSilhouette(Graphics& g, const Sprites& sprites, FrameCache& cache, const Fx& fx, float charScale) {
     if (!fx.gateShadow) return;
     const auto& e = enemyDef(fx.gateShadow->kind);
     const std::string key = "enemy:" + e.key;
@@ -210,7 +210,9 @@ void gateSilhouette(Graphics& g, const Sprites& sprites, const Fx& fx, float cha
     const float bodyH = fx.radius * 2.6f * charScale;
     const float lift = bodyH * (.52f * std::sin(p * 1.5707963f));
     const float opacity = 1.f - std::clamp((p - .56f) / .44f, 0.f, 1.f);
+    if (opacity <= .004f) return;
     if (!sheet.bmp || sheet.frameH <= 0) {
+        if (!g.IsVisible(RectF(fx.a.x-fx.radius, fx.a.y-fx.radius-lift, fx.radius*2.f, fx.radius*2.f))) return;
         SolidBrush shadow(Color(static_cast<BYTE>(243.f * opacity), 14, 9, 17));
         g.FillEllipse(&shadow, fx.a.x - fx.radius, fx.a.y - fx.radius - lift, fx.radius * 2.f, fx.radius * 2.f);
         return;
@@ -221,8 +223,32 @@ void gateSilhouette(Graphics& g, const Sprites& sprites, const Fx& fx, float cha
     const float h = bodyH * anim.renderScale * (1.f + .12f * p);
     const float w = h * sheet.frameW / sheet.frameH;
     const float y = fx.a.y + fx.radius - h * (240.f / 256.f) - lift;
-    const int srcX = (frame % cols) * sheet.frameW, srcY = (frame / cols) * sheet.frameH;
+    if (!g.IsVisible(RectF(fx.a.x-w*.5f-.08f*h, y, w+.16f*h, h+1.f))) return;
+    int srcX = (frame % cols) * sheet.frameW, srcY = (frame / cols) * sheet.frameH;
     const bool flip = e.artFacesRight ? fx.gateShadow->facing < 0.f : fx.gateShadow->facing > 0.f;
+    int pad = 0;
+    if (auto* ink = cache.gateShadow({sheet.bmp,srcX,srcY,sheet.frameW,sheet.frameH},p,pad)) {
+        const float width = w + 2.f*pad*h/sheet.frameH;
+        const auto transform = g.Save();
+        g.TranslateTransform(fx.a.x,y);
+        if (flip) g.ScaleTransform(-1.f,1.f);
+        ImageAttributes fade;
+        if (opacity < 1.f) {
+            ColorMatrix alpha = {{{1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0},
+                                   {0,0,0,opacity,0}, {0,0,0,0,1}}};
+            fade.SetColorMatrix(&alpha);
+        }
+        fade.SetWrapMode(WrapModeTileFlipXY);
+        g.DrawImage(ink,RectF(-width*.5f,0.f,width,h),0.f,0.f,static_cast<float>(ink->GetWidth()),
+                    static_cast<float>(ink->GetHeight()),UnitPixel,&fade);
+        g.Restore(transform);
+        return;
+    }
+    Bitmap* source = sheet.bmp;
+    if (auto* cell = cache.cell({sheet.bmp,srcX,srcY,sheet.frameW,sheet.frameH})) {
+        source = cell;
+        srcX = srcY = 0;
+    }
     ColorMatrix ink = {{{0.f, 0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f, 0.f},
                         {0.f, 0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, opacity, 0.f},
                         {.036f, .019f, .047f, 0.f, 1.f}}};
@@ -240,7 +266,7 @@ void gateSilhouette(Graphics& g, const Sprites& sprites, const Fx& fx, float cha
         const float frac = float(top) / sheet.frameH;
         const float bend = std::sin(13.f * frac - p * 14.f) * h * (.015f + .057f * p) *
                            (1.f - frac * .55f);
-        g.DrawImage(sheet.bmp, RectF(-w * .5f + bend, frac * h, w,
+        g.DrawImage(source, RectF(-w * .5f + bend, frac * h, w,
                     (bottom - top) * h / sheet.frameH + .16f),
                     static_cast<REAL>(srcX), static_cast<REAL>(srcY + top),
                     static_cast<REAL>(sheet.frameW), static_cast<REAL>(bottom - top), UnitPixel, &ia);
@@ -860,7 +886,7 @@ void Renderer::drawFrameDirect(Graphics& g, const FrameCache::Source& src, float
                        {0.f, 0.f, 0.f, alpha, 0.f},
                        {flash, flash, flash, 0.f, 1.f}}};
     ImageAttributes ia;
-    ia.SetColorMatrix(&cm, ColorMatrixFlagsDefault, ColorAdjustTypeBitmap);
+    if (alpha != 1.f || flash != 0.f) ia.SetColorMatrix(&cm, ColorMatrixFlagsDefault, ColorAdjustTypeBitmap);
     ia.SetWrapMode(WrapModeTileFlipXY);  // 칸 경계에서 옆 칸 픽셀이 번지지 않게 한다
     g.DrawImage(src.bmp, RectF(-w * 0.5f, -h * 0.5f, w, h), static_cast<REAL>(src.x), static_cast<REAL>(src.y),
                 static_cast<REAL>(src.w), static_cast<REAL>(src.h), UnitPixel, &ia);
@@ -2625,11 +2651,15 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
     const SkillDef& skill = sp.skills[static_cast<size_t>(cast.skill)];
     if (cast.demonBackdraft) {
         using namespace backdraftAtlas;
+        const PreparedFxTrack* combined = sprites.fxTrack("demon_backdraft_combined");
         std::array<Sheet, layers.size()> sheets{};
-        for (size_t i = 0; i < layers.size(); ++i)
-            sheets[i] = sprites.fxSheet(sp.key, std::string("backdraft_") + layers[i]);
-        if (std::all_of(sheets.begin(), sheets.end(), [](const Sheet& s) { return s.bmp != nullptr; })) {
-            const Sample sampleFrame = sample(cast.elapsed);
+        if (!combined) {
+            for (size_t i = 0; i < layers.size(); ++i)
+                sheets[i] = sprites.fxSheet(sp.key, std::string("backdraft_") + layers[i]);
+        }
+        if (combined || std::all_of(sheets.begin(), sheets.end(), [](const Sheet& s) { return s.bmp != nullptr; })) {
+            const int tick = blendTick(cast.elapsed);
+            const Sample sampleFrame = sample(combined ? static_cast<float>(tick)/blendHz : cast.elapsed);
             // Match Steel Furnace Breath at the same character size, preserving the mouth pivot.
             const float length = steelLengthFit * charScale;
             const float thickness = steelCoreWidthFit * charScale;
@@ -2644,6 +2674,16 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
             g.TranslateTransform(cast.origin.x, cast.origin.y);
             g.RotateTransform(std::atan2(cast.aim.y, cast.aim.x) * 57.2957795f);
             if (left) g.ScaleTransform(1.f, -1.f);
+            const auto pasteCell = [&](const PreparedFxFrame& tile, float alpha) {
+                if (!tile.bitmap) return;
+                const float x = (tile.x+tile.w*.5f-anchorX)*length;
+                const float y = (tile.y+tile.h*.5f-anchorY)*thickness;
+                const float w = tile.w*length, h = tile.h*thickness;
+                if (!g.IsVisible(RectF(x-w*.5f,y-h*.5f,w,h))) return;
+                // The combined frame is already cropped and premultiplied. Use the original
+                // interpolation, including on the first frame and at a tilted aim.
+                drawFrameDirect(g,{tile.bitmap.get(),0,0,tile.w,tile.h},x,y,w,h,false,0.f,alpha);
+            };
             const auto pastePass = [&](int frame, float alpha) {
                 if (alpha < .005f) return;
                 frame = std::clamp(frame, 0, frames-1);
@@ -2654,8 +2694,17 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
                                     length*width, thickness*height, false, 0.f, alpha);
                 }
             };
-            pastePass(sampleFrame.current, 1.f-sampleFrame.fade);
-            pastePass(sampleFrame.next, sampleFrame.fade);
+            if (combined) {
+                if (sampleFrame.fade < .005f || sampleFrame.fade >= .995f) {
+                    const int f = sampleFrame.fade >= .995f ? sampleFrame.next : sampleFrame.current;
+                    pasteCell((*combined)[f],1.f);
+                } else if (const auto* blended = sprites.fxTrack("demon_backdraft_blended")) {
+                    pasteCell((*blended)[tick],1.f);
+                }
+            } else {
+                pastePass(sampleFrame.current, 1.f-sampleFrame.fade);
+                pastePass(sampleFrame.next, sampleFrame.fade);
+            }
             g.Restore(state);
             return;
         }
@@ -3048,6 +3097,22 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         if (!dragon.alive || !dragon.furnaceGate) return;
         const auto& cast = *dragon.furnaceGate;
         const int frame = static_cast<int>(cast.elapsed * furnaceGate::fps + 1e-5f);
+        std::array<const PreparedFxTrack*, furnaceGate::variants> packed{};
+        for (int v = 0; v < furnaceGate::variants; ++v)
+            packed[v] = sprites.fxTrack(std::string(inFront ? "steel_gate_front_" : "steel_gate_rear_") +
+                                      std::to_string(v));
+        const auto drawPacked = [&](const PreparedFxTrack& track, int local, Vec2 foot) {
+            if (local < 0 || static_cast<size_t>(local) >= track.size()) return;
+            const auto& tile = track[local];
+            if (!tile.bitmap) return;
+            const auto& anchor = furnaceGate::atlases[inFront ? 3 : 1];
+            const float flip = cast.facingLeft ? -1.f : 1.f;
+            const float x = foot.x + (tile.x+tile.w*.5f-anchor.anchorX)*cast.scale*flip;
+            const float y = foot.y + (tile.y+tile.h*.5f-anchor.anchorY)*cast.scale;
+            const float w = tile.w*cast.scale, h = tile.h*cast.scale;
+            if (!g.IsVisible(RectF(x-w*.5f,y-h*.5f,w,h))) return;
+            drawFrameCached(g,{tile.bitmap.get(),0,0,tile.w,tile.h},x,y,w,h,cast.facingLeft,0.f,1.f);
+        };
         const auto draw = [&](int atlasIndex, int local, Vec2 foot) {
             const auto& atlas = furnaceGate::atlases[atlasIndex];
             if (local < 0 || local >= atlas.frames) return;
@@ -3090,7 +3155,9 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             if (std::any_of(feet.begin(), feet.end(), [&](Vec2 seen) { return seen.x == foot.x && seen.y == foot.y; }))
                 continue;
             feet.push_back(foot);
-            if (inFront) {
+            if (packed[variant]) {
+                drawPacked(*packed[variant],t,foot);
+            } else if (inFront) {
                 draw(3 + variant * 3, t, foot);
                 draw(4 + variant * 3, t, foot);
             } else {
@@ -3144,8 +3211,9 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             continue;
         }
         if (f.key == furnaceGate::hitFxKey) {
-            gateSilhouette(g, sprites, f, charScale);
-            gateImpact(g, f, charScale);
+            gateSilhouette(g, sprites, frameCache_, f, charScale);
+            const float pad = 4.f * std::clamp(f.radius,13.f,48.f) * charScale;
+            if (g.IsVisible(RectF(f.a.x-pad,f.a.y-pad,2.f*pad,2.f*pad))) gateImpact(g, f, charScale);
             continue;
         }
         if (f.key.rfind("heat_blade_", 0) == 0) {

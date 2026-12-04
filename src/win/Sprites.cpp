@@ -41,6 +41,62 @@ std::unique_ptr<Gdiplus::Bitmap> loadPng(const std::filesystem::path& p, bool de
     return copy;
 }
 
+struct FxPass {
+    Sheet sheet;
+    int frame, x, y;
+    float opacity = 1.f;
+};
+
+// Prepare only on asset load/reload. Never combine atlas cells on a presented frame.
+std::optional<PreparedFxFrame> prepareFxFrame(int width, int height, const FxPass* passes, size_t count) {
+    using namespace Gdiplus;
+    Bitmap baked(width, height, PixelFormat32bppPARGB);
+    if (baked.GetLastStatus() != Ok) return std::nullopt;
+    {
+        Graphics canvas(&baked);
+        if (canvas.Clear(Color(0,0,0,0)) != Ok) return std::nullopt;
+        canvas.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        for (size_t i = 0; i < count; ++i) {
+            const FxPass& pass = passes[i];
+            const Sheet& src = pass.sheet;
+            if (!src.bmp) return std::nullopt;
+            if (pass.frame < 0 || pass.frame >= src.frames || pass.opacity < .005f) continue;
+            const Rect dst(pass.x,pass.y,src.frameW,src.frameH);
+            const int x = src.frameW*(pass.frame % src.columns);
+            const int y = src.frameH*(pass.frame / src.columns);
+            ImageAttributes blend;
+            const bool faded = pass.opacity < 1.f;
+            if (faded) {
+                ColorMatrix mat = {{{1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0},
+                                    {0,0,0,pass.opacity,0}, {0,0,0,0,1}}};
+                blend.SetColorMatrix(&mat);
+            }
+            if (canvas.DrawImage(src.bmp,dst,x,y,src.frameW,src.frameH,UnitPixel,faded ? &blend : nullptr) != Ok)
+                return std::nullopt;
+        }
+    }
+    const Rect area(0,0,width,height);
+    BitmapData data{};
+    if (baked.LockBits(&area,ImageLockModeRead,PixelFormat32bppPARGB,&data) != Ok) return std::nullopt;
+    int minX=width, minY=height, maxX=-1, maxY=-1;
+    for (int y = 0; y < height; ++y) {
+        const auto* row = static_cast<const BYTE*>(data.Scan0) + static_cast<ptrdiff_t>(y)*data.Stride;
+        for (int x = 0; x < width; ++x) {
+            if (row[4*x+3] == 0) continue;
+            minX = std::min(minX,x); maxX = std::max(maxX,x);
+            minY = std::min(minY,y); maxY = y;
+        }
+    }
+    if (baked.UnlockBits(&data) != Ok) return std::nullopt;
+    if (maxY < 0) return PreparedFxFrame{};
+    minX = std::max(0,minX-2); minY = std::max(0,minY-2);
+    maxX = std::min(width-1,maxX+2); maxY = std::min(height-1,maxY+2);
+    const int w = maxX-minX+1, h = maxY-minY+1;
+    std::unique_ptr<Bitmap> tile(baked.Clone(Rect(minX,minY,w,h),PixelFormat32bppPARGB));
+    if (!tile || tile->GetLastStatus() != Ok) return std::nullopt;
+    return PreparedFxFrame{std::move(tile),minX,minY,w,h};
+}
+
 template <typename Opacity>
 bool maskBreathAtlas(Gdiplus::Bitmap& atlas, Opacity opacity) {
     using namespace Gdiplus;
@@ -203,6 +259,7 @@ void Sprites::loadPreviewDragon(const std::filesystem::path& dir, const SpeciesD
                                 const EnemyDef* target) {
     images_.clear();
     sheets_.clear();
+    preparedFx_.clear();
     breathSheets_.clear();
     ++generation_;
     warnings_.clear();
@@ -224,6 +281,7 @@ void Sprites::loadPreviewDragon(const std::filesystem::path& dir, const SpeciesD
 void Sprites::loadPreviewEnemy(const std::filesystem::path& dir, const EnemyDef& def) {
     images_.clear();
     sheets_.clear();
+    preparedFx_.clear();
     breathSheets_.clear();
     ++generation_;
     warnings_.clear();
@@ -236,6 +294,7 @@ void Sprites::load(const std::filesystem::path& assetDir) {
     assetDir_ = assetDir;
     images_.clear();
     sheets_.clear();
+    preparedFx_.clear();
     breathSheets_.clear();
     ++generation_;
     warnings_.clear();
@@ -378,6 +437,11 @@ void Sprites::loadBreathSheets(const std::filesystem::path& dir, const SpeciesDe
         }
         breathSheets_.emplace(key, std::move(sheets));
     }
+}
+
+const PreparedFxTrack* Sprites::fxTrack(const std::string& key) const {
+    const auto it = preparedFx_.find(key);
+    return it == preparedFx_.end() ? nullptr : &it->second;
 }
 
 Sheet Sprites::breathBody(const SpeciesDef& species, const SkillDef& skill) const {
@@ -554,6 +618,39 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             sheet.columns = columns;
             sheets_[def.key + "/fx_backdraft_" + layer] = std::move(sheet);
         }
+
+        std::array<Sheet, layers.size()> src{};
+        for (size_t i = 0; i < src.size(); ++i)
+            src[i] = fxSheet(def.key, std::string("backdraft_") + layers[i]);
+        if (std::all_of(src.begin(), src.end(), [](const Sheet& sheet) { return sheet.bmp != nullptr; })) {
+            PreparedFxTrack combined(frames), blended(blendTicks);
+            bool ready = true;
+            for (int f = 0; f < frames && ready; ++f) {
+                const FxPass passes[]{{src[0],f,0,0},{src[1],f,0,0},{src[2],f,0,0}};
+                auto composite = prepareFxFrame(width,height,passes,src.size());
+                if (!composite) { ready = false; break; }
+                combined[f] = std::move(*composite);
+            }
+            for (int t = 0; t < blendTicks && ready; ++t) {
+                const Sample state = sample(static_cast<float>(t)/blendHz);
+                if (state.fade < .005f || state.fade >= .995f) continue;
+                // Bake the same two layer stacks in their original painter order. No
+                // translucent full-size GDI+ draws are needed during the live overlap.
+                std::array<FxPass, 2*layers.size()> passes{};
+                for (size_t i = 0; i < src.size(); ++i) {
+                    passes[i] = {src[i],state.current,0,0,1.f-state.fade};
+                    passes[i+src.size()] = {src[i],state.next,0,0,state.fade};
+                }
+                auto composite = prepareFxFrame(width,height,passes.data(),passes.size());
+                if (!composite) { ready = false; break; }
+                blended[t] = std::move(*composite);
+            }
+            if (ready) {
+                for (const char* layer : layers) sheets_.erase(def.key + "/fx_backdraft_" + layer);
+                preparedFx_.emplace("demon_backdraft_combined", std::move(combined));
+                preparedFx_.emplace("demon_backdraft_blended", std::move(blended));
+            }
+        }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
             [](const SkillDef& sk) { return sk.demonSpire; })) {
@@ -658,6 +755,46 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
                 data.columns = atlas.columns;
                 data.bmp = std::move(image);
                 sheets_[def.key + "/fx_gate_" + atlas.key] = std::move(data);
+            }
+
+            std::array<Sheet, std::size(furnaceGate::atlases)> src{};
+            for (size_t i = 0; i < src.size(); ++i)
+                src[i] = fxSheet(def.key, std::string("gate_") + furnaceGate::atlases[i].key);
+            if (std::all_of(src.begin(), src.end(), [](const Sheet& sheet) { return sheet.bmp != nullptr; })) {
+                std::array<PreparedFxTrack, furnaceGate::variants> rear{}, front{};
+                bool ready = true;
+                for (int v = 0; v < furnaceGate::variants && ready; ++v) {
+                    const auto buildPass = [&](bool inFront, PreparedFxTrack& result) {
+                        using namespace furnaceGate;
+                        const int molten = 2+3*v, fire = molten+1, steel = molten+2;
+                        const auto& canvas = atlases[inFront ? fire : 1];
+                        const int count = inFront ? std::max(src[fire].frames,src[steel].frames) :
+                            std::max({src[0].frames-windupFrames,src[1].frames,src[molten].frames});
+                        const auto layer = [&](int index, int frame) {
+                            const auto& asset = atlases[index];
+                            return FxPass{src[index],frame,canvas.anchorX-asset.anchorX,canvas.anchorY-asset.anchorY};
+                        };
+                        result.reserve(count);
+                        for (int f = 0; f < count; ++f) {
+                            const FxPass foreground[] = {layer(fire,f),layer(steel,f)};
+                            const FxPass background[] = {layer(0,f+windupFrames),layer(1,f),layer(molten,f)};
+                            auto prepared = prepareFxFrame(canvas.width,canvas.height,
+                                inFront ? foreground : background, inFront ? 2 : 3);
+                            if (!prepared) return false;
+                            result.push_back(std::move(*prepared));
+                        }
+                        return true;
+                    };
+                    ready = buildPass(false,rear[v]) && buildPass(true,front[v]);
+                }
+                if (ready) {
+                    for (int v = 0; v < furnaceGate::variants; ++v) {
+                        preparedFx_.emplace("steel_gate_rear_"+std::to_string(v),std::move(rear[v]));
+                        preparedFx_.emplace("steel_gate_front_"+std::to_string(v),std::move(front[v]));
+                    }
+                    for (const auto& atlas : furnaceGate::atlases)
+                        sheets_.erase(def.key + "/fx_gate_" + atlas.key);
+                }
             }
         }
         for (const char* mask : {"overheat_idle", "overheat_idle_vent", "overheat_move", "overheat_fly", "overheat_attack"})
