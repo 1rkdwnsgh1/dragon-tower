@@ -161,7 +161,7 @@ demon_abyss_ledger=yes
 
 [skill.10]
 name=붉은 율법
-desc=심연각인 6개로 거대한 육각 율법을 새긴다. 완성 순간 영역 안의 적에게 한 번 강력한 피해를 준다.
+desc=드래곤 주변에 마법진을 펼쳐 지속 피해를 주고, 에너지를 모아 큰 폭발을 일으킨다. 심연각인 6개 필요.
 kind=Burst
 level=15
 cooldown=18
@@ -171,4 +171,4 @@ radius=236
 scale_with_size=yes
 ultimate=yes
 demon_red_law=yes
-fx_fps=30
+fx_fps=20

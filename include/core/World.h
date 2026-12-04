@@ -863,7 +863,9 @@ private:
     std::optional<SoulfireBeam> soulfireBeamAt(Vec2 position, const SkillCast& cast, const SkillDef& skill) const;
     void cancelSkillCast(float refundRatio);
     void spawnAnchoredFx(const SkillDef& s, bool facingLeft);
-    bool skillCastLocked() const { return dragon_.skillCast && dragon_.skillCast->elapsed < dragon_.skillCast->lockTime; }
+    bool skillCastLocked() const {
+        return dragon_.skillCast && !dragon_.skillCast->redLaw && dragon_.skillCast->elapsed < dragon_.skillCast->lockTime;
+    }
     // v1.4 패시브 PassiveOnKill. 적을 쓰러뜨렸을 때 damageEnemy가 부른다.
     void onEnemyKilled(Vec2 at);
     void basicAttack(float dt);

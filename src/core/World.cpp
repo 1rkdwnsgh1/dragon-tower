@@ -890,9 +890,6 @@ const char* World::ultimateBlockedReason(bool inCombat) const {
     if (s.ultimateUsesSouls && !ultimateCharge().full()) return "영혼 10개 필요";
     if (!inCombat) return "전투 중에 사용 가능";
     if (aliveEnemyCount() == 0) return "대상 없음";
-    if (s.demonRedLaw && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& e) {
-        return e.alive && !e.hopping() && distance(e.pos, d.pos) <= s.range;
-    })) return "사거리 안에 대상 없음";
     return nullptr;
 }
 
@@ -1059,18 +1056,18 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         case SkillKind::Burst: {
             if (s.demonRedLaw) {
                 if (i != ultimateSkill() || ultimateBlockedReason(true) || !d.alive ||
-                    (d.riftLash && !d.riftLash->hit) || s.range <= 0.f || skillRadius(s) <= 0.f) return false;
-                const Enemy* target = nearestEnemy(d.pos, s.range);
-                if (!target) return false;
+                    (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
+                const Vec2 foot = d.pos + Vec2{0.f, cfg::kDragonRadius};
+                if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
+                    const Vec2 delta = furnaceFoot(enemy) - foot;
+                    return enemy.alive && !enemy.hopping() && abyss::inside(delta.x, delta.y, skillRadius(s));
+                })) return false;
                 SkillCast cast;
                 cast.skill = i;
                 cast.hitTime = abyss::judgment;
                 cast.lockTime = abyss::duration;
-                cast.facingLeft = target->pos.x < d.pos.x;
-                cast.redLaw = RedLawMark{furnaceFoot(*target), skillRadius(s), d.attack() * s.power};
-                d.facing = {cast.facingLeft ? -1.f : 1.f, 0.f};
-                d.moving = false;
-                d.animTime = 0.f;
+                cast.facingLeft = d.facing.x < 0.f;
+                cast.redLaw = RedLawMark{foot, skillRadius(s), d.attack() * s.power};
                 d.skillCast = std::move(cast);
                 break;
             }
@@ -1443,7 +1440,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
-    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt || s.demonRedLaw) && d.skillCast) hold = d.skillCast->lockTime;
+    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
@@ -1930,16 +1927,29 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
         return;
     }
     if (c.redLaw) {
+        RedLawMark& mark = *c.redLaw;
+        mark.center = d.pos + Vec2{0.f, cfg::kDragonRadius};
+        mark.radius = skillRadius(s);
+        const auto strike = [&](float fraction) {
+            for (Enemy& enemy : enemies_) {
+                if (!enemy.alive || enemy.hopping()) continue;
+                const Vec2 delta = furnaceFoot(enemy) - mark.center;
+                if (abyss::inside(delta.x, delta.y, mark.radius))
+                    damageEnemy(enemy, mark.damage * fraction);
+            }
+        };
+        while (mark.pulses < abyss::pulseTimes.size() &&
+               c.elapsed + epsilon >= abyss::pulseTimes[mark.pulses]) {
+            if (mark.pulses == 0) {
+                if (!d.abyssLedger.full()) { cancelSkillCast(0.f); return; }
+                d.abyssLedger = {};
+            }
+            ++mark.pulses;
+            strike(abyss::pulseDamage);
+        }
         if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
             c.hitDone = true;
-            if (d.abyssLedger.full()) {
-                d.abyssLedger = {};
-                const RedLawMark& mark = *c.redLaw;
-                for (Enemy& enemy : enemies_) {
-                    const Vec2 delta = furnaceFoot(enemy) - mark.center;
-                    if (abyss::inside(delta.x, delta.y, mark.radius)) damageEnemy(enemy, mark.damage);
-                }
-            }
+            strike(abyss::finalDamage);
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
@@ -3025,7 +3035,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
         speciesDef(d.species).skills[static_cast<size_t>(d.breath->skill)].usesFurnaceBreath();
     if (!mobileBreath) advanceBreath(dt);
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast &&
-        (d.skillCast->soulfireCastId || d.skillCast->redLaw) && !d.skillCast->hitDone)
+        (d.skillCast->soulfireCastId || (d.skillCast->redLaw && d.skillCast->redLaw->pulses == 0)) && !d.skillCast->hitDone)
         cancelSkillCast(cfg::kSkillCastCancelCooldown);
     if (mode != CombatMode::Auto && d.skillCast && d.skillCast->boneShotBasic) {
         for (int slot = 0; slot < kSkillSlots; ++slot) {
@@ -3038,7 +3048,8 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt && !d.skillCast->redLaw)) advanceSkillCast(dt);
     if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
-    if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast && !d.skillCast->hitDone)
+    if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast &&
+        !d.skillCast->redLaw && !d.skillCast->hitDone)
         cancelSkillCast(cfg::kSkillCastCancelCooldown);
     if (d.riftLash && !d.riftLash->hit && mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f) {
         d.riftLash.reset();

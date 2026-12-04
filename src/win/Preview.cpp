@@ -387,16 +387,18 @@ void PreviewWindow::reset() {
         enemy.stun = 10000.f;
         enemy.facing = -direction;
     } else if (sk->demonRedLaw) {
-        const float x = origin.x + direction * std::clamp(168.f * captureScale_, 100.f, 209.f);
-        const float ry = world_.skillRadius(*sk) * abyss::depth;
+        const float rx = world_.skillRadius(*sk);
+        const float ry = rx * abyss::depth;
         const auto kind = cleaveTargetKind_;
         const float radius = enemyDef(kind).radius;
-        const Vec2 offsets[] = {{0.f,0.f},{46.f*direction,-.59f*ry},{88.f*direction,.46f*ry},{125.f*direction,1.16f*ry}};
+        const Vec2 center{origin.x, kFloorY + cfg::kDragonRadius};
+        const Vec2 offsets[] = {{-.66f*rx,0.f},{.65f*rx,.14f*ry},
+                                {.16f*rx,-.56f*ry},{1.14f*rx,0.f}};
         for (const auto offset : offsets) {
-            auto& enemy = world_.spawnEnemy(kind, 1, {x + offset.x, kFloorY + offset.y - radius}, false);
+            auto& enemy = world_.spawnEnemy(kind, 1, center + offset - Vec2{0.f,radius}, false);
             enemy.hp = enemy.maxHp = dragon.attack() * 14.f;
             enemy.stun = 10000.f;
-            enemy.facing = -direction;
+            enemy.facing = offset.x < 0.f ? 1.f : -1.f;
         }
     } else if (sk->demonSkyRift) {
         const auto kind = cleaveTargetKind_;

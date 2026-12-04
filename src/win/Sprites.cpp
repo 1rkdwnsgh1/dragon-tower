@@ -8,6 +8,7 @@
 #include "DemonRecallArt.h"
 #include "DemonTwinShearArt.h"
 #include "DemonSpireArt.h"
+#include "DemonRedLawArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -600,6 +601,30 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonRedLaw; })) {
+        std::array<std::unique_ptr<Gdiplus::Bitmap>, std::size(redLawArt::pages)> pages;
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            const auto relative = std::string("red_law_v5/") + redLawArt::pages[i] + ".png";
+            pages[i] = loadPng(dir / relative, true);
+            if (!pages[i]) warnings_.push_back(label + "/" + relative + ": Red Law atlas missing");
+        }
+        for (const bool front : {false, true}) {
+            PreparedFxTrack track;
+            track.reserve(88);
+            for (const auto& cell : (front ? redLawArt::front : redLawArt::rear)) {
+                PreparedFxFrame f{nullptr,cell.x,cell.y,cell.w,cell.h};
+                if (cell.page >= 0 && pages[static_cast<std::size_t>(cell.page)]) {
+                    const auto& page = pages[static_cast<std::size_t>(cell.page)];
+                    const Gdiplus::Rect rect(cell.sx,cell.sy,cell.w,cell.h);
+                    f.bitmap.reset(page->Clone(rect,PixelFormat32bppPARGB));
+                    if (f.bitmap && f.bitmap->GetLastStatus() != Gdiplus::Ok) f.bitmap.reset();
+                }
+                track.push_back(std::move(f));
+            }
+            preparedFx_[front ? "demon_red_law_front" : "demon_red_law_rear"] = std::move(track);
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(),def.skills.end(),

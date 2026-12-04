@@ -2,22 +2,27 @@
 
 #include "core/MathUtil.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace dt {
 namespace abyss {
 inline constexpr int cap = 6;
 inline constexpr int basicsPerMark = 3;
-inline constexpr float judgment = .82f;
-inline constexpr float duration = 1.46f;
-inline constexpr float depth = .40f;
+inline constexpr std::array<float, 4> pulseTimes{.90f, 1.35f, 1.80f, 2.25f};
+inline constexpr float judgment = 3.10f;
+inline constexpr float duration = 4.40f;
+inline constexpr float depth = .260f;
+inline constexpr float pulseDamage = .10f;
+inline constexpr float finalDamage = .60f;
 
-// The ritual is a six-sided ground seal. The animation draws this same hexagon.
+// The authored oval is on the ground plane; both hit phases use this footprint.
 inline bool inside(float x, float y, float radius) {
     if (radius <= 0.f) return false;
     const float u = std::abs(x) / radius;
     const float v = std::abs(y) / (radius * depth);
-    return v <= 1.f && u + v * .5f <= 1.f;
+    return u*u + v*v <= 1.000001f;
 }
 struct Ledger {
     int marks = 0;
@@ -43,5 +48,6 @@ struct RedLawMark {
     Vec2 center{};
     float radius = 0.f;
     float damage = 0.f;
+    std::size_t pulses = 0;
 };
 }  // namespace dt
