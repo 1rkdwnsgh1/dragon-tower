@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/DemonBloodseal.h"
+#include "Sprites.h"
 #include "core/World.h"
 
 #include <algorithm>
@@ -21,6 +22,28 @@ inline PointF polar(const DotZone& z, float radius, float deg) {
     const float angle = deg * (pi / 180.f);
     return {z.pos.x + z.radius * radius * std::cos(angle),
             z.pos.y + z.radius * demonBloodseal::depthRatio * radius * std::sin(angle)};
+}
+
+inline constexpr int floorWidth = 448, floorHeight = 144, floorFrames = 72, floorColumns = 8;
+inline constexpr int floorFps = 30;
+inline constexpr char floorTrack[] = "demon_bloodseal_floor";
+inline bool drawFloor(Graphics& g, const DotZone& z, const Sprites& sprites) {
+    const auto* track = sprites.fxTrack(floorTrack);
+    if (!track || track->size() != floorFrames) return false;
+    const float age = z.duration - z.remaining;
+    const auto& f = (*track)[std::clamp(static_cast<int>(age * floorFps + .3f), 0, floorFrames - 1)];
+    if (!f.bitmap) return true;
+    // The painted rim, not the outer glow, matches the same ellipse used by damage.
+    const float sx = z.radius / 200.f, sy = z.radius * demonBloodseal::depthRatio / 64.f;
+    const Gdiplus::RectF dest(z.pos.x + (f.x - floorWidth * .5f) * sx,
+                     z.pos.y + (f.y - floorHeight * .5f) * sy, f.w * sx, f.h * sy);
+    if (!g.IsVisible(dest)) return true;
+    const auto previous = g.GetInterpolationMode();
+    if (previous != InterpolationModeBilinear) g.SetInterpolationMode(InterpolationModeBilinear);
+    g.DrawImage(f.bitmap.get(), dest, 0.f, 0.f, static_cast<float>(f.w),
+                static_cast<float>(f.h), UnitPixel);
+    if (previous != InterpolationModeBilinear) g.SetInterpolationMode(previous);
+    return true;
 }
 
 inline void ground(Graphics& g, const DotZone& z) {
@@ -104,7 +127,7 @@ inline void ground(Graphics& g, const DotZone& z) {
 inline void foreground(Graphics& g, const DotZone& z) {
     const auto& seal = *z.bloodseal;
     const float age = z.duration - z.remaining;
-    const float scale = z.radius / 108.f;
+    const float scale = z.radius / 162.f;
     if (age < .38f) {
         const float dir = seal.source.x < z.pos.x ? 1.f : -1.f;
         const PointF origin(seal.source.x + dir * 29.f * scale, seal.source.y - 17.f * scale);

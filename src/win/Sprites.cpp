@@ -11,6 +11,7 @@
 #include "DemonSpireArt.h"
 #include "DemonRedLawArt.h"
 #include "DemonSkyRiftArt.h"
+#include "DemonBloodsealArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -603,6 +604,28 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonBloodseal; })) {
+        using namespace bloodsealArt;
+        constexpr char path[] = "bloodseal_floor.png";
+        auto image = loadPng(dir / path, true);
+        if (image && image->GetWidth() == floorWidth * floorColumns &&
+            image->GetHeight() == floorHeight * (floorFrames / floorColumns)) {
+            PreparedFxTrack track;
+            track.reserve(floorFrames);
+            const Sheet sheet{image.get(), floorFrames, floorWidth, floorHeight, floorColumns};
+            for (int i = 0; i < floorFrames; ++i) {
+                const FxPass pass{sheet, i, 0, 0};
+                auto frame = prepareFxFrame(floorWidth, floorHeight, &pass, 1);
+                if (!frame) break;
+                track.push_back(std::move(*frame));
+            }
+            if (track.size() == floorFrames) preparedFx_[floorTrack] = std::move(track);
+            else warnings_.push_back(label + "/" + path + ": could not prepare Bloodseal frames");
+        } else {
+            warnings_.push_back(label + "/" + path + ": Bloodseal atlas missing or malformed");
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),

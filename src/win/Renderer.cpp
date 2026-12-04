@@ -2359,7 +2359,7 @@ void Renderer::drawDotZones(Graphics& g, const World& w, const Sprites& sprites,
     // 지속 피해 장판
     for (const DotZone& z : w.dots()) {
         if (z.bloodseal) {
-            bloodsealArt::ground(g, z);
+            if (!bloodsealArt::drawFloor(g, z, sprites)) bloodsealArt::ground(g, z);
             continue;
         }
         if (z.soulfireCastId) continue;

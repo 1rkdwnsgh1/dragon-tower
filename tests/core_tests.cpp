@@ -5456,6 +5456,9 @@ static void testDemonRiftbolt(Species demon) {
 static void testDemonBloodseal(Species demon) {
     const auto& skill = speciesDef(demon).skills[1];
     CHECK(skill.demonBloodseal && skill.kind == SkillKind::Zone && skill.unlockLevel == 3);
+    CHECK(skill.radius == 162.f && skill.range == 315.f && skill.power == .95f);
+    CHECK(demonBloodseal::inside(108.f + 1.f, 0.f, skill.radius));
+    CHECK(!demonBloodseal::inside(163.f, 0.f, skill.radius));
     const auto setup = [&](World& w, int level = 3, float scale = 1.f) {
         w.setBounds(kDesk);
         w.setSizeScale(scale);
