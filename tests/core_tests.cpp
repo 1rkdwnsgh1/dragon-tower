@@ -5278,6 +5278,7 @@ static void testDemonRiftLash(Species demon) {
 static void testDemonBlackwind(Species demon) {
     const auto& skill = speciesDef(demon).skills.front();
     CHECK(skill.demonBlackwind && skill.kind == SkillKind::Zone && skill.unlockLevel == 1);
+    CHECK(skill.radius == 110.f && skill.range == 335.f && skill.power == 2.5f);
     CHECK(demonBlackwind::frame(.599f) == 17 && demonBlackwind::frame(.600f) == 18);
     const auto setup = [&](World& w, float scale = 1.f) {
         w.setBounds(kDesk);
@@ -5332,6 +5333,20 @@ static void testDemonBlackwind(Species demon) {
         CHECK(std::fabs(at(inner).hp - expected) < .01f);
         tick(w, .18f);
         CHECK(!w.dragon().skillCast && !w.skillReady(0));
+    }
+    // Just past the old boundary now lands; just past the new one still misses.
+    for (bool depth : {false, true}) {
+        for (float offset : {100.f, 111.f}) {
+            World boundary;
+            setup(boundary);
+            add(boundary, {690.f, 425.f});
+            tick(boundary, 0.f, castInput);
+            auto& e = boundary.enemiesMutable().front();
+            if (depth) e.pos.y += offset * demonBlackwind::radiusY / demonBlackwind::radiusX;
+            else e.pos.x += offset;
+            tick(boundary, .601f);
+            CHECK((e.hp < 1000.f) == (offset < 110.f));
+        }
     }
     World empty;
     setup(empty);
