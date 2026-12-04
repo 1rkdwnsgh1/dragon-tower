@@ -5881,7 +5881,7 @@ static void testDemonExpansionAbyss(Species demon) {
             world.updateCombat(.04f, CombatMode::Direct, {});
     };
     use(0);
-    wait(45);
+    wait(static_cast<int>(std::ceil(backdraft::end / .04f)) + 1);
     CHECK(world.dragon().abyssLedger.marks == 1 && world.dragon().abyssLedger.lastSkill == 4);
     use(1);
     wait(116);

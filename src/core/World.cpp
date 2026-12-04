@@ -1178,13 +1178,27 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 const auto& pose = sp.anims[static_cast<int>(AnimState::Attack)];
                 const float bodyHeight = cfg::kDragonRadius * 3.f * sizeScale_ * pose.renderScale;
                 bool left = d.facing.x < 0.f;
+                const Enemy* target = nullptr;
                 if (aiChoice) {
-                    const Enemy* target = nearestEnemy(d.pos, s.range + bodyHeight * .45f);
+                    target = nearestEnemy(d.pos, s.range + bodyHeight * .45f);
                     if (!target) return false;
                     left = target->pos.x < d.pos.x;
                 }
                 const Vec2 mouth = backdraft::mouth(d.pos, left, bodyHeight, cfg::kDragonRadius);
-                const Vec2 direction = backdraft::direction(left);
+                if (!aiChoice) {
+                    const float sign = left ? -1.f : 1.f;
+                    float best = s.range;
+                    for (const auto& candidate : enemies_) {
+                        if (!candidate.alive || candidate.hopping() ||
+                            (candidate.pos.x - mouth.x) * sign <= 0.f) continue;
+                        const float reach = distance(mouth, candidate.pos) - scaledBody(candidate.radius, sizeScale_);
+                        if (reach < best) { best = reach; target = &candidate; }
+                    }
+                }
+                const float footDelta = target ?
+                    target->pos.y + scaledBody(target->radius, sizeScale_) - (d.pos.y + cfg::kDragonRadius) : 0.f;
+                const Vec2 direction = backdraft::direction(left, target ? target->pos - mouth : Vec2{},
+                                                           footDelta, sizeScale_);
                 const float radius = skillRadius(s);
                 if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& enemy) {
                         return enemy.alive && !enemy.hopping() && backdraft::intersects(enemy.pos - mouth,
@@ -1755,10 +1769,14 @@ void World::hitLine(Vec2 start, Vec2 end, float radius, float damage, bool deton
 
 void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
     if (skill.demonBackdraft) {
-        for (Enemy& enemy : enemies_) {
-            if (!enemy.alive || enemy.hopping() || !backdraft::intersects(enemy.pos - cast.origin, cast.aim,
-                cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_))) continue;
-            if (damageEnemy(enemy, cast.damage / backdraft::ticks))
+        std::vector<int> targets;
+        for (const Enemy& enemy : enemies_) {
+            if (enemy.alive && !enemy.hopping() && backdraft::intersects(enemy.pos - cast.origin, cast.aim,
+                cast.range, cast.radius, scaledBody(enemy.radius, sizeScale_))) targets.push_back(enemy.id);
+        }
+        // Hitting a splitting enemy can spawn a new one and invalidate vector references.
+        for (int id : targets) {
+            if (Enemy* enemy = findEnemy(id); enemy && damageEnemy(*enemy, cast.damage / backdraft::ticks))
                 recordAbyssSkillHit(cast.skill, cast.backdraftAbyssCredited);
         }
         return;

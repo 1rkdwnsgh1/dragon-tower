@@ -2629,12 +2629,13 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
         for (size_t i = 0; i < layers.size(); ++i)
             sheets[i] = sprites.fxSheet(sp.key, std::string("backdraft_") + layers[i]);
         if (std::all_of(sheets.begin(), sheets.end(), [](const Sheet& s) { return s.bmp != nullptr; })) {
-            const int frame = std::clamp(static_cast<int>(cast.elapsed * backdraft::fps + 1e-4f), 0, frames - 1);
-            // Extend only the painted pressure stream. Combat still uses the original hit cone.
+            const Sample sampleFrame = sample(cast.elapsed);
+            // Broaden the painted core across its axis, preserving length and the mouth pivot.
+            constexpr float thickness = backdraft::streamWidthScale;
             const bool left = cast.aim.x < 0.f;
             const Vec2 start = cast.origin - cast.aim * anchorX;
             const Vec2 finish = start + cast.aim * static_cast<float>(width);
-            const float pad = static_cast<float>(height) - anchorY;
+            const float pad = thickness * std::max(anchorY, static_cast<float>(height) - anchorY);
             markRegion(RectF(std::min(start.x, finish.x) - pad, std::min(start.y, finish.y) - pad,
                              std::fabs(finish.x - start.x) + 2.f * pad,
                              std::fabs(finish.y - start.y) + 2.f * pad), 3.f);
@@ -2642,12 +2643,18 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
             g.TranslateTransform(cast.origin.x, cast.origin.y);
             g.RotateTransform(std::atan2(cast.aim.y, cast.aim.x) * 57.2957795f);
             if (left) g.ScaleTransform(1.f, -1.f);
-            for (const Sheet& sheet : sheets) {
-                const FrameCache::Source source{sheet.bmp, width * (frame % columns),
-                                                height * (frame / columns), width, height};
-                drawFrameDirect(g, source, width * .5f - anchorX, height * .5f - anchorY,
-                                static_cast<float>(width), static_cast<float>(height), false, 0.f, 1.f);
-            }
+            const auto pastePass = [&](int frame, float alpha) {
+                if (alpha < .005f) return;
+                frame = std::clamp(frame, 0, frames-1);
+                for (const Sheet& sheet : sheets) {
+                    const FrameCache::Source source{sheet.bmp, width*(frame % columns),
+                                                    height*(frame / columns), width, height};
+                    drawFrameDirect(g, source, width*.5f-anchorX, (height*.5f-anchorY)*thickness,
+                                    static_cast<float>(width), thickness*height, false, 0.f, alpha);
+                }
+            };
+            pastePass(sampleFrame.current, 1.f-sampleFrame.fade);
+            pastePass(sampleFrame.next, sampleFrame.fade);
             g.Restore(state);
             return;
         }

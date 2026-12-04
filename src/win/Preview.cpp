@@ -411,15 +411,16 @@ void PreviewWindow::reset() {
             def.anims[static_cast<int>(AnimState::Attack)].renderScale;
         const Vec2 mouth = backdraft::mouth(origin, left, height, cfg::kDragonRadius);
         const Vec2 ray = backdraft::direction(left);
-        const Vec2 cross{-ray.y, ray.x};
-        constexpr float distances[] = {.35f, .78f, .69f};
-        constexpr float lateral[] = {.06f, -.30f, 1.70f};
+        constexpr float distances[] = {.43f, .79f, .73f};
+        constexpr float lateral[] = {0.f, .10f, 1.81f};
+        const float elevation = std::tan(captureAim_ * 0.0174532925f);
         for (int i = 0; i < 3; ++i) {
             const auto kind = cleaveTargetKind_;
-            const Vec2 pos = mouth + ray * (sk->range * distances[i]) +
-                cross * (lateral[i] * world_.skillRadius(*sk));
+            const float x = sk->range * distances[i];
+            const float level = origin.y + cfg::kDragonRadius - enemyDef(kind).radius * captureScale_;
+            const Vec2 pos{mouth.x + ray.x*x, level - elevation*x + lateral[i]*world_.skillRadius(*sk)};
             auto& enemy = world_.spawnEnemy(kind, 1, pos, false);
-            enemy.hp = enemy.maxHp = dragon.attack() * 12.f;
+            enemy.hp = enemy.maxHp = dragon.attack() * 30.f;
             enemy.stun = 10000.f;
             enemy.facing = -direction;
         }

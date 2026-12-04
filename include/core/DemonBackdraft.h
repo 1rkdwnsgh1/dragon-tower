@@ -5,11 +5,33 @@
 #include <algorithm>
 #include <cmath>
 
+// Shared gameplay timeline for sustained breaths, including Revenant Bonestorm.
+namespace dt::sustainedBreathTiming {
+inline constexpr float frameSeconds = .12f;
+inline constexpr float firstHit = 4 * frameSeconds, interval = .25f;
+inline constexpr int ticks = 10;
+inline constexpr float recovery = 4 * frameSeconds;
+inline constexpr float tailStart = firstHit + ticks*interval, end = tailStart + recovery;
+}
+
 namespace dt::backdraft {
-inline constexpr float firstHit = .30f, interval = .18f, tailStart = 1.30f, end = 1.58f;
-inline constexpr int ticks = 6, fps = 30;
-inline constexpr float mouthX = 237.f, mouthY = 164.f, slope = .16f;
-inline Vec2 direction(bool left) { return Vec2{left ? -1.f : 1.f, slope}.normalized(); }
+using sustainedBreathTiming::firstHit;
+using sustainedBreathTiming::interval;
+using sustainedBreathTiming::ticks;
+using sustainedBreathTiming::tailStart;
+using sustainedBreathTiming::end;
+inline constexpr int fps = 30;
+inline constexpr float mouthX = 237.f, mouthY = 164.f;
+inline constexpr float levelTolerance = 24.f, maxSlope = .62f;
+inline constexpr float streamWidthScale = 1.25f;
+inline Vec2 direction(bool left, Vec2 fromMouth = {}, float footDelta = 0.f, float size = 1.f) {
+    const float sign = left ? -1.f : 1.f;
+    const float ahead = sign * fromMouth.x;
+    if (ahead < .01f || std::fabs(footDelta) <= levelTolerance * std::max(.75f, size))
+        return {sign, 0.f};
+    const float slope = std::clamp(fromMouth.y / ahead, -maxSlope, maxSlope);
+    return Vec2{sign, slope}.normalized();
+}
 inline Vec2 mouth(Vec2 actor, bool left, float bodyHeight, float footOffset) {
     return actor + Vec2{(left ? -1.f : 1.f) * (mouthX / 256.f - .5f) * bodyHeight,
                        footOffset + (mouthY - 240.f) / 256.f * bodyHeight};

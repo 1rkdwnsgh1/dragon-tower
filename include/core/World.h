@@ -425,12 +425,12 @@ inline Vec2 furnaceBreathMouth(AnimState state, int frame, bool idleVent = false
 }
 
 struct BreathCast {
-    static constexpr float frameSeconds = 0.12f;
-    static constexpr float impactTime = 4 * frameSeconds;
+    static constexpr float frameSeconds = sustainedBreathTiming::frameSeconds;
+    static constexpr float impactTime = sustainedBreathTiming::firstHit;
     static constexpr float endTime = 12 * frameSeconds;
     static constexpr float duration = 16 * frameSeconds;
-    static constexpr int sustainedTicks = 10;
-    static constexpr float tickInterval = 0.25f;
+    static constexpr int sustainedTicks = sustainedBreathTiming::ticks;
+    static constexpr float tickInterval = sustainedBreathTiming::interval;
     static constexpr int openMouthFrame = 3;  // Zero-based frame of the Revenant attack sheet.
     int skill = -1;
     Vec2 origin, aim;

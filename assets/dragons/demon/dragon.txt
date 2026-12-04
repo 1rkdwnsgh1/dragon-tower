@@ -98,13 +98,13 @@ fx_fps=30
 
 [skill.5]
 name=지옥 역화
-desc=바라보는 쪽으로 검은 숨결을 뿜는다. 점점 넓어지는 숨결에 닿은 적에게 6번 연속 피해를 준다.
+desc=전방으로 넓은 선홍 압력파를 내뿜어 범위 안 적에게 최대 10번 피해를 준다.
 kind=Line
 level=11
 cooldown=13
-power=3.0
+power=15.6
 range=275
-radius=64
+radius=80
 scale_with_size=yes
 demon_backdraft=yes
 fx_fps=30
