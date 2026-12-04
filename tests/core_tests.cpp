@@ -5728,7 +5728,7 @@ static void testDemonRecall(Species demon) {
     if (def.skills.size() < 7) return;
     const auto& skill = def.skills[6];
     CHECK(skill.demonRecall && skill.kind == SkillKind::Dash && skill.unlockLevel == 13);
-    CHECK(skill.range == 316.f && skill.duration == 2.4f);
+    CHECK(skill.range == 632.f && skill.duration == 2.4f && skill.scaleWithSize);
     const Vec2 start{520.f,400.f};
     const auto setup = [&](World& w, Vec2 pos = {520.f,400.f}, int level = 13, float scale = 1.f) {
         w.setBounds(kDesk);
@@ -5786,14 +5786,26 @@ static void testDemonRecall(Species demon) {
     CHECK(w.enemies().front().hp==1000.f && w.dragon().invuln==0.f);
 
     World vertical;
-    setup(vertical,{520.f,650.f},13,1.5f);
+    setup(vertical,{520.f,650.f},13,.75f);
     step(vertical,0.f,true,{0,-1});
     step(vertical,finish+.001f);
-    const Vec2 there = {520.f,650.f-skill.range*1.5f};
+    const Vec2 there = {520.f,650.f-skill.range*.75f};
     CHECK(distance(vertical.dragon().pos,there)<.01f && vertical.dragon().recallAnchor);
     step(vertical,skill.duration+.01f,true);
     CHECK(!vertical.dragon().recallAnchor && !vertical.dragon().recallFlight &&
           distance(vertical.dragon().pos,there)<.01f);
+
+    World large;
+    setup(large, start, 13, 1.5f);
+    step(large, 0.f, true);
+    step(large, finish + .01f);
+    CHECK(distance(large.dragon().pos, start + Vec2{948.f, 0.f}) < .01f);
+
+    World clipped;
+    setup(clipped, {1300.f, start.y});
+    step(clipped, 0.f, true);
+    step(clipped, finish + .01f);
+    CHECK(distance(clipped.dragon().pos, {kDesk.right() - cfg::kDragonRadius, start.y}) < .01f);
 
     World edge;
     setup(edge,{cfg::kDragonRadius,start.y});
