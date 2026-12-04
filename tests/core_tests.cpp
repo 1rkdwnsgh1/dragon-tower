@@ -6047,7 +6047,8 @@ static void testDemonAbyss(Species demon) {
     CHECK(judged.dragon().skillCast->redLaw->radius == 472.f);
     for (std::size_t i = 1; i < abyss::pulseTimes.size(); ++i)
         CHECK(std::abs(abyss::pulseTimes[i] - abyss::pulseTimes[i-1] - .15f) < .0001f);
-    CHECK(std::abs(abyss::pulseDamage * abyss::pulseTimes.size() + abyss::finalDamage - 1.f) < .0001f);
+    CHECK(abyss::pulseTimes.size() == 10);
+    CHECK(std::abs(abyss::pulseDamage - .04f) < .0001f);
     tick(judged,.89f);
     CHECK(judged.dragon().abyssLedger.full() && judged.enemies()[0].hp == 10000.f);
     tick(judged,.02f);
@@ -6065,7 +6066,7 @@ static void testDemonAbyss(Species demon) {
     const float beforeFinal = judged.enemies()[2].hp;
     tick(judged,.9f);
     CHECK(judged.dragon().skillCast && judged.dragon().skillCast->hitDone);
-    CHECK(std::abs(judged.enemies()[2].hp - (beforeFinal - power * abyss::finalDamage)) < .02f);
+    CHECK(std::abs(judged.enemies()[2].hp - (beforeFinal - power * (.60f * 5.f))) < .02f);
     const float hp = judged.enemies()[2].hp;
     tick(judged,1.3f);
     CHECK(judged.enemies()[2].hp == hp && !judged.dragon().skillCast && judged.dragon().abyssLedger.marks == 0);

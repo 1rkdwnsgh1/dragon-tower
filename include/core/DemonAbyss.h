@@ -15,7 +15,7 @@ inline constexpr float judgment = 3.10f;
 inline constexpr float duration = 4.40f;
 inline constexpr float depth = .260f;
 inline constexpr float pulseDamage = .40f / pulseTimes.size();
-inline constexpr float finalDamage = .60f;
+inline constexpr float finalDamage = 3.00f; // 5x the original .60 finisher; pulses are unchanged.
 
 // The authored oval is on the ground plane; both hit phases use this footprint.
 inline bool inside(float x, float y, float radius) {
