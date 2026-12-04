@@ -45,8 +45,8 @@ struct Atlas {
     int w, h, frames, columns;
 };
 inline constexpr Atlas atlases[] = {
-    {"portal",264,90,81,9}, {"volume",164,256,17,6}, {"core",35,256,9,9},
-    {"rays",176,256,75,9}, {"impact_far",196,43,21,7}, {"impact_near",196,43,14,7}
+    {"portal",264,90,106,9}, {"volume",164,256,17,6}, {"core",35,256,9,9},
+    {"rays",176,256,100,9}, {"impact_far",196,43,21,7}, {"impact_near",196,43,14,7}
 };
 inline Gdiplus::RectF bounds(const SkyRiftZone& z) {
     const float s=z.radius/76.f, sky=z.center.y-z.radius*demonSkyRift::heightPerRadius;
@@ -116,7 +116,7 @@ inline void draw(Gdiplus::Graphics& g, const SkyRiftZone& zone, const Sprites& s
         layer(4,phase(footAge,.84f,21),floor-24.f*s,192.f*s,34.f*s,contact);
         layer(5,phase(footAge,.53f,14),floor-13.f*s,142.f*s,24.f*s,contact);
     }
-    const int gateFrame=std::clamp(static_cast<int>(t*25.f+.0001f),0,80);
+    const int gateFrame=std::clamp(static_cast<int>(t*25.f+.0001f),0,atlases[0].frames-1);
     if (!layer(0,gateFrame,sky-45.f*s,264.f*s,90.f*s,1.f)) {
         Pen seal(Color(static_cast<BYTE>(190.f*open),237,44,29),2.f*s);
         g.DrawEllipse(&seal,x-72.f*s,sky-12.f*s,144.f*s,24.f*s);

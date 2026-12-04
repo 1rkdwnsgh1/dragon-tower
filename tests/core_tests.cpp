@@ -5647,13 +5647,22 @@ static void testDemonSkyRift(Species demon) {
     prepare(cadence, 1.f);
     const int full = add(cadence, {625.f, 400.f + cfg::kDragonRadius});
     cadence.updateCombat(0.f, CombatMode::Direct, use);
-    cadence.updateCombat(3.12f, CombatMode::Direct, {});
-    // Eleven pulses .50, .75, ... 3.00. Finishing the closing tail adds no hits.
-    const float expected = 1000.f - 11.f * cadence.dragon().attack() * skill.power;
+    CHECK(std::fabs(skill.power-.68f)<.0001f && std::fabs(skill.duration-4.25f)<.0001f);
+    const float perPulse = cadence.dragon().attack() * .68f;
+    cadence.updateCombat(.49f, CombatMode::Direct, {});
+    CHECK(at(cadence, full).hp == 1000.f);
+    cadence.updateCombat(.02f, CombatMode::Direct, {});
+    CHECK(std::fabs(at(cadence, full).hp - (1000.f-perPulse)) < .01f);
+    cadence.updateCombat(2.61f, CombatMode::Direct, {});
+    CHECK(std::fabs(at(cadence, full).hp - (1000.f-11.f*perPulse)) < .01f);
+    CHECK(cadence.skyRifts().size()==1);
+    cadence.updateCombat(.90f, CombatMode::Direct, {});
+    // Fifteen pulses .50, .75, ... 4.00. The closing tail does not deal damage.
+    const float expected = 1000.f - 15.f*perPulse;
     CHECK(std::fabs(at(cadence, full).hp - expected) < .01f);
-    cadence.updateCombat(.13f, CombatMode::Direct, {});
+    CHECK(cadence.skyRifts().size()==1);
+    cadence.updateCombat(.24f, CombatMode::Direct, {});
     CHECK(std::fabs(at(cadence, full).hp - expected) < .01f);
-    cadence.updateFx(0.f, true);
     CHECK(cadence.skyRifts().empty());
     World locked;
     prepare(locked, 1.f, 1.f, 8);
