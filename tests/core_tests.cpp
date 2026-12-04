@@ -5728,7 +5728,7 @@ static void testDemonRecall(Species demon) {
     if (def.skills.size() < 7) return;
     const auto& skill = def.skills[6];
     CHECK(skill.demonRecall && skill.kind == SkillKind::Dash && skill.unlockLevel == 13);
-    CHECK(skill.range == 632.f && skill.duration == 2.4f && skill.scaleWithSize);
+    CHECK(skill.range == 316.f && skill.duration == 2.4f && skill.scaleWithSize);
     const Vec2 start{520.f,400.f};
     const auto setup = [&](World& w, Vec2 pos = {520.f,400.f}, int level = 13, float scale = 1.f) {
         w.setBounds(kDesk);
@@ -5795,11 +5795,24 @@ static void testDemonRecall(Species demon) {
     CHECK(!vertical.dragon().recallAnchor && !vertical.dragon().recallFlight &&
           distance(vertical.dragon().pos,there)<.01f);
 
+    // Verify actual landing distance at every growth step and beyond the cap.
+    const std::array<float, 8> levelDistances{316.f, 340.f, 364.f, 388.f,
+                                              412.f, 436.f, 460.f, 484.f};
+    for (size_t n = 0; n < levelDistances.size(); ++n) {
+        World leveled;
+        setup(leveled, start, 13 + static_cast<int>(n));
+        step(leveled, 0.f, true);
+        step(leveled, finish + .01f);
+        CHECK(distance(leveled.dragon().pos, start + Vec2{levelDistances[n], 0.f}) < .01f);
+    }
     World large;
-    setup(large, start, 13, 1.5f);
+    setup(large, start, cfg::kMaxLevel, 1.5f);
     step(large, 0.f, true);
     step(large, finish + .01f);
-    CHECK(distance(large.dragon().pos, start + Vec2{948.f, 0.f}) < .01f);
+    CHECK(distance(large.dragon().pos, start + Vec2{726.f, 0.f}) < .01f);
+    step(large, armTime + .01f, true);
+    step(large, finish + .01f);
+    CHECK(distance(large.dragon().pos, start) < .01f);
 
     World clipped;
     setup(clipped, {1300.f, start.y});

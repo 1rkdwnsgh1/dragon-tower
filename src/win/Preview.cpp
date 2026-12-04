@@ -427,8 +427,10 @@ void PreviewWindow::reset() {
             enemy.facing = -direction;
         }
     } else if (sk->demonRecall) {
+        const float travel = demonRecall::travelRange(sk->range, dragon.level, sk->unlockLevel,
+                                                      sk->scaleWithSize ? captureScale_ : 1.f);
         auto& marker = world_.spawnEnemy(cleaveTargetKind_, 1,
-            origin + Vec2{direction * (sk->range*captureScale_ + 53.f), 57.f}, false);
+            origin + Vec2{direction * (travel + 53.f), 57.f}, false);
         marker.stun = 10000.f;
         marker.hp = marker.maxHp = dragon.attack() * 20.f;
         marker.facing = -direction;

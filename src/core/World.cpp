@@ -989,8 +989,9 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             }
             if (dir.length() < .01f) dir = d.facing;
             if (dir.length() < .01f) dir = {1.f, 0.f};
-            const auto spot = recallLanding(start, start + dir.normalized() *
-                                           (s.range * (s.scaleWithSize ? sizeScale_ : 1.f)));
+            const float travel = demonRecall::travelRange(s.range, d.level, s.unlockLevel,
+                                                          s.scaleWithSize ? sizeScale_ : 1.f);
+            const auto spot = recallLanding(start, start + dir.normalized() * travel);
             if (!spot) return false;
             landing = *spot;
             d.skillCd[static_cast<size_t>(i)] = s.cooldown;
