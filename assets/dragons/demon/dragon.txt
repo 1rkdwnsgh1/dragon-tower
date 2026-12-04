@@ -112,11 +112,11 @@ fx_fps=30
 ; Lv.12 / 15 seconds. Power is per separately aimed shot.
 [skill.6]
 name=봉인 첨탑
-desc=바라보는 쪽에 검은 첨탑을 세운다. 첨탑은 가까운 적 하나를 골라 최대 다섯 번 봉인 파편을 발사한다.
+desc=설치한 첨탑이 사거리 안의 모든 적에게 선홍 레이저를 연결한다. 연결을 끝까지 유지한 적에게만 낙인이 한 번 폭발한다.
 kind=Projectile
 level=12
 cooldown=15
-power=0.62
+power=3.10
 range=255
 scale_with_size=yes
 demon_spire=yes

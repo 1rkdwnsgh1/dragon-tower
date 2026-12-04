@@ -1839,7 +1839,20 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     drawRiftLash(g, w, sprites, cs, false);
     for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
-    spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
+    spireArt::each(w, [&](const auto& spire) {
+        const auto p = spire.foot;
+        const float z = spire.scale;
+        markRegion(RectF(p.x - 67.f*z, p.y - 95.f*z, 134.f*z, 122.f*z));
+        for (const auto& link : spire.links) {
+            const Vec2 from = spire.nozzle(), to = link.contact;
+            const float pad = 24.f*z;
+            markRegion(RectF(std::min(from.x,to.x)-pad, std::min(from.y,to.y)-pad,
+                             std::fabs(to.x-from.x)+2.f*pad, std::fabs(to.y-from.y)+2.f*pad));
+        }
+        for (const auto& at : spire.impacts)
+            markRegion(RectF(at.x-42.f*z, at.y-42.f*z, 84.f*z, 84.f*z));
+        spireArt::structure(g, spire, sprites);
+    });
     redLawArt::draw(g, w.dragon(), false);
     if (layeredFlames) {
         drawSoulfire(g, w, sprites, SoulfirePass::Rear);
@@ -1857,7 +1870,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     }
     for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
-    spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
+    spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });
     redLawArt::draw(g, w.dragon(), true);
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
     drawRiftLash(g, w, sprites, cs, true);
@@ -2435,7 +2448,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, false);
         redLawArt::draw(g, w.dragon(), false);
     }
-    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire); });
+    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire, sprites); });
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -2470,7 +2483,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, true);
         redLawArt::draw(g, w.dragon(), true);
     }
-    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire); });
+    if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);

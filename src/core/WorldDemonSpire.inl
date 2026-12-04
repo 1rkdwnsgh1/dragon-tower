@@ -8,18 +8,18 @@ bool World::placeDemonSpire(int skillIndex, const SkillDef& skill, bool aiChoice
     const float reach = skill.range * (skill.scaleWithSize ? scale : 1.f);
     if (reach <= 0.f) return false;
     const float direction = actor.facing.x < 0.f ? -1.f : 1.f;
-    const Vec2 castFrom = actor.pos + Vec2{direction * 22.f * scale, -14.f * scale};
     const float margin = std::min(bounds_.w * .5f, 24.f * scale);
     const float x = std::clamp(actor.pos.x + direction * demonSpire::placement * scale,
                                bounds_.x + margin, bounds_.right() - margin);
     const float y = std::clamp(actor.pos.y + cfg::kDragonRadius, bounds_.y, bounds_.bottom());
     const Vec2 foot{x, y};
-    // Direct players can prepare an empty position; AI keeps its cooldown if it has no shot.
-    if (aiChoice && !nearestEnemy(foot, reach)) return false;
+    // Direct players can pre-place; auto-cast uses the same center test as acquisition.
+    if (aiChoice && std::none_of(enemies_.begin(), enemies_.end(), [&](const Enemy& e) {
+            return e.alive && !e.hopping() && distance(foot, e.pos) <= reach;
+        })) return false;
     actor.demonSpire.emplace();
     auto& spire = *actor.demonSpire;
     spire.foot = foot;
-    spire.castFrom = castFrom;
     spire.scale = scale;
     spire.attackRadius = reach;
     spire.skillIndex = skillIndex;
@@ -32,49 +32,35 @@ bool World::placeDemonSpire(int skillIndex, const SkillDef& skill, bool aiChoice
 void World::advanceDemonSpire(DragonActor& actor, float dt) {
     if (!actor.demonSpire || dt <= 0.f) return;
     auto& spire = *actor.demonSpire;
-    const float end = std::min(spire.age + dt, demonSpire::lifetime);
-    auto advanceBolt = [&](float elapsed) {
-        spire.impactLeft = std::max(0.f, spire.impactLeft - elapsed);
-        if (!spire.bolt || elapsed <= 0.f) return;
-        auto& bolt = *spire.bolt;
-        Enemy* enemy = findEnemy(bolt.target);
-        if (!enemy || enemy->hopping()) {
-            spire.bolt.reset();
-            return;
-        }
-        const Vec2 delta = enemy->pos - bolt.position;
-        const float length = delta.length();
-        const float speed = demonSpire::boltSpeed * spire.scale;
-        const float travel = std::min(bolt.left, elapsed);
-        const Vec2 aim = length > .001f ? delta * (1.f / length) : bolt.direction;
-        const float arrival = std::max(0.f, length - enemy->radius * .47f) / speed;
-        if (arrival <= travel) {
-            spire.impact = bolt.position + aim * (arrival * speed);
-            spire.impactDirection = aim;
-            spire.impactLeft = std::max(0.f, demonSpire::impactLife - (elapsed - arrival));
-            spire.bolt.reset();
-            if (damageEnemy(*enemy, spire.damage) && spire.playerOwned)
-                recordAbyssSkillHit(spire.skillIndex, spire.passiveCredited);
-            return;
-        }
-        bolt.position += aim * (travel * speed);
-        bolt.direction = aim;
-        bolt.left -= travel;
-        if (bolt.left <= 1.e-6f) spire.bolt.reset();
+    spire.age = std::min(spire.age + dt, demonSpire::lifetime);
+    const auto eligible = [&](const Enemy& e) {
+        return e.alive && !e.hopping() && distance(spire.foot, e.pos) <= spire.attackRadius;
     };
-
-    float cursor = spire.age;
-    while (spire.nextShot < demonSpire::fireTimes.size() &&
-           end + 1.e-6f >= demonSpire::fireTimes[spire.nextShot]) {
-        const float mark = std::min(end, demonSpire::fireTimes[spire.nextShot++]);
-        advanceBolt(mark - cursor);
-        cursor = mark;
-        if (Enemy* e = nearestEnemy(spire.foot, spire.attackRadius)) {
-            const Vec2 origin = spire.nozzle();
-            spire.bolt = demonSpire::Bolt{e->id, origin, (e->pos - origin).normalized()};
-        }
+    if (!spire.fired && spire.age + 1.e-6f >= demonSpire::fireTime) {
+        spire.fired = true;
+        for (const Enemy& e : enemies_)
+            if (eligible(e)) spire.links.push_back({e.id, e.pos});
     }
-    advanceBolt(end - cursor);
-    spire.age = end;
+    if (!spire.links.empty()) {
+        auto it = std::remove_if(spire.links.begin(), spire.links.end(), [&](demonSpire::Link& link) {
+            const Enemy* e = findEnemy(link.target);
+            if (!e || !eligible(*e)) return true;
+            link.contact = e->pos;
+            return false;
+        });
+        spire.links.erase(it, spire.links.end());
+    }
+    if (!spire.resolved && spire.age + 1.e-6f >= demonSpire::detonationTime) {
+        spire.resolved = true;
+        for (const auto& link : spire.links) {
+            // Damage can spawn enemies and reallocate enemies_; resolve each tracked ID afresh.
+            if (Enemy* e = findEnemy(link.target); e && eligible(*e) && damageEnemy(*e, spire.damage)) {
+                spire.impacts.push_back(link.contact);
+                if (spire.playerOwned) recordAbyssSkillHit(spire.skillIndex, spire.passiveCredited);
+            }
+        }
+        spire.links.clear();
+    }
+    if (spire.age >= demonSpire::detonationTime + demonSpire::impactLife) spire.impacts.clear();
     if (spire.age + 1.e-6f >= demonSpire::lifetime) actor.demonSpire.reset();
 }

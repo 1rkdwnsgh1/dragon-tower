@@ -1,17 +1,20 @@
 #pragma once
 
 #include "core/World.h"
+#include "Sprites.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <gdiplus.h>
 
 namespace dt::win::spireArt {
 using namespace Gdiplus;
+inline constexpr std::array<const char*, 12> assets = {
+    "tower", "ground", "fissure", "fragment-a", "fragment-b", "fragment-c", "soot",
+    "laser", "aperture", "contact", "mark", "rupture"
+};
 inline float sat(float x) { return std::clamp(x, 0.f, 1.f); }
 inline float curve(float x) { x = sat(x); return x * x * (3.f - 2.f * x); }
-inline Color ink(BYTE r, BYTE g, BYTE b, float a) {
-    return Color(static_cast<BYTE>(255.f * sat(a)), r, g, b);
-}
+inline float fade(float t, float start, float span) { return 1.f - curve((t - start) / span); }
 inline constexpr float pi = 3.14159265f;
 
 template<typename Fn>
@@ -21,144 +24,99 @@ inline void each(const World& world, const Fn& fn) {
         if (member.actor.demonSpire) fn(*member.actor.demonSpire);
 }
 
-inline void structure(Graphics& g, const demonSpire::Spire& spire) {
-    const float z = spire.scale;
-    const float a = spire.age;
-    const float rest = demonSpire::lifetime - a;
-    const float vanish = curve(rest / .35f);
-    const float rise = curve((a - .065f) / .33f) * (spire.bolt ? 1.f : .63f + .37f * vanish);
-    const float baseAlpha = vanish * (.52f + .48f * curve(a / .17f));
-    const float charge = spire.nextShot == demonSpire::fireTimes.size() ? 0.f :
-        curve(1.f - (demonSpire::fireTimes[spire.nextShot] - a) / .18f);
-    const float fire = spire.nextShot == 0 ? 0.f :
-        1.f - curve((a - demonSpire::fireTimes[spire.nextShot - 1]) / .14f);
-    const float hot = std::max(charge * .74f, fire);
-    const auto pad = [&](float x, float y) { return PointF(spire.foot.x + x*z, spire.foot.y + y*z); };
-    const auto up = [&](float x, float y) { return PointF(spire.foot.x + x*z, spire.foot.y + y*z*rise); };
+inline void paint(Graphics& g, const Sprites& sprites, const char* asset, Vec2 center,
+                  float w, float h, float alpha = 1.f, float angle = 0.f) {
+    if (alpha <= .004f || w <= .02f || h <= .02f) return;
+    Bitmap* bmp = sprites.get(std::string("demon_spire_") + asset);
+    if (!bmp) return;
+    const auto state = g.Save();
+    g.TranslateTransform(center.x, center.y);
+    if (angle != 0.f) g.RotateTransform(angle * (180.f / pi));
+    ColorMatrix tint = {{{1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0}, {0,0,0,sat(alpha),0}, {0,0,0,0,1}}};
+    ImageAttributes attrs;
+    attrs.SetColorMatrix(&tint);
+    attrs.SetWrapMode(WrapModeTileFlipXY);
+    g.DrawImage(bmp, Gdiplus::RectF(-w*.5f, -h*.5f, w, h), 0.f, 0.f,
+                static_cast<float>(bmp->GetWidth()), static_cast<float>(bmp->GetHeight()), UnitPixel, &attrs);
+    g.Restore(state);
+}
 
-    PointF foot[] = {pad(-30,5),pad(-13,-9),pad(19,-8),pad(33,4),pad(11,12),pad(-16,12)};
-    SolidBrush shade(ink(17,12,18,.53f * baseAlpha));
-    g.FillPolygon(&shade, foot, 6);
-    Pen seal(ink(165,33,28,.72f * baseAlpha + .23f*hot), 1.25f*z);
-    PointF cornerA[] = {pad(-29,4),pad(-14,-8),pad(-2,-8)};
-    PointF cornerB[] = {pad(8,11),pad(30,5),pad(20,-2)};
-    g.DrawLines(&seal, cornerA, 3);
-    g.DrawLines(&seal, cornerB, 3);
-    if (rise <= .005f) return;
-
-    // Opaque faceted obsidian rather than a soft pillar of smoke or flame.
-    const float hullAlpha = vanish * curve(a / .18f);
-    PointF hull[] = {up(-21,2),up(-19,-17),up(-13,-27),up(-18,-51),
-                     up(-5,-59),up(5,-77),up(18,-62),up(13,-39),
-                     up(22,-23),up(20,-3),up(9,5)};
-    SolidBrush deep(ink(25,25,33,hullAlpha));
-    Pen boundary(ink(105,103,112,hullAlpha * .86f), 1.25f*z);
-    g.FillPolygon(&deep,hull,11);
-    g.DrawPolygon(&boundary,hull,11);
-
-    PointF left[] = {up(-21,2),up(-19,-17),up(-13,-27),up(-18,-51),
-                     up(-5,-59),up(1,-48),up(-6,-35),up(0,-12),up(-8,4)};
-    PointF mid[] = {up(-8,4),up(0,-12),up(-6,-35),up(1,-48),up(5,-77),
-                    up(18,-62),up(7,-45),up(8,-23),up(4,-9),up(9,5)};
-    PointF tip[] = {up(-4,-60),up(5,-77),up(18,-62),up(2,-57)};
-    SolidBrush slate(ink(50,48,59,hullAlpha));
-    SolidBrush glass(ink(35,33,43,hullAlpha));
-    SolidBrush glint(ink(95,82,90,hullAlpha * .86f));
-    g.FillPolygon(&slate,left,9);
-    g.FillPolygon(&glass,mid,10);
-    g.FillPolygon(&glint,tip,4);
-
-    Pen veinShadow(ink(74,15,23,hullAlpha), 5.5f*z);
-    Pen vein(ink(213,36,26,hullAlpha * (.55f + .42f*hot)), 1.65f*z);
-    PointF crack[] = {up(8,-65),up(4,-53),up(8,-43),up(0,-32),up(5,-18),up(0,-7)};
-    g.DrawLines(&veinShadow,crack,6);
-    g.DrawLines(&vein,crack,6);
-    PointF smallCut[] = {up(-13,-49),up(-8,-37),up(-12,-23),up(-7,-16)};
-    Pen notch(ink(172,48,35,hullAlpha * (.43f + .44f*hot)), 1.1f*z);
-    g.DrawLines(&notch,smallCut,4);
-    g.DrawLine(&notch, up(7,-28), up(16,-18));
+inline void structure(Graphics& g, const demonSpire::Spire& spire, const Sprites& sprites) {
+    const float t = spire.age, z = spire.scale;
+    const float live = fade(t, 4.21f, .37f);
+    const auto place = [&](float x, float y) { return spire.foot + Vec2{x*z, y*z}; };
+    const float settle = (t - .22f) / .085f;
+    const float jolt = std::exp(-settle * settle);
+    paint(g, sprites, "ground", place(0.f, 2.f + jolt*1.8f), 102.f*z, 32.f*z, live*curve((t-.045f)/.11f));
+    const float spread = curve((t-.023f)/.155f);
+    if (spread > 0.f && t < .80f) {
+        const auto state = g.Save();
+        g.SetClip(Gdiplus::RectF(spire.foot.x - 54.f*z*spread, spire.foot.y - 24.f*z,
+                        108.f*z*spread, 48.f*z), CombineModeIntersect);
+        paint(g, sprites, "fissure", place(0.f, 2.f), 102.f*z, 30.f*z, fade(t,.25f,.55f));
+        g.Restore(state);
+    }
     for (int i = 0; i < 3; ++i) {
-        const float y = -16.f - 7.f * i;
-        PointF runic[] = {up(-11,y),up(-7,y-4.f),up(-4,y-1.f),up(-8,y+2.f)};
-        g.DrawLines(&notch,runic,4);
+        const float dt = t - (.188f + i*.045f);
+        if (dt <= 0.f || dt >= .49f) continue;
+        const float side = i == 1 ? -1.f : 1.f;
+        paint(g, sprites, "soot", place(side*(25.f + 60.f*dt), -2.f - 19.f*dt),
+              (24.f + 50.f*dt)*z, (9.f + 24.f*dt)*z, .62f*curve(dt/.07f)*fade(dt,.13f,.36f), -side*.13f);
     }
-
-    if (hot > .05f) {
-        const float s = (3.f + 4.f*hot)*z;
-        const auto p = up(0,-demonSpire::apex);
-        PointF aperture[] = {{p.X,p.Y-s*1.65f},{p.X+s,p.Y+.5f*s},
-                             {p.X,p.Y+s*1.2f},{p.X-s,p.Y+.5f*s}};
-        SolidBrush halo(ink(112,18,20,.85f*hot*hullAlpha));
-        Pen beam(ink(247,57,33,hot*hullAlpha),1.9f*z);
-        g.FillPolygon(&halo,aperture,4);
-        g.DrawPolygon(&beam,aperture,4);
-    }
-
-    if (a < .49f) for (int i = 0; i < 10; ++i) {
-        const float t = sat((a - .045f * static_cast<float>(i % 4)) / .45f);
-        const float opacity = 4.f * t * (1.f-t) * .75f;
-        const float dir = i % 2 == 0 ? -1.f : 1.f;
-        const float x = dir * (10.f + 7.f * (i%4) + t*(9.f+2.f*i));
-        const float y = -(10.f + (11.f+6.f*i)*t) * (1.f - .36f*t);
-        PointF chip[] = {pad(x-2.5f,y+2),pad(x+dir*1.5f,y-4),pad(x+3,y+2)};
-        SolidBrush fleck(ink(141,42,33,opacity*vanish));
-        g.FillPolygon(&fleck,chip,3);
-    }
+    const float rise = curve((t-.153f)/.168f);
+    if (rise <= 0.f) return;
+    const float bump = t > .285f ? 4.2f * std::sin(pi * sat((t-.285f)/.13f)) : 0.f;
+    const float shift = 90.f*(1.f-rise) - bump;
+    const auto state = g.Save();
+    g.SetClip(Gdiplus::RectF(spire.foot.x - 38.f*z, spire.foot.y - 95.f*z,
+                    76.f*z, 99.f*z), CombineModeIntersect);
+    paint(g, sprites, "tower", place(0.f, -38.f + shift), 54.3f*z, 83.f*z, live);
+    g.Restore(state);
 }
 
-inline void foreground(Graphics& g, const demonSpire::Spire& spire) {
-    const float z = spire.scale;
-    if (spire.age > .035f && spire.age < .24f) {
-        const float t = sat((spire.age - .035f) / .205f);
-        const float a = 4.f * t * (1.f-t);
-        const auto along = [&](float f) {
-            return spire.castFrom + (spire.foot - spire.castFrom) * f -
-                   Vec2{0.f, std::sin(f*pi)*18.f*z};
-        };
-        const std::array<Vec2,3> knots{{along(std::max(0.f,t-.35f)),
-                                       along(std::max(0.f,t-.17f)), along(t)}};
-        PointF p[3];
-        for (std::size_t i=0;i<knots.size();++i) p[i]={knots[i].x,knots[i].y};
-        Pen dark(ink(47,9,20,a),3.2f*z);
-        Pen edge(ink(232,47,30,a),1.6f*z);
-        g.DrawLines(&dark,p,3);
-        g.DrawLines(&edge,p,3);
+inline void foreground(Graphics& g, const demonSpire::Spire& spire, const Sprites& sprites) {
+    const float t = spire.age, z = spire.scale;
+    for (int i = 0; i < 10 && t < .74f; ++i) {
+        const float dt = t - (.168f + (i%5)*.017f);
+        if (dt <= 0.f || dt > .53f) continue;
+        const float side = (i%2 == 0) ? -1.f : 1.f;
+        const float dx = side*(12.f + 3.1f*i + dt*(34.f + 5.f*i));
+        const float dy = 3.f - (154.f + 9.f*i)*dt + 365.f*dt*dt;
+        if (dy > 12.f) continue;
+        const char* name = assets[3 + i%3];
+        const float w = (5.4f + (i%4)*1.8f)*z;
+        constexpr float heights[] = {.64f, .27f, .64f};
+        paint(g, sprites, name, spire.foot + Vec2{dx*z,dy*z}, w, w*heights[i%3],
+              curve(dt/.025f)*fade(dt,.26f,.21f), side*(.19f*i+dt*4.f));
     }
-    if (spire.bolt) {
-        const auto& bolt = *spire.bolt;
-        const float elapsed = demonSpire::boltLifetime - bolt.left;
-        const float tailLength = 30.f * curve(elapsed / .042f);
-        const Vec2 perp{-bolt.direction.y,bolt.direction.x};
-        const auto p = [&](float x, float y) {
-            const Vec2 q = bolt.position + (bolt.direction*x + perp*y)*z;
-            return PointF(q.x,q.y);
-        };
-        PointF shaft[] = {p(9,0),p(2,-4),p(-tailLength,-1.1f),p(-9,0),p(-tailLength,1.5f),p(1,4)};
-        PointF glow[] = {p(9,0),p(-4,-1.8f),p(-tailLength*.70f,0),p(-3,1.65f)};
-        SolidBrush shade(ink(44,6,13,.94f)), hot(ink(239,45,25,.96f));
-        Pen trace(ink(181,48,35,.78f),1.f*z);
-        g.FillPolygon(&shade,shaft,6);
-        g.DrawPolygon(&trace,shaft,6);
-        g.FillPolygon(&hot,glow,4);
-        Pen tip(ink(255,141,96,.94f),1.15f*z);
-        g.DrawLine(&tip,p(-6,0),p(8,0));
+
+    const Vec2 from = spire.nozzle();
+    const float grow = curve((t - demonSpire::fireTime)/.055f);
+    const float charge = curve((t-.48f)/.19f)*fade(t,demonSpire::detonationTime,.085f);
+    if (!spire.resolved && charge > .004f) {
+        const Vec2 aim = spire.links.empty() ? Vec2{1.f, 0.f} : spire.links.front().contact - from;
+        paint(g, sprites, "aperture", from, (17.f+9.f*(1.f-grow))*z, 18.f*z, charge,
+              std::atan2(aim.y,aim.x));
     }
-    if (spire.impactLeft <= 0.f) return;
-    const float t = 1.f - sat(spire.impactLeft/demonSpire::impactLife);
-    const float a = 1.f - curve(t);
-    const auto axis = spire.impactDirection;
-    const Vec2 perp{-axis.y,axis.x};
-    for (int i = -2; i <= 2; ++i) {
-        const auto v = (axis * (11.f + 17.f*t) + perp*(static_cast<float>(i)*(5.f+9.f*t))) * z;
-        const Vec2 tip = spire.impact + v;
-        const Vec2 tail = spire.impact + v*(.30f+.48f*t);
-        const Vec2 flare = tail + perp * (2.f * z * (i%2 == 0 ? -1.f : 1.f));
-        PointF shard[] = {{tail.x,tail.y},{flare.x,flare.y},{tip.x,tip.y}};
-        SolidBrush ember(ink(237,53,30,a*.95f));
-        Pen dark(ink(63,10,17,a*.86f),1.05f*z);
-        g.DrawPolygon(&dark,shard,3);
-        g.FillPolygon(&ember,shard,3);
+    for (const auto& link : spire.links) {
+        const Vec2 delta = link.contact - from;
+        const float angle = std::atan2(delta.y, delta.x);
+        const float thickness = (8.5f+1.3f*std::sin(t*32.f))*z;
+        const Vec2 trail = from + delta*grow;
+        paint(g, sprites, "laser", (trail+from)*.5f, delta.length()*grow, thickness, .97f, angle);
+        if (grow < .85f) continue;
+        const float phase = std::fmod((t-demonSpire::fireTime)*2.4f,1.f);
+        paint(g, sprites, "contact", from+delta*phase, 11.f*z, 4.f*z, .54f*std::sin(pi*phase), angle);
+        paint(g, sprites, "contact", link.contact, 15.f*z, 11.f*z, .84f, angle);
+        paint(g, sprites, "mark", link.contact - Vec2{0.f, 11.f*z}, 17.f*z, 18.f*z,
+              .85f*curve((t-demonSpire::fireTime)/.17f));
+    }
+    const float age = t - demonSpire::detonationTime;
+    const float spread = curve(age/.31f);
+    const float pulse = fade(age,.065f,.30f);
+    for (Vec2 p : spire.impacts) {
+        paint(g, sprites, "rupture", p, (26.f+44.f*spread)*z, (27.f+45.f*spread)*z, pulse, -.12f-.10f*spread);
+        paint(g, sprites, "contact", p, (15.f+21.f*spread)*z, (10.f+9.f*spread)*z, .87f*pulse);
     }
 }
-
 }  // namespace dt::win::spireArt

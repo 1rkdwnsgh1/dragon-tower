@@ -5,6 +5,7 @@
 #include "HeatBladeAtlases.h"
 #include "DemonAura.h"
 #include "DemonBackdraftAtlas.h"
+#include "DemonSpireArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -552,6 +553,15 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             sheet.frameH = height;
             sheet.columns = columns;
             sheets_[def.key + "/fx_backdraft_" + layer] = std::move(sheet);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonSpire; })) {
+        for (const char* asset : spireArt::assets) {
+            const auto relative = std::string("seal_spire_laser/") + asset + ".png";
+            auto image = loadPng(dir / relative, detachFiles_);
+            if (image) images_["demon_spire_" + std::string(asset)] = std::move(image);
+            else warnings_.push_back(label + "/" + relative + ": missing Seal Spire sprite");
         }
     }
     if (def.demonAura) {

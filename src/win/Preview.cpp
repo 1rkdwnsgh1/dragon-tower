@@ -351,12 +351,15 @@ void PreviewWindow::reset() {
             if (i == 0) target_ = enemy.pos;
         }
     } else if (sk->demonSpire) {
-        for (int i = 0; i < 2; ++i) {
+        // Three acquired targets plus a fourth, outside from the start. The third exits during seek().
+        const float reach = sk->range * (sk->scaleWithSize ? captureScale_ : 1.f);
+        constexpr float offsets[] = {.33f, .53f, .76f, 1.17f};
+        constexpr float heights[] = {.09f, -.08f, -.28f, .12f};
+        for (int i = 0; i < 4; ++i) {
             const auto kind = cleaveTargetKind_;
-            const float dx = (i == 0 ? 224.f : 284.f) * captureScale_;
-            auto& e = world_.spawnEnemy(kind, 1, {origin.x + direction * dx,
-                kFloorY - enemyDef(kind).radius - (i == 0 ? 0.f : 24.f * captureScale_)}, false);
-            e.hp = e.maxHp = dragon.attack() * 4.f;
+            const float dx = demonSpire::placement * captureScale_ + reach*offsets[i];
+            auto& e = world_.spawnEnemy(kind, 1, {origin.x + direction*dx, kFloorY + heights[i]*reach}, false);
+            e.hp = e.maxHp = dragon.attack() * 8.f;
             e.stun = 1000.f;
             e.facing = -direction;
         }
@@ -591,6 +594,12 @@ void PreviewWindow::seek(float time) {
                 world_.updateFx(dt);
                 world_.updateCombat(dt, CombatMode::Direct, input);
                 continue;
+            }
+            if (skill() && skill()->demonSpire && world_.enemies().size() == 4) {
+                const float end = time - remaining + dt, start = end - dt;
+                const float move = std::max(0.f, std::min(end, 1.35f) - std::max(start, .82f));
+                const float reach = skill()->range * (skill()->scaleWithSize ? captureScale_ : 1.f);
+                world_.enemiesMutable()[2].pos.x += (checked(Flip) ? -1.f : 1.f) * move * reach * .87f;
             }
             if (skill() && skill()->demonSkyRift && !world_.enemies().empty()) {
                 const float travel = std::max(0.f, std::min(world_.skyRifts().empty() ? 0.f :
