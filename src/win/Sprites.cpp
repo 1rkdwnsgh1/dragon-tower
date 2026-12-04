@@ -10,6 +10,7 @@
 #include "DemonTwinShearArt.h"
 #include "DemonSpireArt.h"
 #include "DemonRedLawArt.h"
+#include "DemonSkyRiftArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/MoltenDepositArt.h"
@@ -602,6 +603,44 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
             data.frameW = atlas.width;
             data.frameH = atlas.height;
             sheets_[def.key + "/fx_blackwind_" + atlas.key] = std::move(data);
+        }
+    }
+    if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
+            [](const SkillDef& sk) { return sk.demonSkyRift; })) {
+        for (const auto& asset : skyRiftArt::atlases) {
+            const auto path=std::string("sky_rift_runic/")+asset.key+".png";
+            auto image=loadPng(dir/path,true);
+            if (!image || image->GetWidth()!=static_cast<unsigned>(asset.w*asset.columns) ||
+                image->GetHeight()!=static_cast<unsigned>(asset.h*((asset.frames+asset.columns-1)/asset.columns))) {
+                warnings_.push_back(label+"/"+path+": Sky Rift atlas missing or malformed");
+                continue;
+            }
+            // Crop transparent atlas borders and premultiply once on asset load.
+            PreparedFxTrack track;
+            track.reserve(asset.frames);
+            const Sheet sheet{image.get(),asset.frames,asset.w,asset.h,asset.columns};
+            for (int i=0;i<asset.frames;++i) {
+                const FxPass pass{sheet,i,0,0};
+                auto f=prepareFxFrame(asset.w,asset.h,&pass,1);
+                if (!f) break;
+                if (f->bitmap) {
+                    const Gdiplus::Rect rect(0,0,f->w,f->h);
+                    Gdiplus::BitmapData data{};
+                    if (f->bitmap->LockBits(&rect,Gdiplus::ImageLockModeRead,PixelFormat32bppPARGB,&data)==Gdiplus::Ok) {
+                        f->pargb.resize(static_cast<std::size_t>(f->w)*f->h);
+                        for (int y=0;y<f->h;++y)
+                            std::memcpy(f->pargb.data()+static_cast<std::size_t>(y)*f->w,
+                                static_cast<const BYTE*>(data.Scan0)+static_cast<std::ptrdiff_t>(y)*data.Stride,
+                                static_cast<std::size_t>(f->w)*sizeof(std::uint32_t));
+                        f->bitmap->UnlockBits(&data);
+                    }
+                }
+                track.push_back(std::move(*f));
+            }
+            if (track.size()==static_cast<std::size_t>(asset.frames))
+                preparedFx_[std::string("demon_sky_rift_")+asset.key]=std::move(track);
+            else
+                warnings_.push_back(label+"/"+path+": Sky Rift frame preparation failed");
         }
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),

@@ -1964,7 +1964,10 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
     drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
-    for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
+    for (const auto& zone : w.skyRifts()) {
+        skyRiftArt::draw(g,zone,sprites,ctx.refraction.pixels,ctx.refraction.width,ctx.refraction.height);
+        markRegion(skyRiftArt::bounds(zone));
+    }
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, false);
     spireArt::each(w, [&](const auto& spire) {
         const auto p = spire.foot;
@@ -1996,7 +1999,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     if (bloodseal) {
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
     }
-    for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
+    for (const auto& zone : w.skyRifts()) skyRiftArt::castTell(g,zone);
     for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, true);
     spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });
     for (const EnemyHealthLabel& label : health) drawEnemyHealth(g, label);
@@ -2578,7 +2581,8 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
     if (effects) {
         drawBlackwind(g, w, sprites, charScale, false);
         drawRiftLash(g, w, sprites, charScale, false);
-        for (const auto& zone : w.skyRifts()) skyRiftArt::draw(g, zone, false);
+        for (const auto& zone : w.skyRifts())
+            skyRiftArt::draw(g,zone,sprites,refraction.pixels,refraction.width,refraction.height);
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, false);
         redLawArt::draw(g, w.dragon(), sprites, false, refraction.pixels, refraction.width, refraction.height);
     }
@@ -2613,7 +2617,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawBlackwind(g, w, sprites, charScale, true);
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
         drawRiftLash(g, w, sprites, charScale, true);
-        for (const auto& zone : w.skyRifts()) { skyRiftArt::draw(g, zone, true); skyRiftArt::castTell(g, zone); }
+        for (const auto& zone : w.skyRifts()) skyRiftArt::castTell(g,zone);
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, true);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });

@@ -3183,10 +3183,10 @@ void World::advanceSkyRifts(float dt) {
         const float activeEnd = rift.duration - demonSkyRift::closeTime;
         // Split at the exact pulse boundaries so a slow frame never loses a pulse.
         auto moveUntil = [&](float next) {
-            const float travel = std::max(0.f, std::min(next, activeEnd) -
-                                                   std::max(rift.elapsed, demonSkyRift::openTime));
+            const float begin = std::max(rift.elapsed, demonSkyRift::openTime);
+            const float stop = std::min(next, activeEnd);
             rift.elapsed = next;
-            if (travel <= 0.f) return;
+            if (stop <= begin) return;
             Enemy* target = rift.targetId != 0 ? findEnemy(rift.targetId) : nullptr;
             if (target && (!target->alive || target->hopping() ||
                 distance(furnaceFoot(*target), rift.center) > rift.search * demonSkyRift::releaseMultiplier))
@@ -3203,13 +3203,50 @@ void World::advanceSkyRifts(float dt) {
                     }
                 }
             }
+            const int oldTarget = rift.targetId;
             rift.targetId = target ? target->id : 0;
-            if (!target) return;
+            auto& history = rift.targetHistory;
+            if (!target) {
+                rift.velocity = {};
+                history.clear();
+                return;
+            }
             const Vec2 destination = bounds_.clampPoint(furnaceFoot(*target), 0.f);
-            const Vec2 delta = destination - rift.center;
-            const float remaining = delta.length();
-            if (remaining <= .001f) return;
-            rift.center += delta * std::min(1.f, travel * demonSkyRift::followSpeed * rift.scale / remaining);
+            if (rift.targetId != oldTarget || history.empty()) {
+                history.clear();
+                history.push_back({begin,destination});
+            }
+            history.push_back({stop,destination});
+            const float scale = rift.scale;
+            // Delayed target history and bounded acceleration keep the entire
+            // vertical column together and let it brake naturally on reversals.
+            for (float now=begin; now<stop; ) {
+                const float h=std::min(demonSkyRift::steeringStep,stop-now);
+                now=std::min(stop,now+demonSkyRift::steeringStep);
+                const float sampleTime=now-demonSkyRift::trackingDelay;
+                while (history.size()>1 && history[1].time<=sampleTime) history.pop_front();
+                Vec2 aim=history.front().foot;
+                if (history.size()>1 && sampleTime>history.front().time) {
+                    const auto& a=history[0]; const auto& b=history[1];
+                    const float blend=std::clamp((sampleTime-a.time)/std::max(.0001f,b.time-a.time),0.f,1.f);
+                    aim+=(b.foot-a.foot)*blend;
+                }
+                const Vec2 delta=aim-rift.center;
+                const float gap=delta.length();
+                const float slack=std::max(0.f,gap-demonSkyRift::trackingSlack*scale);
+                const float vmax=std::min(demonSkyRift::followSpeed*scale,
+                    std::sqrt(2.f*demonSkyRift::acceleration*scale*slack));
+                const Vec2 desired=delta.normalized()*vmax;
+                const bool brake=desired.x*rift.velocity.x+desired.y*rift.velocity.y<0.f ||
+                                 vmax<rift.velocity.length();
+                const Vec2 dv=desired-rift.velocity;
+                const float change=(brake ? demonSkyRift::braking : demonSkyRift::acceleration)*scale*h;
+                rift.velocity+=dv*std::min(1.f,change/std::max(.0001f,dv.length()));
+                const Vec2 advance=rift.center+rift.velocity*h;
+                rift.center=bounds_.clampPoint(advance,0.f);
+                if (rift.center.x!=advance.x) rift.velocity.x=0.f;
+                if (rift.center.y!=advance.y) rift.velocity.y=0.f;
+            }
         };
         while (rift.nextPulse <= end && rift.nextPulse < activeEnd) {
             moveUntil(rift.nextPulse);

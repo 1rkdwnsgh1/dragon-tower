@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -515,6 +516,9 @@ struct SkyRiftZone {
     // Player cast index; delayed ally damage cannot feed the player gauge.
     int abyssSkill = -1;
     bool abyssCredited = false;
+    Vec2 velocity{};
+    struct TargetSample { float time; Vec2 foot; };
+    std::deque<TargetSample> targetHistory{};
 };
 
 struct BlackwindCast {

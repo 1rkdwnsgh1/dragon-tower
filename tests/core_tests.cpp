@@ -5584,7 +5584,7 @@ static void testDemonSkyRift(Species demon) {
         prepare(w, dir, 1.25f);
         const Vec2 front{500.f + dir * demonSkyRift::frontDistance * 1.25f, 400.f + cfg::kDragonRadius};
         const int first = add(w, front + Vec2{dir * 66.f, 0.f});
-        const int secondary = add(w, front + Vec2{dir * 90.f, 30.f});
+        const int secondary = add(w, front + Vec2{dir * 79.f, 20.f});
         const int boundary = add(w, front + Vec2{-dir * 70.f, -skill.radius * 1.25f * demonSkyRift::depthRatio - 2.f});
         w.updateCombat(0.f, CombatMode::Direct, use);
         CHECK(w.skyRifts().size() == 1);
@@ -5624,6 +5624,25 @@ static void testDemonSkyRift(Species demon) {
         w.updateCombat(5.f, CombatMode::Direct, {});
         CHECK(w.skyRifts().empty() && at(w, secondary).hp == beforeExit);
     }
+    World steering;
+    prepare(steering, 1.f);
+    const int runner = add(steering, {720.f, 400.f + cfg::kDragonRadius});
+    steering.updateCombat(0.f, CombatMode::Direct, use);
+    steering.updateCombat(.35f, CombatMode::Direct, {});
+    CHECK(steering.skyRifts().front().velocity.length() == 0.f);
+    steering.updateCombat(.15f, CombatMode::Direct, {});
+    CHECK(steering.skyRifts().front().velocity.x > 25.f);
+    CHECK(steering.skyRifts().front().velocity.length() < demonSkyRift::followSpeed);
+    const float startTurn = steering.skyRifts().front().center.x;
+    at(steering, runner).pos.x = startTurn - 110.f;
+    steering.updateCombat(.08f, CombatMode::Direct, {});
+    CHECK(steering.skyRifts().front().center.x > startTurn);
+    CHECK(steering.skyRifts().front().velocity.x > 0.f); // no snap on a reversal
+    steering.updateCombat(.50f, CombatMode::Direct, {});
+    CHECK(steering.skyRifts().front().velocity.x < 0.f);
+    CHECK(steering.skyRifts().front().velocity.length() <= demonSkyRift::followSpeed+.01f);
+    steering.clearEnemies(false);
+    CHECK(steering.skyRifts().empty());
     World cadence;
     prepare(cadence, 1.f);
     const int full = add(cadence, {625.f, 400.f + cfg::kDragonRadius});

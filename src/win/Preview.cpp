@@ -617,13 +617,19 @@ void PreviewWindow::seek(float time) {
                 world_.enemiesMutable()[2].pos.x += (checked(Flip) ? -1.f : 1.f) * move * reach * .87f;
             }
             if (skill() && skill()->demonSkyRift && !world_.enemies().empty()) {
-                const float travel = std::max(0.f, std::min(world_.skyRifts().empty() ? 0.f :
-                    world_.skyRifts().front().elapsed + dt, 1.68f) -
-                    std::max(world_.skyRifts().empty() ? 0.f : world_.skyRifts().front().elapsed, .72f));
-                // Only the preview dummy follows this path; the rift is driven by world combat.
-                auto& target = world_.enemiesMutable().front();
-                target.pos.x += (checked(Flip) ? 1.f : -1.f) * travel * 85.f * captureScale_;
-                target.pos.y -= travel * 22.f * captureScale_;
+                if (!world_.skyRifts().empty()) {
+                    const float t = world_.skyRifts().front().elapsed;
+                    const auto travel = [&](float begin, float end) {
+                        return std::max(0.f,std::min(t+dt,end)-std::max(t,begin));
+                    };
+                    // QA starts a chase, stops, then abruptly reverses the dummy.
+                    // Only the dummy is scripted: the camera follows real world steering.
+                    auto& target=world_.enemiesMutable().front();
+                    const float dir=checked(Flip) ? -1.f : 1.f;
+                    const float dx=205.f*travel(.46f,1.46f)-195.f*travel(1.60f,2.60f);
+                    target.pos.x+=dir*dx*captureScale_;
+                    if (std::fabs(dx)>.001f) target.facing=dx>0.f ? dir : -dir;
+                }
             }
             if (steelBasicPreview_ || demonBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
                                                     skill()->heatBladeStorm || skill()->carpetBombardment ||
@@ -804,7 +810,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
     const int width = benchmark ? 1920 : 900;
     const int height = benchmark ? 1080 : 500;
     double renderUs = 0.0;
-    const bool shearCapture=!enemy && skill() && (skill()->demonTwinShear || skill()->demonRedLaw);
+    const bool shearCapture=!enemy && skill() && (skill()->demonTwinShear || skill()->demonRedLaw || skill()->demonSkyRift);
     std::vector<uint32_t> pixels(shearCapture?static_cast<size_t>(width)*height:0);
     std::unique_ptr<Bitmap> buffer;
     if(shearCapture) buffer=std::make_unique<Bitmap>(width,height,width*4,PixelFormat32bppPARGB,
