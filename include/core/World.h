@@ -106,6 +106,9 @@ struct Enemy {
     float hitFlash = 0.f;
     float riftboltFlash = 0.f;
     float riftboltLock = 0.f;
+    double wingBurnLeft = 0., wingBurnNext = 0.;
+    float wingBurnDamage = 0.f, wingBurnPulse = 0.f;
+    float wingPushLeft = 0.f, wingPushDistance = 0.f;
     float facing = 1.f;      // 1 오른쪽, -1 왼쪽
     bool alive = true;
     // 화면 밖에서 들어오는 중이면 경계에 가두지 않는다(디펜스 전투의 등장 연출)
@@ -293,6 +296,11 @@ struct ShatterburstFlight {
     bool impacted = false;
 };
 
+struct WingGustFlight {
+    float direction, length, halfHeight, scale, attack, firstStep;
+    std::vector<int> hit;
+};
+
 struct Projectile {
     Vec2 pos;
     int targetId = 0;
@@ -312,6 +320,7 @@ struct Projectile {
     std::optional<HeatBladeFlight> heatBlade;
     std::optional<CarpetFlight> carpetBomb;
     std::optional<ShatterburstFlight> shatterburst;
+    std::optional<WingGustFlight> wingGust;
     MoltenCastRef molten{};
 };
 
@@ -900,6 +909,8 @@ private:
     void clearCarpetBombardment();
     void advanceSteelBasicFlight(Projectile& shot, float dt);
     void advanceShatterburst(Projectile& shot, float dt);
+    void advanceWingGust(Projectile& shot, float dt);
+    void advanceWingBurn(Enemy& e, float dt);
     void beginBoneShot(int skillIndex, const Enemy& target, bool basic);
     void updateEnemies(float dt);
     void enemyAttack(Enemy& e);

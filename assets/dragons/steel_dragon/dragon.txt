@@ -169,3 +169,16 @@ radius=53
 extra=420
 scale_with_size=yes
 steel_shatterburst=yes
+
+; 반달이 지나갈 때 한 번 맞고, 3초 동안 0.5초마다 화상 피해.
+[skill.9]
+name=불꽃날개 열풍
+desc=불붙은 날개로 전방에 반달 열풍을 쏴 적을 밀친다. 본체에 맞은 적은 3초 동안 화상을 입는다.
+kind=Projectile
+level=16
+cooldown=14
+power=1.4
+range=400
+radius=55
+scale_with_size=yes
+steel_wing_gust=yes

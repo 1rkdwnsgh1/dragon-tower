@@ -9,6 +9,7 @@
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/SteelShatterburst.h"
+#include "core/SteelWingGust.h"
 
 #include <algorithm>
 #include <cmath>
@@ -844,6 +845,51 @@ void World::advanceSteelBasicFlight(Projectile& shot, float dt) {
     shot.alive = step < distanceLeft && bounds_.contains(shot.pos.x, shot.pos.y);
 }
 
+void World::advanceWingBurn(Enemy& e, float dt) {
+    if (e.alive && e.wingPushLeft > 0.f) {
+        const float a = e.wingPushLeft / steelWingGust::pushTime;
+        e.wingPushLeft = std::max(0.f, e.wingPushLeft - dt);
+        const float b = e.wingPushLeft / steelWingGust::pushTime;
+        e.pos = bounds_.clampPoint(e.pos + Vec2{e.wingPushDistance * (a*a-b*b), 0.f}, e.radius);
+    }
+    e.wingBurnPulse = std::max(0.f, e.wingBurnPulse - dt);
+    if (!e.alive || e.wingBurnLeft <= 0.) return;
+    const double step = std::min(e.wingBurnLeft, static_cast<double>(dt));
+    e.wingBurnLeft -= step;
+    e.wingBurnNext -= step;
+    while (e.wingBurnNext <= 1e-6 && e.alive) {
+        if (damageEnemy(e, e.wingBurnDamage, true, false)) {
+            e.wingBurnPulse = std::max(e.wingBurnPulse, .125f + static_cast<float>(e.wingBurnNext));
+        }
+        e.wingBurnNext += steelWingGust::burnInterval;
+    }
+    if (!e.alive) e.wingBurnLeft = 0.;
+}
+
+void World::advanceWingGust(Projectile& shot, float dt) {
+    auto& f = *shot.wingGust;
+    const float step = f.firstStep >= 0.f ? std::exchange(f.firstStep, -1.f) : dt;
+    const float from = f.length * std::clamp(shot.t / steelWingGust::travel, 0.f, 1.f);
+    shot.t += step;
+    const float to = f.length * std::clamp(shot.t / steelWingGust::travel, 0.f, 1.f);
+    if (from < f.length) for (auto& e : enemies_) {
+        const Vec2 d = e.pos - shot.pos;
+        const float r = scaledBody(e.radius, sizeScale_);
+        if (!e.alive || e.hopping() || std::find(f.hit.begin(), f.hit.end(), e.id) != f.hit.end() ||
+            !steelWingGust::crossed(d.x * f.direction, d.y, from, to, r, f.halfHeight)) continue;
+        f.hit.push_back(e.id);
+        if (!damageEnemy(e, shot.damage, true, false, shot.molten) || !e.alive) continue;
+        if (enemyDef(e.kind).role != EnemyRole::Boss) {
+            e.wingPushLeft = steelWingGust::pushTime;
+            e.wingPushDistance = f.direction * steelWingGust::push * f.scale;
+        }
+        if (e.wingBurnLeft <= 0.) e.wingBurnNext = steelWingGust::burnInterval;
+        e.wingBurnLeft = steelWingGust::burnDuration;
+        e.wingBurnDamage = f.attack * steelWingGust::attackFraction;
+    }
+    shot.alive = shot.t < steelWingGust::fxLife;
+}
+
 void World::advanceShatterburst(Projectile& shot, float dt) {
     auto& f = *shot.shatterburst;
     const float elapsed = f.firstStep >= 0.f ? std::exchange(f.firstStep, -1.f) : dt;
@@ -1080,6 +1126,36 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         case SkillKind::Projectile: {
             if (s.demonSpire) {
                 if (!placeDemonSpire(i, s, aiChoice)) return false;
+                break;
+            }
+            if (s.steelWingGust) {
+                if (sp.key != "steel_dragon" || d.held || d.flying || d.dashTime > 0.f ||
+                    s.range <= 0.f || s.radius <= 0.f) return false;
+                float side = d.facing.x < 0.f ? -1.f : 1.f;
+                if (aiChoice) {
+                    const Enemy* best = nullptr;
+                    float score = std::numeric_limits<float>::infinity();
+                    for (const auto& e : enemies_) {
+                        if (!e.alive || e.hopping()) continue;
+                        const Vec2 delta = e.pos - d.pos;
+                        const float dist = std::fabs(delta.x);
+                        if (!steelWingGust::crossed(dist - steelWingGust::sourceX * sizeScale_, delta.y, 0.f,
+                                s.range * sizeScale_, scaledBody(e.radius, sizeScale_), s.radius * sizeScale_)) continue;
+                        if (dist < score) { best = &e; score = dist; }
+                    }
+                    if (!best) return false;
+                    side = best->pos.x < d.pos.x ? -1.f : 1.f;
+                }
+                SkillCast c;
+                c.skill = i;
+                c.facingLeft = side < 0.f;
+                c.aim = {side, 0.f};
+                c.fxDone = true;
+                c.hitTime = steelWingGust::release;
+                c.lockTime = steelWingGust::recovery;
+                d.skillCast = c;
+                d.moving = false;
+                d.facing = c.aim;
                 break;
             }
             if (s.steelShatterburst) {
@@ -1596,7 +1672,7 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
-    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt || s.steelShatterburst) && d.skillCast) hold = d.skillCast->lockTime;
+    if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt || s.steelShatterburst || s.steelWingGust) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
     return true;
@@ -2237,7 +2313,17 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
     }
     if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
         c.hitDone = true;
-        if (s.steelShatterburst) {
+        if (s.steelWingGust) {
+            const float dir = c.facingLeft ? -1.f : 1.f;
+            Projectile gust;
+            gust.pos = d.pos + Vec2{dir * steelWingGust::sourceX * sizeScale_, 0.f};
+            gust.skill = c.skill;
+            gust.damage = d.attack() * s.power;
+            gust.molten = newMoltenCast(s);
+            gust.wingGust = WingGustFlight{dir, s.range * sizeScale_, s.radius * sizeScale_, sizeScale_,
+                d.attack(), std::max(0.f, c.elapsed - c.hitTime), {}};
+            projectiles_.push_back(std::move(gust));
+        } else if (s.steelShatterburst) {
             const float dir = c.facingLeft ? -1.f : 1.f;
             const float h = cfg::kDragonRadius * 3.f * sizeScale_ *
                 sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
@@ -3530,6 +3616,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
         advanceSkillCast(dt);
         swapAlly(k);
     }
+    for (auto& e : enemies_) advanceWingBurn(e, dt);
     advanceMoltenDeposit(dt);
     resolveFurnaceGate(dt);
     advanceEmberSweep(dt);
@@ -3570,6 +3657,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
     // 투사체
     for (Projectile& p : projectiles_) {
+        if (p.wingGust) {
+            advanceWingGust(p, dt);
+            continue;
+        }
         if (p.shatterburst) {
             advanceShatterburst(p, dt);
             continue;
@@ -3792,6 +3883,15 @@ void World::updateFx(float dt, bool combatEnded) {
             swapAlly(k);
         }
         clearMoltenDeposit();
+        for (auto& e : enemies_) { e.wingBurnLeft = e.wingBurnNext = 0.; e.wingBurnPulse = e.wingPushLeft = 0.f; }
+        const auto cancelGust = [](DragonActor& actor) {
+            if (!actor.skillCast) return;
+            const auto& sk = speciesDef(actor.species).skills;
+            const int i = actor.skillCast->skill;
+            if (i >= 0 && i < static_cast<int>(sk.size()) && sk[i].steelWingGust) actor.skillCast.reset();
+        };
+        cancelGust(dragon_);
+        for (auto& member : party_) cancelGust(member.actor);
         dragon_.furnaceGate.reset();
         clearEmberSweep(dragon_);
         dragon_.demonSpire.reset();
@@ -3816,7 +3916,7 @@ void World::updateFx(float dt, bool combatEnded) {
     if (combatEnded) {
         dragon_.steelAttack.reset();
         projectiles_.erase(std::remove_if(projectiles_.begin(), projectiles_.end(),
-            [](const Projectile& projectile) { return projectile.boneShot.has_value() || projectile.steelBasic.has_value() || projectile.furnace.has_value() || projectile.heatBlade.has_value() || projectile.shatterburst.has_value(); }), projectiles_.end());
+            [](const Projectile& projectile) { return projectile.boneShot.has_value() || projectile.steelBasic.has_value() || projectile.furnace.has_value() || projectile.heatBlade.has_value() || projectile.shatterburst.has_value() || projectile.wingGust.has_value(); }), projectiles_.end());
         for (Enemy& enemy : enemies_) {
             enemy.soulfireHit = {};
             enemy.riftboltLock = enemy.riftboltFlash = 0.f;

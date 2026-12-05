@@ -1,4 +1,5 @@
 #include "core/SteelShatterburst.h"
+#include "core/SteelWingGust.h"
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
 #include "core/DemonBloodseal.h"
@@ -6735,6 +6736,51 @@ static void testSteelShatterburst(Species steel) {
     CHECK(miss.projectiles().empty() && miss.dragon().moltenPools.empty());
 }
 
+static void testSteelWingGust(Species steel) {
+    std::printf("[steel wing heat gust]\n");
+    const auto& skills = speciesDef(steel).skills;
+    const auto it=std::find_if(skills.begin(),skills.end(),[](const SkillDef& s) {return s.steelWingGust;});
+    CHECK(it!=skills.end());
+    if (it==skills.end()) return;
+    for(float sign : {-1.f,1.f}) for(float scale : {1.f,1.35f}) {
+        World w;
+        w.setBounds(kDesk); w.setSizeScale(scale);
+        w.setupDragon(steel,16,0.f,{680.f,430.f});
+        w.setSlots({static_cast<int>(it-skills.begin()),-1,-1,-1});
+        auto& d=w.dragon();d.facing={sign,0.f};d.basicCd=100.f;
+        const auto spawn = [&](float x,float y) {
+            auto& e=w.spawnEnemy(defaultMelee(),1,d.pos+Vec2{x*sign*scale,y*scale},false);
+            e.hp=e.maxHp=10000.f;e.def=0.f;e.stun=1000.f;
+        };
+        spawn(135.f,0.f);spawn(380.f,0.f);spawn(545.f,0.f);spawn(245.f,170.f);
+        const float x=w.enemies()[0].pos.x;
+        const float attack=d.attack();
+        PlayerInput fire{};fire.skill[0]=true;
+        w.updateCombat(0.f,CombatMode::Direct,fire);
+        w.updateCombat(.60f,CombatMode::Direct,{});
+        CHECK(w.projectiles().empty() && w.enemies()[0].hp==10000.f);
+        w.updateCombat(.34f,CombatMode::Direct,{});
+        CHECK(w.projectiles().size()==1 && w.projectiles()[0].wingGust.has_value());
+        CHECK(w.enemies()[0].wingBurnLeft==3. && w.enemies()[0].wingBurnNext==.5);
+        CHECK(w.enemies()[1].hp==10000.f);
+        d.moltenPools.clear();
+        w.updateCombat(.47f,CombatMode::Direct,{});
+        CHECK(sign*(w.enemies()[0].pos.x-x)>30.f*scale);
+        CHECK(w.enemies()[0].wingBurnPulse<=0.f && w.enemies()[1].wingBurnLeft==3.);
+        const float pierced=w.enemies()[0].hp;
+        CHECK(std::fabs(pierced-(10000.f-mitigate(attack*it->power,0.f)))<.01f);
+        d.moltenPools.clear();
+        w.updateCombat(.03f,CombatMode::Direct,{});
+        const float tick=mitigate(attack*.15f,0.f);
+        CHECK(std::fabs(w.enemies()[0].hp-(pierced-tick))<.012f);
+        w.updateCombat(2.51f,CombatMode::Direct,{});
+        CHECK(w.enemies()[0].wingBurnLeft==0.);
+        CHECK(std::fabs(w.enemies()[0].hp-(pierced-6.f*tick))<.018f);
+        CHECK(w.enemies()[2].hp==10000.f && w.enemies()[3].hp==10000.f);
+        w.updateFx(.02f,true);
+        CHECK(w.projectiles().empty() && w.enemies()[1].wingBurnLeft==0.);
+    }
+}
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -6755,7 +6801,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     CHECK(move.fps == 16.f && move.frameW == 256 && move.loop);
     const auto& attack = def.anims[static_cast<int>(AnimState::Attack)];
     CHECK(attack.fps == kSteelBasicFps && attack.frameW == 256 && !attack.loop);
-    CHECK(def.skills.size() == 8);
+    CHECK(def.skills.size() == 9);
 
     Game game;
     game.init(SaveData{}, kDesk);
@@ -6777,6 +6823,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelCarpetBombardment(steel);
     testSteelEmberSweep(steel);
     testSteelShatterburst(steel);
+    testSteelWingGust(steel);
     testSteelFurnaceGate(steel);
     testMoltenDeposit(steel);
 

@@ -16,6 +16,7 @@
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
 #include "core/SteelShatterburst.h"
+#include "core/SteelWingGust.h"
 #include "core/MoltenDepositArt.h"
 
 #include "core/World.h"
@@ -863,6 +864,30 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.key == "steel_dragon") {
+        if (std::any_of(def.skills.begin(), def.skills.end(), [](const SkillDef& sk) { return sk.steelWingGust; })) {
+            for (const auto& a : {steelWingGust::cast, steelWingGust::front, steelWingGust::wake,
+                                  steelWingGust::flames, steelWingGust::icon}) {
+                auto bitmap = loadPng(dir / "wing_gust" / (std::string(a.key)+".png"), true);
+                if (!bitmap || bitmap->GetWidth() != static_cast<unsigned>(a.w*a.cols) ||
+                    bitmap->GetHeight() != static_cast<unsigned>(a.h*((a.frames+a.cols-1)/a.cols))) {
+                    warnings_.push_back(label + "/wing_gust/" + a.key + ": malformed atlas");
+                    continue;
+                }
+                SheetData data;
+                data.bmp=std::move(bitmap); data.frames=a.frames; data.columns=a.cols;
+                data.frameW=a.w; data.frameH=a.h;
+                const Sheet source{data.bmp.get(),a.frames,a.w,a.h,a.cols};
+                PreparedFxTrack track;
+                for (int i=0;i<a.frames;++i) {
+                    const FxPass pass{source,i,0,0};
+                    auto tile=prepareFxFrame(a.w,a.h,&pass,1);
+                    if (!tile) break;
+                    track.push_back(std::move(*tile));
+                }
+                if (track.size()==static_cast<size_t>(a.frames)) preparedFx_[a.key]=std::move(track);
+                sheets_[def.key+"/fx_"+a.key]=std::move(data);
+            }
+        }
         if (std::any_of(def.skills.begin(), def.skills.end(),
                         [](const SkillDef& sk) { return sk.steelShatterburst; })) {
             const auto loadShatter = [&](const char* key, int w, int h, int cols, int frames) {

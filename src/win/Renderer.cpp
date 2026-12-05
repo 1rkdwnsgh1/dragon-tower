@@ -1116,8 +1116,43 @@ bool Renderer::drawRecallLayer(Graphics& g, const Sprites& sprites, const char* 
     return true;
 }
 
+void Renderer::drawWingAtlas(Graphics& g,const Sprites& sprites,const steelWingGust::Atlas& a,int frame,
+                             float x,float y,float sx,float sy,bool flip,float opacity) {
+    if(frame<0 || frame>=a.frames) return;
+    const auto* track=sprites.fxTrack(a.key);
+    if(!track || frame>=static_cast<int>(track->size())) return;
+    const auto& tile=(*track)[frame];
+    if(!tile.bitmap) return;
+    const float w=tile.w*sx,h=tile.h*sy;
+    const float cx=x+(tile.x+tile.w*.5f-a.px)*sx*(flip?-1.f:1.f),cy=y+(tile.y+tile.h*.5f-a.py)*sy;
+    const RectF rect(cx-w*.5f,cy-h*.5f,w,h);
+    if(!g.IsVisible(rect)) return;
+    markRegion(rect,2.f);
+    drawFrameCached(g,{tile.bitmap.get(),0,0,tile.w,tile.h},cx,cy,w,h,flip,0.f,opacity);
+}
+
+void Renderer::drawWingWake(Graphics& g,const World& w,const Sprites& sprites) {
+    for(const auto& p:w.projectiles()) if(p.wingGust) {
+        const auto& f=*p.wingGust;
+        drawWingAtlas(g,sprites,steelWingGust::wake,static_cast<int>(p.t*steelWingGust::fps),
+            p.pos.x,p.pos.y+cfg::kDragonRadius,f.length/545.f,.75f*f.scale,f.direction<0.f);
+    }
+}
+
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
                           float height, bool preview, bool showBody, bool effects, double effectTime) {
+    if (!preview && d.alive && d.skillCast && d.skillCast->skill >= 0) {
+        const auto& def = speciesDef(d.species);
+        if (d.skillCast->skill < static_cast<int>(def.skills.size()) &&
+            def.skills[d.skillCast->skill].steelWingGust && sprites.fxTrack(steelWingGust::cast.key)) {
+            if (showBody) {
+                const float normalHeight = height * def.anims[static_cast<int>(AnimState::Idle)].renderScale;
+                drawWingAtlas(g,sprites,steelWingGust::cast,static_cast<int>(d.skillCast->elapsed*steelWingGust::fps),
+                    x,y+(240.f/256.f-.5f)*height,normalHeight/225.f,normalHeight/225.f,d.skillCast->facingLeft);
+            }
+            return;
+        }
+    }
     const auto drawRunestones = [&](Vec2 pivot, float h, bool left, float opacity, bool front) {
         if (preview || !effects || !d.alive || d.abyssLedger.marks == 0) return;
         const auto sheet = sprites.fxSheet("demon", "runestones");
@@ -1717,17 +1752,92 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         if(entry.second) entry.first->second=riftboltArt::trace(cell);
         riftboltArt::draw(g,entry.first->second,x,cy,width,h,flip,e.riftboltFlash,e.id);
     };
+    const auto drawBurnBody = [&](const Sheet& sheet,int idx,float cy,float h) {
+        const bool active = e.alive && (e.wingBurnLeft > 0. || e.wingBurnPulse > 0.f);
+        if (!active) { drawSheetFrame(g,sheet,idx,x,cy,h,flip,flash,1.f); return; }
+        const float w=h*static_cast<float>(sheet.frameW)/sheet.frameH;
+        const RectF rect(x-w*.5f,cy-h*.5f,w,h);
+        if (!g.IsVisible(rect)) return;
+        const int cols=sheet.columns>0 ? sheet.columns:sheet.frames;
+        const FrameCache::Source cell{sheet.bmp,(idx%cols)*sheet.frameW,(idx/cols)*sheet.frameH,sheet.frameW,sheet.frameH};
+        const float hold = std::clamp(static_cast<float>(e.wingBurnLeft)/.24f,0.f,1.f);
+        const float pulse=std::clamp(e.wingBurnPulse/.125f,0.f,1.f);
+        if (riftboltOutlineGeneration_ != sprites.generation()) {
+            riftboltOutlines_.clear(); riftboltOutlineGeneration_=sprites.generation();
+        }
+        const OutlineKey key{reinterpret_cast<std::uintptr_t>(cell.bmp),cell.x,cell.y,cell.w,cell.h};
+        if (riftboltOutlines_.size()>=384 && riftboltOutlines_.find(key)==riftboltOutlines_.end())
+            riftboltOutlines_.clear();
+        auto entry=riftboltOutlines_.try_emplace(key);
+        if(entry.second) entry.first->second=riftboltArt::trace(cell);
+        if (wingBurnGeneration_!=sprites.generation()) {
+            wingBurnCells_.clear(); wingBurnGeneration_=sprites.generation();
+        }
+        const int mood=pulse>.50f ? 2 : hold>.48f ? 1 : 0;
+        const int phase=(static_cast<int>(time*12.f)+e.id)%3;
+        const WingBurnKey pack{key,mood,phase};
+        auto current=wingBurnCells_.find(pack);
+        constexpr int pad=35;
+        if (current==wingBurnCells_.end()) {
+            if (wingBurnCells_.size()>=192) wingBurnCells_.erase(wingBurnCells_.begin());
+            auto baked=std::make_unique<Bitmap>(cell.w+2*pad,cell.h+2*pad,PixelFormat32bppPARGB);
+            {
+                Graphics canvas(baked.get());
+                canvas.Clear(Color(0,0,0,0));
+                canvas.SetInterpolationMode(InterpolationModeBilinear);
+                const auto& outline=entry.first->second;
+                const Sheet flames=sprites.fxSheet("steel_dragon",steelWingGust::flames.key);
+                static const Vec2 anchors[]={{.33f,.23f},{.61f,.27f},{.73f,.42f},{.35f,.52f},{.65f,.64f},{.46f,.75f}};
+                for(int j=0;flames.bmp && j<6 && !outline.empty();++j) {
+                    if(mood==0 && j%2==1) continue;
+                    Vec2 rimPoint=outline.front();
+                    float best=1e5f;
+                    for(auto p:outline) {
+                        const Vec2 delta=p-anchors[j];
+                        const float score=delta.x*delta.x+delta.y*delta.y;
+                        if(score<best) {best=score; rimPoint=p;}
+                    }
+                    const int f=(phase+j)%3+(mood==2?3:0);
+                    const float s=cell.h*std::clamp(.132f-.006f*j,.082f,.132f)*
+                        (mood==2?1.19f:mood==1?1.f:.67f)/24.f;
+                    const float h=s*flames.frameH*(.80f+.095f*((phase+j*2)%3));
+                    const float x=pad+rimPoint.x*cell.w, y=pad+rimPoint.y*cell.h+2.f;
+                    canvas.DrawImage(flames.bmp,RectF(x-12.f*s,y-h*(25.f/28.f),s*24.f,h),
+                                     static_cast<REAL>(f*flames.frameW),0.f,
+                                     static_cast<REAL>(flames.frameW),static_cast<REAL>(flames.frameH),UnitPixel);
+                }
+                const float k=mood==2?1.f:mood==1?.72f:.24f;
+                ColorMatrix heat={{{1.f+.18f*k,.025f*k,0,0,0},{.12f*k,1.f-.25f*k,0,0,0},
+                    {0,0,1.f-.56f*k,0,0},{0,0,0,1,0},{.055f*k,.005f*k,0,0,1}}};
+                // GDI+ transforms a full source bitmap for ColorMatrix even for a source rect.
+                // Isolate this pose before tinting; a first-time cast never tints a full atlas.
+                std::unique_ptr<Bitmap> pose(cell.bmp->Clone(Rect(cell.x,cell.y,cell.w,cell.h),PixelFormat32bppARGB));
+                if (pose && pose->GetLastStatus()==Ok) {
+                    ImageAttributes ia; ia.SetColorMatrix(&heat); ia.SetWrapMode(WrapModeTileFlipXY);
+                    canvas.DrawImage(pose.get(),RectF(pad,pad,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h)),
+                        0.f,0.f,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h),UnitPixel,&ia);
+                } else {
+                    canvas.DrawImage(cell.bmp,RectF(pad,pad,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h)),
+                        static_cast<REAL>(cell.x),static_cast<REAL>(cell.y),static_cast<REAL>(cell.w),static_cast<REAL>(cell.h),UnitPixel);
+                }
+            }
+            current=wingBurnCells_.emplace(pack,std::move(baked)).first;
+        }
+        // One premultiplied draw for each burning actor; horizontal mirroring keeps flames upright.
+        drawFrameDirect(g,{current->second.get(),0,0,cell.w+2*pad,cell.h+2*pad},x,cy,
+                        w*(cell.w+2*pad)/cell.w,h*(cell.h+2*pad)/cell.h,flip,0.f,1.f);
+    };
     if (drawnBySheet && splitArt) {
         const AnimDef& idleDef = ed.anims[static_cast<int>(AnimState::Idle)];
         const float bodyH = height * idleDef.renderScale;
         const int sf = std::clamp(static_cast<int>(splitAge / cfg::kSplitBodyTime * static_cast<float>(splitBody.frames)), 0,
                                   splitBody.frames - 1);
         const float cy=artY-(240.f/256.f-.5f)*height*(idleDef.renderScale-1.f);
-        drawSheetFrame(g, splitBody, sf, x, cy, bodyH, flip, flash, 1.f);
+        drawBurnBody(splitBody,sf,cy,bodyH);
         drawRiftOutline(splitBody,sf,cy,bodyH);
     } else if (drawnBySheet) {
         const float cyAdj = artY - (240.f / 256.f - 0.5f) * height * (ad.renderScale - 1.f);
-        drawSheetFrame(g, sh2, frame, x, cyAdj, height * ad.renderScale, flip, flash, 1.f);
+        drawBurnBody(sh2,frame,cyAdj,height*ad.renderScale);
         drawRiftOutline(sh2,frame,cyAdj,height*ad.renderScale);
     } else if (bmp) {
         drawSprite(g, bmp, x, artY, height, flip, flash, 1.f);
@@ -1790,6 +1900,13 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
     // 그림이 있으면 그림 위에, 도형이면 예전 자리에
     const float barY = (drawnBySheet || bmp) ? std::min(e.pos.y - e.radius - 18.f, artY - height * 0.5f - 10.f)
                                             : e.pos.y - e.radius - 18.f;
+    // Facing and actor geometry never rotate the displayed flame.
+    if (e.alive && (e.wingBurnLeft > 0. || e.wingBurnPulse > 0.f)) {
+        const float beat=std::clamp(e.wingBurnPulse/.125f,0.f,1.f);
+        const float sc=(17.f+3.f*beat)/22.f;
+        drawWingAtlas(g,sprites,steelWingGust::icon,beat>.4f?1:0,x,barY-27.f,sc,sc,false,
+            std::max(beat,std::clamp(static_cast<float>(e.wingBurnLeft)/.20f,0.f,1.f)));
+    }
     // 체력 바(보스는 탑 HUD에 크게 표시)
     if (!isBoss) {
         const EnemyHealthLabel label{&e, barY};
@@ -1974,6 +2091,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     for (auto& entry : curseFlashes_) entry.second.seen = false;
     const bool layeredFlames = std::any_of(w.dots().begin(), w.dots().end(),
                                          [](const DotZone& zone) { return !zone.flames.empty(); });
+    drawWingWake(g, w, sprites);
     std::vector<EnemyHealthLabel> health;
     const bool cleaveImpact = std::any_of(w.fx().begin(), w.fx().end(),
                                          [](const Fx& f) { return f.type == FxType::CleaveImpact; });
@@ -2472,6 +2590,13 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
     const uint32_t spColor = dragonSp.color;
     // 투사체
     for (const Projectile& p : w.projectiles()) {
+        if (p.wingGust) {
+            const auto& f=*p.wingGust;
+            const float x=p.pos.x+f.direction*f.length*std::clamp(p.t/steelWingGust::travel,0.f,1.f);
+            drawWingAtlas(g,sprites,steelWingGust::front,static_cast<int>(p.t*steelWingGust::fps),
+                x,p.pos.y+cfg::kDragonRadius,f.length/545.f,.75f*f.scale,f.direction<0.f);
+            continue;
+        }
         if (p.shatterburst) {
             const auto& f = *p.shatterburst;
             const bool left = f.direction < 0.f;
@@ -2644,6 +2769,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         redLawArt::draw(g, w.dragon(), sprites, false, refraction.pixels, refraction.width, refraction.height);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire, sprites); });
+    if (effects) drawWingWake(g, w, sprites);
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
