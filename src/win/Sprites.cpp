@@ -880,7 +880,56 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
                 data.columns=cols;
                 data.frameW=cellW;
                 data.frameH=cellH;
+                const Sheet source{data.bmp.get(),data.frames,data.frameW,data.frameH,data.columns};
+                PreparedFxTrack track;
+                track.reserve(atlas.frames);
+                for (int frame=0;frame<atlas.frames;++frame) {
+                    const FxPass pass{source,frame,0,0};
+                    auto cropped=prepareFxFrame(cellW,cellH,&pass,1);
+                    if (!cropped) break;
+                    track.push_back(std::move(*cropped));
+                }
+                if (track.size()==static_cast<size_t>(atlas.frames))
+                    preparedFx_[atlas.key]=std::move(track);
                 sheets_[def.key+"/fx_"+atlas.key]=std::move(data);
+            }
+            // Energy and shock keep their authored layers. Bake their matching playback cells
+            // together at load time because their pivot, size, mirror and frame clock are identical.
+            const auto energy=fxSheet(def.key,atlases[1].key);
+            const auto shock=fxSheet(def.key,atlases[2].key);
+            if (energy.bmp && shock.bmp && energy.frames==shock.frames) {
+                PreparedFxTrack track;
+                track.reserve(energy.frames);
+                for (int frame=0;frame<energy.frames;++frame) {
+                    const FxPass pass[]{{energy,frame,0,0},{shock,frame,0,0}};
+                    auto combined=prepareFxFrame(cellW,cellH,pass,2);
+                    if (!combined) break;
+                    track.push_back(std::move(*combined));
+                }
+                if (track.size()==static_cast<size_t>(energy.frames))
+                    preparedFx_["ember_burst_composed"]=std::move(track);
+            }
+            // One repeatable ground-glow texture, clipped to the swept distance when drawn.
+            // 120 is a multiple of each colour, height and thickness pattern period.
+            constexpr int traceW=traceMarks*tracePixelsPerMark;
+            constexpr float px=tracePixelsPerMark/traceStep;
+            auto bitmap=std::make_unique<Gdiplus::Bitmap>(traceW,traceHeight,PixelFormat32bppPARGB);
+            if (bitmap->GetLastStatus()==Gdiplus::Ok) {
+                {
+                    Gdiplus::Graphics g(bitmap.get());
+                    g.Clear(Gdiplus::Color(0,0,0,0));
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    for (int j=0;j<traceMarks;++j) {
+                        const float x=j*static_cast<float>(tracePixelsPerMark);
+                        const float y=traceHeight*.5f+(j%3-1)*.27f*px;
+                        Gdiplus::Pen pen(Gdiplus::Color(67+(j*17)%68,239,78+(j%4)*11,14),
+                                         (j%6==0?1.3f:1.f)*px);
+                        g.DrawLine(&pen,x,y,x+.86f*tracePixelsPerMark,y+.35f*px);
+                    }
+                }
+                PreparedFxTrack track;
+                track.push_back(PreparedFxFrame{std::move(bitmap),0,0,traceW,traceHeight});
+                preparedFx_["ember_trace_strip"]=std::move(track);
             }
         }
 

@@ -11,6 +11,8 @@ inline constexpr float nearOffset = 26.5f, artScale = .5f;
 inline constexpr float mouthX = .471f, mouthAboveFoot = .181f;
 inline constexpr float fps = 24.f;
 inline constexpr int cols = 6, cellW = 384, cellH = 208, pivotX = 192, pivotY = 175;
+inline constexpr int traceMarks = 120, tracePixelsPerMark = 12, traceHeight = 16;
+inline constexpr float traceStep = 3.f;
 inline constexpr std::array<float,10> spots{{15,33,69,94,132,150,183,224,244,283}};
 inline constexpr std::array<float,10> variation{{.96f,1.f,1.04f,.99f,1.f,.96f,1.02f,.99f,.94f,.88f}};
 struct Atlas { const char* key; int frames; };

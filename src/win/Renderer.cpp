@@ -3219,32 +3219,72 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         using namespace emberSweep;
         const auto& c=*caster.emberSweep;
         const float t=c.elapsed;
+        const auto blit=[&](Bitmap* bmp,const RectF& dst,const RectF& src,bool flip,float alpha) {
+            if (!g.IsVisible(dst)) return;
+            markRegion(dst,2.f);
+            ImageAttributes fade;
+            const bool faded=alpha<.996f;
+            if (faded) {
+                ColorMatrix cm={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,alpha,0},{0,0,0,0,1}}};
+                fade.SetColorMatrix(&cm);
+            }
+            if (!flip) {
+                g.DrawImage(bmp,dst,src.X,src.Y,src.Width,src.Height,UnitPixel,faded?&fade:nullptr);
+            } else {
+                const PointF out[]{{dst.GetRight(),dst.Y},{dst.X,dst.Y},{dst.GetRight(),dst.GetBottom()}};
+                g.DrawImage(bmp,out,3,src.X,src.Y,src.Width,src.Height,UnitPixel,faded?&fade:nullptr);
+            }
+        };
+        std::array<const PreparedFxTrack*,atlases.size()> tracks{};
+        std::array<bool,atlases.size()> looked{};
+        const auto cropped=[&](const PreparedFxTrack* track,int frame,Vec2 p,float size,bool flip,float alpha) {
+            if (!track) return false;
+            if (frame<0 || frame>=static_cast<int>(track->size()) || alpha<=.009f) return true;
+            const auto& cell=(*track)[static_cast<size_t>(frame)];
+            if (!cell.bitmap) return true;  // authored blank frame
+            const float px=artScale*c.scale*size;
+            const float ox=flip ? pivotX-cell.x-cell.w : cell.x-pivotX;
+            const RectF dst(p.x+ox*px,p.y+(cell.y-pivotY)*px,cell.w*px,cell.h*px);
+            // Frames are already trimmed and premultiplied; avoid one cached resize per size variant.
+            blit(cell.bitmap.get(),dst,RectF(0,0,static_cast<float>(cell.w),static_cast<float>(cell.h)),flip,alpha);
+            return true;
+        };
         const auto tile=[&](int layer,int frame,Vec2 p,float size,bool flip,float alpha=1.f) {
             const auto& a=atlases[layer];
             if (frame<0 || frame>=a.frames || alpha<=.009f) return;
+            if (!looked[layer]) {
+                tracks[layer]=sprites.fxTrack(a.key);
+                looked[layer]=true;
+            }
+            if (cropped(tracks[layer],frame,p,size,flip,alpha)) return;
             const Sheet sh=sprites.fxSheet("steel_dragon",a.key);
             if (!sh.bmp) return;
             const float px=artScale*c.scale*size;
-            const float y=p.y+(cellH*.5f-pivotY)*px;
-            const float w=cellW*px,h=cellH*px;
-            const RectF rect(p.x-w*.5f,y-h*.5f,w,h);
-            if (!g.IsVisible(rect)) return;
-            markRegion(rect,2.f);
-            drawSheetFrame(g,sh,frame,p.x,y,h,flip,0.f,alpha);
+            const RectF dst(p.x-pivotX*px,p.y-pivotY*px,cellW*px,cellH*px);
+            const RectF src(static_cast<float>(cellW*(frame%cols)),static_cast<float>(cellH*(frame/cols)),
+                            static_cast<float>(cellW),static_cast<float>(cellH));
+            blit(sh.bmp,dst,src,flip,alpha);
         };
         if (t>=begin && t<finish+.28f) {
             const auto edge=c.endpoint(t);
             const float fade=1.f-ease((t-first)/.98f);
             if (!inFront && fade>.01f) {
-                const float unitX=3.f*c.scale, sign=c.left?-1.f:1.f;
+                const float unitX=traceStep*c.scale, sign=c.left?-1.f:1.f;
                 const float length=std::fabs(edge.x-c.nearPoint.x);
-                for (int j=0;j<static_cast<int>(length/unitX);++j) {
-                    const float x=c.nearPoint.x+sign*j*unitX, y=edge.y+(j%3-1)*.27f*c.scale;
-                    const float opacity=(67.f+(j*17)%68)*fade;
-                    Pen ash(Color(static_cast<BYTE>(opacity),239,78+(j%4)*11,14),j%6==0?1.3f:1.f);
-                    g.DrawLine(&ash,x,y,x+sign*.86f*unitX,y+.35f*c.scale);
+                const int marks=static_cast<int>(length/unitX);
+                if (const auto* track=sprites.fxTrack("ember_trace_strip");
+                    track && !track->empty() && track->front().bitmap) {
+                    const auto& strip=track->front();
+                    const float scale=unitX/tracePixelsPerMark;
+                    for (int start=0;start<marks;start+=traceMarks) {
+                        const int n=std::min(traceMarks,marks-start);
+                        const float x=c.nearPoint.x+sign*start*unitX;
+                        const float w=n*unitX, h=traceHeight*scale;
+                        const RectF dst(c.left?x-w:x,edge.y-.5f*h,w,h);
+                        blit(strip.bitmap.get(),dst,RectF(0,0,static_cast<float>(n*tracePixelsPerMark),
+                             static_cast<float>(traceHeight)),c.left,fade);
+                    }
                 }
-                markRegion(RectF(std::min(c.nearPoint.x,edge.x),edge.y-2.f,length,5.f),2.f);
             }
             const float power=ease((t-begin)/.040f)*ease((end-t)/.064f);
             if (!inFront && power>.009f) {
@@ -3308,8 +3348,14 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                                  std::fabs(edge.x-c.mouth.x),edge.y-c.mouth.y),7.f*c.scale);
             }
         }
+        static const auto birthTimes=[] {
+            std::array<float,spots.size()> time{};
+            for (size_t i=0;i<time.size();++i) time[i]=heatBirth(static_cast<int>(i));
+            return time;
+        }();
+        const auto* composed=inFront?sprites.fxTrack("ember_burst_composed"):nullptr;
         for (int i=0;i<static_cast<int>(spots.size());++i) {
-            const float birth=heatBirth(i), age=t-blastTime(i);
+            const float birth=birthTimes[i], age=t-blastTime(i);
             const Vec2 p=c.point(i);
             const float s=variation[i];
             const bool flip=(i==1 || i==3 || i==6 || i==8) != c.left;
@@ -3330,8 +3376,11 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                         (1.f-ease((t-finish-.045f)/.275f));
                     tile(3,0,p,s,flip,envelope);
                 }
-                tile(1,static_cast<int>(age*fps),p,s,flip);
-                tile(2,static_cast<int>(age*fps),p,s,flip);
+                const int frame=static_cast<int>(age*fps);
+                if (!cropped(composed,frame,p,s,flip,1.f)) {
+                    tile(1,frame,p,s,flip);
+                    tile(2,frame,p,s,flip);
+                }
                 tile(5,static_cast<int>(age*fps*(1.f-.045f*(i%3))),p,s,flip);
             }
         }

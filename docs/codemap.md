@@ -238,4 +238,4 @@ Windows 실행 파일은 GitHub Actions의 `build`가 만든다. 실제 창 동�
 
 `Renderer::drawSoulfire`의 지면·후면·전면 패스는 성장 중인 화염과 잔류 띠에 `FrameCache::visibleCell`을 사용한다. 원본 칸과 알파 경계를 재사용해 완전히 투명한 칸은 건너뛰고, 가시 영역만 원래 바닥 앵커에 맞춰 그린다. 브레스와 이동 충돌 이펙트는 기존 경로를 쓴다.
 
-강철룡 지열 연쇄광: `include/core/SteelEmberSweep.h`의 공통 타이밍·판정·아틀라스를 `World.cpp`와 Windows `Renderer.cpp`에서 읽는다. 시전 본체와 입 기준점은 대기 배율을 공유하지만 지면 열점은 별도 시작점을 유지한다. 레이저 접지 열광과 불티는 렌더러가 같은 레이저 끝점을 참조해 표시한다. `Sprites.cpp`는 `assets/dragons/steel_dragon/ember_sweep/`의 6개 레이어를 로드하고, `Preview.cpp`는 수동 스킬 입력으로 검수 프레임을 생성한다.
+강철룡 지열 연쇄광: `include/core/SteelEmberSweep.h`의 공통 타이밍·판정·아틀라스를 `World.cpp`와 Windows `Renderer.cpp`에서 읽는다. 시전 본체와 입 기준점은 대기 배율을 공유하지만 지면 열점은 별도 시작점을 유지한다. 레이저 접지 열광과 불티는 렌더러가 같은 레이저 끝점을 참조해 표시한다. `Sprites.cpp` 로더가 지열 시트의 투명 여백을 잘라내고 공통 피벗의 폭발·충격파 및 반복 열 자국을 준비한다. `Renderer.cpp`는 보이는 영역만 직접 합성한다. `Sprites.cpp`는 `assets/dragons/steel_dragon/ember_sweep/`의 6개 레이어를 로드하고, `Preview.cpp`는 수동 스킬 입력으로 검수 프레임을 생성한다.
