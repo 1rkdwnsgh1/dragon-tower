@@ -8,6 +8,7 @@ namespace emberSweep {
 inline constexpr float begin = .42f, end = 1.27f, poseEnd = 1.59f;
 inline constexpr float first = 1.92f, beat = .09f, finish = 2.73f, life = 4.18f;
 inline constexpr float nearOffset = 26.5f, artScale = .5f;
+inline constexpr float mouthX = .471f, mouthAboveFoot = .181f;
 inline constexpr float fps = 24.f;
 inline constexpr int cols = 6, cellW = 384, cellH = 208, pivotX = 192, pivotY = 175;
 inline constexpr std::array<float,10> spots{{15,33,69,94,132,150,183,224,244,283}};
@@ -41,7 +42,7 @@ inline int pose(float t) {
 }
 struct EmberSweepCast {
     Vec2 mouth, nearPoint, farPoint;
-    float scale=1.f, radius=48.f, rayDamage=0.f, burstDamage=0.f;
+    float scale=1.f, bodyScale=1.f, radius=48.f, rayDamage=0.f, burstDamage=0.f;
     float elapsed=0.f;
     int blasted=0;
     bool left=false;

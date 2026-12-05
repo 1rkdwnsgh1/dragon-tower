@@ -51,6 +51,19 @@ static bool inSkillCircle(const Enemy& enemy, Vec2 center, float radius, float s
     return enemy.alive && distance(enemy.pos, center) <= radius + scaledBody(enemy.radius, scale);
 }
 
+static void endEmberPose(DragonActor& actor) {
+    if (!actor.alive || actor.anim!=AnimState::Attack) return;
+    actor.anim=AnimState::Idle;
+    actor.animHold=0.f;
+    actor.animTime=0.f;
+}
+
+static void clearEmberSweep(DragonActor& actor) {
+    if (actor.emberSweep && actor.emberSweep->elapsed<emberSweep::poseEnd) endEmberPose(actor);
+    actor.emberSweep.reset();
+    actor.emberMolten.reset();
+}
+
 void World::resetSouls() {
     cancelProcession();
     dragon_.souls = 0;
@@ -284,13 +297,11 @@ void World::clearEnemies(bool withPoof) {
     for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
     dragon_.furnaceGate.reset();
-    dragon_.emberSweep.reset();
-    dragon_.emberMolten.reset();
+    clearEmberSweep(dragon_);
     dragon_.demonSpire.reset();
     for (auto& member : party_) {
         member.actor.furnaceGate.reset();
-        member.actor.emberSweep.reset();
-        member.actor.emberMolten.reset();
+        clearEmberSweep(member.actor);
         member.actor.demonSpire.reset();
     }
     clearCarpetBombardment();
@@ -1105,15 +1116,22 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
                 if (sp.key!="steel_dragon" || d.emberSweep || d.furnaceGate || d.flying ||
                     d.held || d.dashTime>0.f || d.breath || d.steelAttack || s.range<=0.f || s.radius<=0.f)
                     return false;
-                const float body=cfg::kDragonRadius*3.f*sizeScale_*sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
+                const float baseBody=cfg::kDragonRadius*3.f*sizeScale_;
+                const float standingScale=sp.anims[static_cast<int>(AnimState::Idle)].renderScale;
+                const float oldMuzzleOffset=emberSweep::mouthX*baseBody*
+                    sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
+                const float body=baseBody*standingScale;
                 const float foot=std::min(d.pos.y+cfg::kDragonRadius,bounds_.bottom());
                 auto make=[&](float side) {
                     EmberSweepCast c;
                     c.scale=sizeScale_;
+                    c.bodyScale=standingScale;
                     c.radius=s.radius*sizeScale_;
                     c.left=side<0.f;
-                    c.mouth={d.pos.x+side*.471f*body,foot-.181f*body};
-                    c.nearPoint={std::clamp(c.mouth.x+side*emberSweep::nearOffset*sizeScale_,bounds_.x,bounds_.right()),foot};
+                    c.mouth={d.pos.x+side*emberSweep::mouthX*body,foot-emberSweep::mouthAboveFoot*body};
+                    // Moving the muzzle with the sprite must not move the approved ground footprint.
+                    const float start=d.pos.x+side*(oldMuzzleOffset+emberSweep::nearOffset*sizeScale_);
+                    c.nearPoint={std::clamp(start,bounds_.x,bounds_.right()),foot};
                     c.farPoint={std::clamp(c.nearPoint.x+side*s.range*sizeScale_,bounds_.x,bounds_.right()),foot};
                     c.rayDamage=d.attack()*s.extra;
                     c.burstDamage=d.attack()*s.power;
@@ -1661,6 +1679,7 @@ void World::advanceEmberSweep(float dt) {
     auto& c=*caster.emberSweep;
     const float previous=c.elapsed;
     c.elapsed+=dt;
+    if (previous<emberSweep::poseEnd && c.elapsed>=emberSweep::poseEnd) endEmberPose(caster);
     const float from=std::max(previous,emberSweep::begin), to=std::min(c.elapsed,emberSweep::end);
     if (to>from) {
         for (auto& e : enemies_) {
@@ -1684,8 +1703,7 @@ void World::advanceEmberSweep(float dt) {
         }
     }
     if (c.elapsed>=emberSweep::life) {
-        caster.emberSweep.reset();
-        caster.emberMolten.reset();
+        clearEmberSweep(caster);
     }
 }
 
@@ -2896,8 +2914,7 @@ void World::damageDragon(float raw) {
         d.recallFlight.reset();
         d.carpetCast.reset();
         d.furnaceGate.reset();
-        d.emberSweep.reset();
-        d.emberMolten.reset();
+        clearEmberSweep(d);
         d.demonSpire.reset();
         d.flying = false;
         resetSouls();
@@ -3682,13 +3699,11 @@ void World::updateFx(float dt, bool combatEnded) {
         }
         clearMoltenDeposit();
         dragon_.furnaceGate.reset();
-        dragon_.emberSweep.reset();
-        dragon_.emberMolten.reset();
+        clearEmberSweep(dragon_);
         dragon_.demonSpire.reset();
         for (auto& member : party_) {
             member.actor.furnaceGate.reset();
-            member.actor.emberSweep.reset();
-            member.actor.emberMolten.reset();
+            clearEmberSweep(member.actor);
             member.actor.demonSpire.reset();
         }
     }

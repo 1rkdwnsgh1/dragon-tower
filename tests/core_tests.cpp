@@ -6642,6 +6642,14 @@ static void testSteelEmberSweep(Species steel) {
         const auto c=*w.dragon().emberSweep;
         CHECK(std::fabs((c.farPoint.x-c.nearPoint.x)*sign-315.f*scale)<.01f);
         CHECK(c.left==(sign<0.f));
+        const auto& anims=speciesDef(steel).anims;
+        const float standing=anims[static_cast<int>(AnimState::Idle)].renderScale;
+        const float attack=anims[static_cast<int>(AnimState::Attack)].renderScale;
+        const float canvas=cfg::kDragonRadius*3.f*scale;
+        CHECK(c.bodyScale==standing && standing>attack);
+        CHECK(std::fabs(c.mouth.x-(680.f+sign*emberSweep::mouthX*canvas*standing))<.01f);
+        CHECK(std::fabs(c.mouth.y-(464.f-emberSweep::mouthAboveFoot*canvas*standing))<.01f);
+        CHECK(std::fabs(c.nearPoint.x-(680.f+sign*(emberSweep::mouthX*canvas*attack+emberSweep::nearOffset*scale)))<.01f);
         const auto add=[&](Vec2 pos) {
             auto& e=w.spawnEnemy(defaultMelee(),1,pos,false);
             e.hp=e.maxHp=10000.f;
@@ -6662,10 +6670,17 @@ static void testSteelEmberSweep(Species steel) {
         const float farHP=es[1].hp;
         w.updateCombat(.649f,CombatMode::Direct,{});
         CHECK(w.dragon().emberSweep->blasted==1 && es[1].hp==farHP);
+        CHECK(w.dragon().anim==AnimState::Idle);
         w.updateCombat(.812f,CombatMode::Direct,{});
         CHECK(w.dragon().emberSweep->blasted==10 && es[1].hp<farHP && es[2].hp==10000.f);
         w.updateFx(.001f,true);
         CHECK(!w.dragon().emberSweep && !w.dragon().emberMolten);
+        // The last target can die during the beam; ending combat must release the cast pose too.
+        w.dragon().skillCd[index]=0.f;
+        w.updateCombat(0.f,CombatMode::Direct,command);
+        CHECK(w.dragon().emberSweep.has_value() && w.dragon().anim==AnimState::Attack);
+        w.clearEnemies(false);
+        CHECK(!w.dragon().emberSweep && w.dragon().anim==AnimState::Idle);
     }
 }
 
