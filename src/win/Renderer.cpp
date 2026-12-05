@@ -1160,20 +1160,16 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
         const float width=tile.w*sx, height=tile.h*sy;
         const RectF dest(x+(tile.x-layer.px)*sx,y+(tile.y-layer.py)*sy,width,height);
         if (!g.IsVisible(dest)) return;
-        constexpr float shades[][3]={
-            {.83f,.27f,.23f}, {.98f,.30f,.16f}, {1.09f,.38f,.12f}, {1.13f,.51f,.13f},
-            {1.16f,.66f,.18f}, {1.18f,.84f,.31f}, {1.19f,1.00f,.54f}};
-        static_assert(sizeof(shades)/sizeof(shades[0])==steelReforge::maxHeat+1);
-        const auto& tint=shades[std::clamp(f.heat,0,steelReforge::maxHeat)];
-        // The red channel provides illuminated detail, not a solid layer color. Cooling loses
-        // both saturation and luminance without interrupting the individual puffs' fade.
-        const float cool=tail*tail;
-        const float r=tint[0]+(.62f-tint[0])*cool;
-        const float gch=tint[1]+(.50f-tint[1])*cool;
-        const float b=tint[2]+(.46f-tint[2])*cool;
-        ColorMatrix colors={{{.86f*r,.86f*gch,.86f*b,0.f,0.f},
-                            {.21f*r,.21f*gch,.21f*b,0.f,0.f},
-                            {0.f,0.f,0.f,0.f,0.f},
+        // Luma-preserving hue shift for the existing warm smoke. Each output is a convex
+        // RGB combination, so channels cannot clip and produce artificially brighter lobes.
+        // Level 0 is the original frame. Cooling restores its original painted tones.
+        constexpr float shiftByHeat[]={0.f,.085f,.18f,.29f,.41f,.55f,.70f};
+        static_assert(sizeof(shiftByHeat)/sizeof(shiftByHeat[0])==steelReforge::maxHeat+1);
+        const float toGold=shiftByHeat[std::clamp(f.heat,0,steelReforge::maxHeat)]*(1.f-tail*tail);
+        constexpr float redToGreen=.2126f/.7152f;
+        ColorMatrix colors={{{1.f-toGold,redToGreen*toGold,0.f,0.f,0.f},
+                            {toGold,1.f-redToGreen*toGold,0.f,0.f,0.f},
+                            {0.f,0.f,1.f,0.f,0.f},
                             {0.f,0.f,0.f,opacity,0.f},
                             {0.f,0.f,0.f,0.f,1.f}}};
         ImageAttributes attrs;
