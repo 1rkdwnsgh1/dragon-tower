@@ -4764,7 +4764,8 @@ static void testSteelBasicAttack(Species steel) {
     CHECK(actor.animTime == kSteelBasicLaunch && world.projectiles().size() == 1);
     if (world.projectiles().size() != 1) return;
     const auto& shot = world.projectiles().front();
-    const float bodyHeight = 3.f * cfg::kDragonRadius;
+    const float bodyHeight = 3.f * cfg::kDragonRadius *
+        speciesDef(steel).anims[static_cast<int>(AnimState::Attack)].renderScale;
     CHECK(shot.steelBasic && shot.t == 0.f && shot.speed == cfg::kProjectileSpeed);
     CHECK(std::fabs(shot.pos.x - actor.pos.x - kSteelBasicMouthX * bodyHeight) < 0.001f);
     CHECK(std::fabs(shot.pos.y - actor.pos.y - cfg::kDragonRadius + kSteelBasicMouthY * bodyHeight) < 0.001f);
@@ -4788,7 +4789,7 @@ static void testSteelBasicAttack(Species steel) {
     world.clearEnemies(false);
     world.setSizeScale(1.5f);
     actor.basicCd = 0.f;
-    auto& movingTarget = world.spawnEnemy(defaultMelee(), 1, {actor.pos.x - 130.f, actor.pos.y}, false);
+    auto& movingTarget = world.spawnEnemy(defaultMelee(), 1, {actor.pos.x - 175.f, actor.pos.y}, false);
     movingTarget.stun = 100.f;
     movingTarget.hp = movingTarget.maxHp = 1000.f;
     tick(0.01f);
@@ -4853,7 +4854,8 @@ static void testSteelFurnaceBurst(Species steel) {
     const auto& shot = w.projectiles().front();
     const float raw = shot.damage;
     CHECK(shot.furnace && shot.skill == 0 && shot.targetId == direct && shot.t == 0.f);
-    CHECK(std::fabs(shot.pos.x - dragon.pos.x + kSteelBasicMouthX * 3.f * cfg::kDragonRadius * 1.5f) < .001f);
+    CHECK(std::fabs(shot.pos.x - dragon.pos.x + kSteelBasicMouthX * 3.f * cfg::kDragonRadius * 1.5f *
+        speciesDef(steel).anims[static_cast<int>(AnimState::Attack)].renderScale) < .001f);
     for (int i = 0; i < 100 && !w.projectiles().empty(); ++i) tick(0.01f);
     CHECK(w.projectiles().empty());
     CHECK(std::fabs(enemy(direct).hp - (1000.f - mitigate(raw, enemy(direct).def))) < .01f);
@@ -6648,10 +6650,10 @@ static void testSteelEmberSweep(Species steel) {
         const float standing=anims[static_cast<int>(AnimState::Idle)].renderScale;
         const float attack=anims[static_cast<int>(AnimState::Attack)].renderScale;
         const float canvas=cfg::kDragonRadius*3.f*scale;
-        CHECK(c.bodyScale==standing && standing>attack);
+        CHECK(c.bodyScale==standing && std::fabs(standing-attack)<.001f);
         CHECK(std::fabs(c.mouth.x-(680.f+sign*emberSweep::mouthX*canvas*standing))<.01f);
         CHECK(std::fabs(c.mouth.y-(464.f-emberSweep::mouthAboveFoot*canvas*standing))<.01f);
-        CHECK(std::fabs(c.nearPoint.x-(680.f+sign*(emberSweep::mouthX*canvas*attack+emberSweep::nearOffset*scale)))<.01f);
+        CHECK(std::fabs(c.nearPoint.x-(680.f+sign*(emberSweep::mouthX*canvas*emberSweep::groundReferenceBodyScale+emberSweep::nearOffset*scale)))<.01f);
         const auto add=[&](Vec2 pos) {
             auto& e=w.spawnEnemy(defaultMelee(),1,pos,false);
             e.hp=e.maxHp=10000.f;

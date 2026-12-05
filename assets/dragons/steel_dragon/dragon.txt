@@ -29,24 +29,28 @@ fps=12
 loop=yes
 
 [anim.rest]
+render_scale=1.4810
 file=rest.png
 frame_w=256
 fps=8
 loop=yes
 
 [anim.attack]
+render_scale=1.4810
 file=attack.png
 frame_w=256
 fps=16
 loop=no
 
 [anim.hit]
+render_scale=1.4810
 file=hit.png
 frame_w=256
 fps=8
 loop=no
 
 [anim.death]
+render_scale=1.4810
 file=death.png
 frame_w=256
 fps=8

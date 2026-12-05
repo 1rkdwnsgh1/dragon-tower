@@ -1323,8 +1323,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                     return false;
                 const float baseBody=cfg::kDragonRadius*3.f*sizeScale_;
                 const float standingScale=sp.anims[static_cast<int>(AnimState::Idle)].renderScale;
-                const float oldMuzzleOffset=emberSweep::mouthX*baseBody*
-                    sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
+                const float oldMuzzleOffset=emberSweep::mouthX*baseBody*emberSweep::groundReferenceBodyScale;
                 const float body=baseBody*standingScale;
                 const float foot=std::min(d.pos.y+cfg::kDragonRadius,bounds_.bottom());
                 auto make=[&](float side) {
@@ -2125,7 +2124,8 @@ void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
         origin = breathHit::mouthPosition(dragon.pos, landmark, mirror, h, cfg::kDragonRadius);
     }
     const auto* silhouette = (furnace || revenant) ? &breathHit::bonestorm : umbral ? &breathHit::umbral : nullptr;
-    const float atlasScale = breathHit::layeredScale(umbral, cast.range, attackBodyHeight);
+    const float atlasScale = breathHit::layeredScale(umbral, cast.range,
+        furnace ? cfg::kDragonRadius * 3.f * sizeScale_ * breathHit::furnaceFxReferenceScale : attackBodyHeight);
     const Vec2 end = origin + cast.aim * cast.range;
     const float bodyRadius = cfg::kDragonRadius * breathHit::bodyRadiusRatio * sizeScale_;
     const float damage = cast.damage / (cast.sustained ? BreathCast::sustainedTicks : 1);

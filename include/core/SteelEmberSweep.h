@@ -8,6 +8,9 @@ namespace emberSweep {
 inline constexpr float begin = .42f, end = 1.27f, poseEnd = 1.59f;
 inline constexpr float first = 1.92f, beat = .09f, finish = 2.73f, life = 4.18f;
 inline constexpr float nearOffset = 26.5f, artScale = .5f;
+// Calibrated when the ATTACK canvas was drawn at 1.0; keep ground heat at that
+// position when the dragon and muzzle alone grow to their IDLE scale.
+inline constexpr float groundReferenceBodyScale = 1.f;
 inline constexpr float mouthX = .471f, mouthAboveFoot = .181f;
 inline constexpr float fps = 24.f;
 inline constexpr int cols = 6, cellW = 384, cellH = 208, pivotX = 192, pivotY = 175;

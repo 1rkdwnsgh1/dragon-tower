@@ -187,6 +187,7 @@ range=300
 radius=44
 cooldown=11
 motion=breath
+motion_render_scale=1.0589
 motion_fps=12
 motion_frame_w=256
 ; Umbral Vortex V2: layered effect with a composited sprite sheet fallback.
