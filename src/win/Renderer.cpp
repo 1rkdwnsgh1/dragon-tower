@@ -1211,7 +1211,10 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     const bool gateCast = !preview && d.alive && !breathing && !bombing &&
         state != AnimState::Hit && state != AnimState::Death &&
         gateFrame >= 0.f && gateFrame < furnaceGate::castPoseEnd;
-    if (gateCast) state = AnimState::Attack;
+    const bool emberCast = !preview && d.alive && d.emberSweep && !breathing &&
+        d.emberSweep->elapsed < emberSweep::poseEnd;
+    if (gateCast || emberCast) state = AnimState::Attack;
+    if (emberCast) flip = sp.flipAllowed && d.emberSweep->left;
     if (breathing) state = AnimState::Attack;
     Sheet sh = breathing ? breathBody : sprites.sheet(sp.key, state);
     // v1.4: 스킬 전용 본체 모션이 재생 중이고 그 시트가 있으면 공용 attack 대신 그것을 쓴다.
@@ -1332,6 +1335,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
             riftPose ? demonRift::frame(d.riftLash->elapsed) :
             c03 ? demonFlight::bodyFrame(t) :
             breathing ? d.breath->bodyFrame(*breath) : animFrame(t, ad.fps, sh.frames, ad.loop);
+        if (emberCast && !skillAnim) frame=std::min(sh.frames-1,emberSweep::pose(d.emberSweep->elapsed));
         if (gateCast && !skillAnim) {
             // 승인된 ATTACK 시트에서 압축하고 버틴 뒤 첫 점화에 빠르게 푸는 시전 포즈.
             constexpr int poses[]{0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 7, 8, 8, 9};
@@ -3209,6 +3213,89 @@ static void drawRecallTransit(Graphics& g, const Fx& fx) {
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront) {
+    const auto drawEmber = [&](const DragonActor& caster) {
+        if (!caster.alive || !caster.emberSweep) return;
+        using namespace emberSweep;
+        const auto& c=*caster.emberSweep;
+        const float t=c.elapsed;
+        const auto tile=[&](int layer,int frame,Vec2 p,float size,bool flip,float alpha=1.f) {
+            const auto& a=atlases[layer];
+            if (frame<0 || frame>=a.frames || alpha<=.009f) return;
+            const Sheet sh=sprites.fxSheet("steel_dragon",a.key);
+            if (!sh.bmp) return;
+            const float px=artScale*c.scale*size;
+            const float y=p.y+(cellH*.5f-pivotY)*px;
+            const float w=cellW*px,h=cellH*px;
+            const RectF rect(p.x-w*.5f,y-h*.5f,w,h);
+            if (!g.IsVisible(rect)) return;
+            markRegion(rect,2.f);
+            drawSheetFrame(g,sh,frame,p.x,y,h,flip,0.f,alpha);
+        };
+        if (t>=begin && t<finish+.28f) {
+            const auto edge=c.endpoint(t);
+            const float fade=1.f-ease((t-first)/.98f);
+            if (!inFront && fade>.01f) {
+                const float unitX=3.f*c.scale, sign=c.left?-1.f:1.f;
+                const float length=std::fabs(edge.x-c.nearPoint.x);
+                for (int j=0;j<static_cast<int>(length/unitX);++j) {
+                    const float x=c.nearPoint.x+sign*j*unitX, y=edge.y+(j%3-1)*.27f*c.scale;
+                    const float opacity=(67.f+(j*17)%68)*fade;
+                    Pen ash(Color(static_cast<BYTE>(opacity),239,78+(j%4)*11,14),j%6==0?1.3f:1.f);
+                    g.DrawLine(&ash,x,y,x+sign*.86f*unitX,y+.35f*c.scale);
+                }
+                markRegion(RectF(std::min(c.nearPoint.x,edge.x),edge.y-2.f,length,5.f),2.f);
+            }
+            if (inFront && t<end) {
+                const float power=unit((t-begin)/.06f)*unit((end-t)/.08f);
+                const auto ray=[&](int a,int r,int green,int b,float thickness) {
+                    Pen ink(Color(static_cast<BYTE>(a*power),r,green,b),thickness*c.scale);
+                    g.DrawLine(&ink,c.mouth.x,c.mouth.y,edge.x,edge.y);
+                };
+                ray(45,255,74,14,9.f);
+                ray(100,255,99,31,5.5f);
+                ray(235,244,118,40,3.5f);
+                ray(255,255,247,199,1.35f);
+                fillCircle(g,edge.x,edge.y,4.8f*c.scale,Color(static_cast<BYTE>(power*128.f),255,136,31));
+                for (int j=0;j<5;++j) {
+                    const float k=std::fmod(t*6.f+j*.238f,1.f);
+                    const Vec2 p=c.mouth+(edge-c.mouth)*k;
+                    Pen fleck(Color(static_cast<BYTE>(power*180.f),255,212,114),1.f);
+                    g.DrawLine(&fleck,p.x-2.f*c.scale,p.y-1.f,p.x+2.f*c.scale,p.y);
+                }
+                markRegion(RectF(std::min(c.mouth.x,edge.x),c.mouth.y,
+                                 std::fabs(edge.x-c.mouth.x),edge.y-c.mouth.y),7.f*c.scale);
+            }
+        }
+        for (int i=0;i<static_cast<int>(spots.size());++i) {
+            const float birth=heatBirth(i), age=t-blastTime(i);
+            const Vec2 p=c.point(i);
+            const float s=variation[i];
+            const bool flip=(i==1 || i==3 || i==6 || i==8) != c.left;
+            if (!inFront) {
+                if (t>=birth && age<0.f) {
+                    const int key=age<-.40f?std::min(3,static_cast<int>((t-birth)*50.f)):
+                        std::min(10,static_cast<int>(unit((age+.40f)/.40f)*10.f));
+                    tile(0,key,p,s,flip,unit((t-birth)/.045f));
+                } else if (age>=0.f && age<.74f) {
+                    tile(0,11,p,s,flip,1.f-ease((age-.14f)/.60f));
+                }
+                const float drift=age-(.012f*(i%4));
+                if (drift>=0.f)
+                    tile(4,static_cast<int>(drift*fps),p,s*(1.f+.025f*(i%3)),flip);
+            } else if (age>=0.f) {
+                if (age>.09f && t<finish+.32f) {
+                    const float envelope=ease((age-.09f)/.14f)*(1.f-.56f*ease((age-.19f)/.58f))*
+                        (1.f-ease((t-finish-.045f)/.275f));
+                    tile(3,0,p,s,flip,envelope);
+                }
+                tile(1,static_cast<int>(age*fps),p,s,flip);
+                tile(2,static_cast<int>(age*fps),p,s,flip);
+                tile(5,static_cast<int>(age*fps*(1.f-.045f*(i%3))),p,s,flip);
+            }
+        }
+    };
+    drawEmber(w.dragon());
+    for (const auto& member : w.party()) drawEmber(member.actor);
     // 용광 개문은 원본 프레임의 바닥 앵커로 재생하고 클릭 영역은 만들지 않는다.
     if (!inFront) {
         const auto drawAnchor = [&](const DragonActor& caster) {

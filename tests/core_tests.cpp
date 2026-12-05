@@ -6622,6 +6622,53 @@ static void testSteelFurnaceGate(Species steel) {
     CHECK(furnaceGate::pillarCount(16, 15) == 4);
 }
 
+static void testSteelEmberSweep(Species steel) {
+    constexpr int index=6;
+    const auto& sk=speciesDef(steel).skills.at(index);
+    CHECK(sk.emberSweep && sk.range==315.f && sk.extra>0.f);
+    for (float sign : {-1.f,1.f}) for (float scale : {1.f,1.35f}) {
+        World w;
+        w.setBounds(kDesk);
+        w.setSizeScale(scale);
+        w.setupDragon(steel,15,0.f,{680.f,430.f});
+        w.setSlots({index,-1,-1,-1});
+        w.dragon().facing={sign,0.f};
+        w.dragon().basicCd=100.f;
+        PlayerInput command;
+        command.skill[0]=true;
+        w.updateCombat(0.f,CombatMode::Direct,command);
+        CHECK(w.dragon().emberSweep.has_value());
+        if (!w.dragon().emberSweep) continue;
+        const auto c=*w.dragon().emberSweep;
+        CHECK(std::fabs((c.farPoint.x-c.nearPoint.x)*sign-315.f*scale)<.01f);
+        CHECK(c.left==(sign<0.f));
+        const auto add=[&](Vec2 pos) {
+            auto& e=w.spawnEnemy(defaultMelee(),1,pos,false);
+            e.hp=e.maxHp=10000.f;
+            e.stun=100.f;
+            e.def=0.f;
+        };
+        // Ray point halfway down a ray, well above any second target outside the blast line.
+        add(c.mouth+(c.point(6)-c.mouth)*.64f);
+        add(c.point(9)-Vec2{0.f,18.f*scale});
+        add(c.farPoint+Vec2{110.f*scale*sign,-8.f});
+        const auto& es=w.enemies();
+        w.updateCombat(.419f,CombatMode::Direct,{});
+        CHECK(es[0].hp==10000.f && w.dragon().emberSweep->blasted==0);
+        w.updateCombat(.853f,CombatMode::Direct,{});
+        const float rayHp=es[0].hp;
+        CHECK(std::fabs(rayHp-(10000.f-mitigate(c.rayDamage,0.f)))<.02f);
+        CHECK(w.dragon().emberSweep->rayHits.size()>=1);
+        const float farHP=es[1].hp;
+        w.updateCombat(.649f,CombatMode::Direct,{});
+        CHECK(w.dragon().emberSweep->blasted==1 && es[1].hp==farHP);
+        w.updateCombat(.812f,CombatMode::Direct,{});
+        CHECK(w.dragon().emberSweep->blasted==10 && es[1].hp<farHP && es[2].hp==10000.f);
+        w.updateFx(.001f,true);
+        CHECK(!w.dragon().emberSweep && !w.dragon().emberMolten);
+    }
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -6642,7 +6689,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     CHECK(move.fps == 16.f && move.frameW == 256 && move.loop);
     const auto& attack = def.anims[static_cast<int>(AnimState::Attack)];
     CHECK(attack.fps == kSteelBasicFps && attack.frameW == 256 && !attack.loop);
-    CHECK(def.skills.size() == 6);
+    CHECK(def.skills.size() == 7);
 
     Game game;
     game.init(SaveData{}, kDesk);
@@ -6662,6 +6709,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelHeatBladeStorm(steel);
     testSteelFurnaceBreath(steel);
     testSteelCarpetBombardment(steel);
+    testSteelEmberSweep(steel);
     testSteelFurnaceGate(steel);
     testMoltenDeposit(steel);
 

@@ -1,3 +1,4 @@
+#include "core/SteelEmberSweep.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include <cstdio>
@@ -861,6 +862,28 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.key == "steel_dragon") {
+        if (std::any_of(def.skills.begin(), def.skills.end(),
+                        [](const SkillDef& sk) { return sk.emberSweep; })) {
+            using namespace emberSweep;
+            for (const auto& atlas : atlases) {
+                const auto file=dir/"ember_sweep"/(std::string(atlas.key+6)+".png");
+                auto bitmap=loadPng(file,true);
+                const int rows=(atlas.frames+cols-1)/cols;
+                if (!bitmap || bitmap->GetWidth()!=static_cast<unsigned>(cellW*cols) ||
+                    bitmap->GetHeight()!=static_cast<unsigned>(cellH*rows)) {
+                    warnings_.push_back(label+"/ember_sweep/"+std::string(atlas.key)+": atlas missing or malformed");
+                    continue;
+                }
+                SheetData data;
+                data.bmp=std::move(bitmap);
+                data.frames=atlas.frames;
+                data.columns=cols;
+                data.frameW=cellW;
+                data.frameH=cellH;
+                sheets_[def.key+"/fx_"+atlas.key]=std::move(data);
+            }
+        }
+
         const auto load = [&](const char* layer, int cell, float fps = 12.f) {
             const std::string name = std::string("fx_") + layer;
             loadSheetFile(dir / (name + ".png"), AnimDef{fps, false, cell, 1.f},

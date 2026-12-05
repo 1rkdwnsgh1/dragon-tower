@@ -442,6 +442,16 @@ void PreviewWindow::reset() {
         marker.stun = 10000.f;
         marker.hp = marker.maxHp = dragon.attack() * 20.f;
         marker.facing = -direction;
+    } else if (sk->emberSweep) {
+        constexpr float xs[]{124.f,250.f,390.f,493.f};
+        const auto kind=cleaveTargetKind_;
+        for (int i=0;i<4;++i) {
+            const Vec2 foot{origin.x+direction*xs[i]*captureScale_,kFloorY};
+            auto& enemy=world_.spawnEnemy(kind,1,{foot.x,foot.y-enemyDef(kind).radius},false);
+            enemy.hp=enemy.maxHp=dragon.attack()*16.f;
+            enemy.stun=10000.f;
+            enemy.facing=-direction;
+        }
     } else if (sk->furnaceGate) {
         // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
         const bool stress = captureGateCluster_ && captureTimings_.is_open();
@@ -588,6 +598,7 @@ void PreviewWindow::reset() {
         duration_ = std::max(duration_, kCoreOverheatWindup + kMoltenLifetime + kMoltenLinger);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
+    if (sk->emberSweep) duration_=emberSweep::life;
     if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);
     duration_ += 0.15f;
     if (selected(Layer) == 2 || !body.bmp || skillIsPassive(sk->kind)) stepFps_ = std::max(1.f, sk->fxAnim.fps);
@@ -640,7 +651,7 @@ void PreviewWindow::seek(float time) {
             }
             if (steelBasicPreview_ || demonBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
                                                     skill()->heatBladeStorm || skill()->carpetBombardment ||
-                                                    skill()->furnaceGate))) {
+                                                    skill()->furnaceGate || skill()->emberSweep))) {
                 PlayerInput input;
                 const float stepTime = time - remaining;
                 if (captureGateCluster_ && skill() && skill()->coreOverheat &&

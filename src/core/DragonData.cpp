@@ -275,6 +275,7 @@ DragonParseResult parseDragonText(const std::string& text, const std::string& fo
             else if (key == "fx") s.fx = val;
             else if (key == "fx_impact") s.fxImpact = val;
             else if (key == "furnace_burst") ok = parseBool(val, s.furnaceBurst);
+            else if (key == "ember_sweep") ok = parseBool(val, s.emberSweep);
             else if (key == "furnace_gate") ok = parseBool(val, s.furnaceGate);
             else if (key == "demon_blackwind") ok = parseBool(val, s.demonBlackwind);
             else if (key == "demon_riftbolt") ok = parseBool(val, s.demonRiftbolt);

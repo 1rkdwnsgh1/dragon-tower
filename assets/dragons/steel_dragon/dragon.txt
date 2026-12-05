@@ -141,3 +141,17 @@ radius=63
 ultimate=yes
 furnace_gate=yes
 fx_fps=24
+
+; 지면을 훑는 레이저 1회 타격과 가까운 곳부터 일어나는 별도 열폭발 10회.
+[skill.7]
+name=지열 연쇄광
+desc=전방 지면을 레이저로 달구며 접촉한 적에게 피해를 주고, 달궈진 열점이 가까운 곳부터 차례로 폭발한다.
+kind=Line
+level=12
+cooldown=16
+power=0.85
+extra=1.3
+range=315
+radius=48
+scale_with_size=yes
+ember_sweep=yes

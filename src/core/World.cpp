@@ -284,9 +284,13 @@ void World::clearEnemies(bool withPoof) {
     for (auto& member : party_) member.actor.riftLash.reset();
     clearMoltenDeposit();
     dragon_.furnaceGate.reset();
+    dragon_.emberSweep.reset();
+    dragon_.emberMolten.reset();
     dragon_.demonSpire.reset();
     for (auto& member : party_) {
         member.actor.furnaceGate.reset();
+        member.actor.emberSweep.reset();
+        member.actor.emberMolten.reset();
         member.actor.demonSpire.reset();
     }
     clearCarpetBombardment();
@@ -857,6 +861,7 @@ void World::beginBoneShot(int skillIndex, const Enemy& target, bool basic) {
 }
 
 float World::skillRange(const SkillDef& s) const {
+    if (s.emberSweep) return (s.range + emberSweep::nearOffset + s.radius + 60.f) * sizeScale_;
     if (s.demonTwinShear)
         return demonTwinShear::castRange(s.range*sizeScale_,skillRadius(s));
     return (s.soulfire || s.spectralCleave || (s.demonBackdraft && s.scaleWithSize))
@@ -884,7 +889,7 @@ const char* World::ultimateBlockedReason(bool inCombat) const {
     const int i = ultimateSkill();
     if (i < 0 || !skillUnlocked(i) || i >= static_cast<int>(d.skillCd.size())) return "궁극기 미해제";
     const SkillDef& s = speciesDef(d.species).skills[static_cast<size_t>(i)];
-    if (d.procession || d.skillCast || (d.breath && d.breath->elapsed < d.breath->inputLock) || d.held)
+    if ((d.emberSweep && d.emberSweep->elapsed < emberSweep::poseEnd) || d.procession || d.skillCast || (d.breath && d.breath->elapsed < d.breath->inputLock) || d.held)
         return "시전 중 잠금";
     if (s.furnaceGate && (d.furnaceGate || d.flying || d.carpetCast || d.dashTime > 0.f))
         return "지상에서 사용 가능";
@@ -926,7 +931,7 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
 
 bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
     DragonActor& d = dragon_;
-    if (d.recallFlight || d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
+    if ((d.emberSweep && d.emberSweep->elapsed < emberSweep::poseEnd) || d.recallFlight || d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
     if (d.skillCast || d.procession) return false;  // 2026-11-18: 타격 프레임 스킬이 끝날 때까지 다른 스킬을 막는다
     const SpeciesDef& sp = speciesDef(d.species);
@@ -1096,6 +1101,57 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
             break;
         }
         case SkillKind::Line: {
+            if (s.emberSweep) {
+                if (sp.key!="steel_dragon" || d.emberSweep || d.furnaceGate || d.flying ||
+                    d.held || d.dashTime>0.f || d.breath || d.steelAttack || s.range<=0.f || s.radius<=0.f)
+                    return false;
+                const float body=cfg::kDragonRadius*3.f*sizeScale_*sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
+                const float foot=std::min(d.pos.y+cfg::kDragonRadius,bounds_.bottom());
+                auto make=[&](float side) {
+                    EmberSweepCast c;
+                    c.scale=sizeScale_;
+                    c.radius=s.radius*sizeScale_;
+                    c.left=side<0.f;
+                    c.mouth={d.pos.x+side*.471f*body,foot-.181f*body};
+                    c.nearPoint={std::clamp(c.mouth.x+side*emberSweep::nearOffset*sizeScale_,bounds_.x,bounds_.right()),foot};
+                    c.farPoint={std::clamp(c.nearPoint.x+side*s.range*sizeScale_,bounds_.x,bounds_.right()),foot};
+                    c.rayDamage=d.attack()*s.extra;
+                    c.burstDamage=d.attack()*s.power;
+                    return c;
+                };
+                auto useful=[&](const EmberSweepCast& c) {
+                    return std::any_of(enemies_.begin(),enemies_.end(),[&](const Enemy& e) {
+                        if (!e.alive || e.hopping()) return false;
+                        const float r=scaledBody(e.radius,sizeScale_);
+                        if (emberSweep::inRay(e.pos,c.mouth,c.nearPoint,c.farPoint,r+2.f*sizeScale_)) return true;
+                        for (int j=0;j<static_cast<int>(emberSweep::spots.size());++j)
+                            if (emberSweep::inBlast(e.pos,c.point(j),c.radius*emberSweep::variation[j],r)) return true;
+                        return false;
+                    });
+                };
+                float side=d.facing.x<0.f?-1.f:1.f;
+                if (!aiChoice && std::fabs(moveInput.x)>.1f) side=moveInput.x<0.f?-1.f:1.f;
+                auto fits=[](const EmberSweepCast& c) {
+                    return std::fabs(c.nearPoint.x-c.farPoint.x)>18.f*c.scale;
+                };
+                EmberSweepCast cast=make(side);
+                if (aiChoice && (!fits(cast) || !useful(cast))) {
+                    side=-side;
+                    cast=make(side);
+                    if (!fits(cast) || !useful(cast)) return false;
+                }
+                if (!fits(cast)) return false;
+                d.emberSweep=std::move(cast);
+                d.emberMolten=newMoltenCast(s);
+                d.facing={side,0.f};
+                d.moving=false;
+                d.skillMotion=-1;
+                d.animTime=0.f;
+                d.skillCd[static_cast<size_t>(i)]=s.cooldown;
+                setDragonAnim(AnimState::Attack,emberSweep::poseEnd);
+                addText(s.name,d.pos-Vec2{0.f,78.f},sp.color|0xFF000000,15.f,.9f);
+                return true;
+            }
             if (s.demonRiftbolt) {
                 const float range = skillRange(s);
                 Enemy* target = nullptr;
@@ -1597,6 +1653,40 @@ void World::clearMoltenDeposit() {
         enemy.moltenLastOwner = 0;
     }
     fx_.erase(std::remove_if(fx_.begin(), fx_.end(), [](const Fx& fx) { return fx.key == "molten_tick"; }), fx_.end());
+}
+
+void World::advanceEmberSweep(float dt) {
+    auto& caster=dragon_;
+    if (!(dt>0.f) || !caster.alive || !caster.emberSweep) return;
+    auto& c=*caster.emberSweep;
+    const float previous=c.elapsed;
+    c.elapsed+=dt;
+    const float from=std::max(previous,emberSweep::begin), to=std::min(c.elapsed,emberSweep::end);
+    if (to>from) {
+        for (auto& e : enemies_) {
+            if (!e.alive || e.hopping() ||
+                std::find(c.rayHits.begin(),c.rayHits.end(),e.id)!=c.rayHits.end()) continue;
+            if (!emberSweep::inRay(e.pos,c.mouth,c.endpoint(from),c.endpoint(to),
+                                  scaledBody(e.radius,sizeScale_)+2.f*c.scale)) continue;
+            c.rayHits.push_back(e.id);
+            damageEnemy(e,c.rayDamage,true,false,caster.emberMolten);
+        }
+    }
+    while (c.blasted<static_cast<int>(emberSweep::spots.size()) &&
+           c.elapsed+1e-6f>=emberSweep::blastTime(c.blasted)) {
+        const int i=c.blasted++;
+        const auto foot=c.point(i);
+        for (auto& e : enemies_) {
+            if (!e.alive || e.hopping() ||
+                !emberSweep::inBlast(e.pos,foot,c.radius*emberSweep::variation[i],
+                                    scaledBody(e.radius,sizeScale_))) continue;
+            damageEnemy(e,c.burstDamage,true,false,caster.emberMolten);
+        }
+    }
+    if (c.elapsed>=emberSweep::life) {
+        caster.emberSweep.reset();
+        caster.emberMolten.reset();
+    }
 }
 
 void World::resolveFurnaceGate(float dt) {
@@ -2806,6 +2896,8 @@ void World::damageDragon(float raw) {
         d.recallFlight.reset();
         d.carpetCast.reset();
         d.furnaceGate.reset();
+        d.emberSweep.reset();
+        d.emberMolten.reset();
         d.demonSpire.reset();
         d.flying = false;
         resetSouls();
@@ -3102,7 +3194,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     if (d.alive && ultimateInput && !plantingRift) castUltimate(false);
     const auto& procession = d.procession;
     const bool preparingProcession = procession && procession->launched == 0;
-    if (plantingRift) {
+    if (plantingRift || (d.emberSweep && d.emberSweep->elapsed < emberSweep::poseEnd)) {
         d.moving = false;
     } else if (!carpetAlreadyActive && d.alive && !preparingProcession &&
                (!d.breath || d.breath->elapsed >= d.breath->inputLock) && !skillCastLocked()) {
@@ -3333,10 +3425,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
     advanceMoltenDeposit(dt);
     resolveFurnaceGate(dt);
+    advanceEmberSweep(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
-        if (!party_[static_cast<size_t>(k)].actor.furnaceGate) continue;
+        const auto& actor=party_[static_cast<size_t>(k)].actor;
+        if (!actor.furnaceGate && !actor.emberSweep) continue;
         swapAlly(k);
         resolveFurnaceGate(dt);
+        advanceEmberSweep(dt);
         swapAlly(k);
     }
 
@@ -3587,9 +3682,13 @@ void World::updateFx(float dt, bool combatEnded) {
         }
         clearMoltenDeposit();
         dragon_.furnaceGate.reset();
+        dragon_.emberSweep.reset();
+        dragon_.emberMolten.reset();
         dragon_.demonSpire.reset();
         for (auto& member : party_) {
             member.actor.furnaceGate.reset();
+            member.actor.emberSweep.reset();
+            member.actor.emberMolten.reset();
             member.actor.demonSpire.reset();
         }
     }

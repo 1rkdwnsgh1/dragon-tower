@@ -18,6 +18,7 @@
 #include "core/MathUtil.h"
 #include "core/SaveData.h"
 #include "core/Species.h"
+#include "core/SteelEmberSweep.h"
 
 namespace dt {
 
@@ -617,6 +618,8 @@ struct DragonActor {
     std::optional<RiftLashCast> riftLash;
     abyss::Ledger abyssLedger;
     std::optional<FurnaceGateCast> furnaceGate;
+    std::optional<EmberSweepCast> emberSweep;
+    MoltenCastRef emberMolten;
     std::optional<demonSpire::Spire> demonSpire;
     float overheatWindup = 0.f;
     float overheatResidual = 0.f;
@@ -897,6 +900,7 @@ private:
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
     void resolveFurnaceGate(float dt);
+    void advanceEmberSweep(float dt);
     void recordAbyssSkillHit(int skillIndex, bool& credited);
     void recordAbyssBasicHit();
     void announceAbyssMark(int before);
