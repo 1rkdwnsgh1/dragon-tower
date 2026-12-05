@@ -361,6 +361,54 @@ void Renderer::text(Graphics& g, const std::string& s, float x, float y, float s
     g.DrawString(w.c_str(), static_cast<INT>(w.size()), f, r, &fmt, &b);
 }
 
+void Renderer::drawCombatNumber(Graphics& g,const FloatText& t,uint32_t color) {
+    if ((color >> 24)==0 || t.text.empty()) return;
+    // Cache the same outlined glyphs; never coalesce, drop or delay damage numbers.
+    // Longer combat messages keep the normal text path.
+    if (t.text.size()>10 || t.text.find_first_not_of("0123456789+-.")!=std::string::npos ||
+        scale_<.5f || scale_>4.f || t.size<7.f || t.size>45.f) {
+        text(g,t.text,t.pos.x,t.pos.y,t.size,color,1,true,true);
+        return;
+    }
+    const float logicalW=t.size*(t.text.size()+.7f)+8.f;
+    const float logicalH=t.size*1.8f+6.f;
+    const RectF dest(t.pos.x-logicalW*.5f,t.pos.y-3.f,logicalW,logicalH);
+    if (!g.IsVisible(dest)) return;
+    const uint32_t rgb=color | 0xFF000000;
+    const CombatNumberKey key{t.text,static_cast<int>(std::lround(t.size*100.f)),rgb,
+                             static_cast<int>(std::lround(scale_*1000.f))};
+    auto it=combatNumbers_.find(key);
+    if (it==combatNumbers_.end()) {
+        constexpr size_t limit=192;
+        if (combatNumbers_.size()>=limit) combatNumbers_.erase(combatNumbers_.begin());
+        const int w=static_cast<int>(std::ceil(logicalW*scale_));
+        const int h=static_cast<int>(std::ceil(logicalH*scale_));
+        auto bmp=std::make_unique<Bitmap>(w,h,PixelFormat32bppPARGB);
+        if (bmp->GetLastStatus()!=Ok) {
+            text(g,t.text,t.pos.x,t.pos.y,t.size,color,1,true,true);
+            return;
+        }
+        {
+            Graphics canvas(bmp.get());
+            canvas.Clear(Color(0,0,0,0));
+            canvas.SetTextRenderingHint(TextRenderingHintAntiAlias);
+            canvas.ScaleTransform(w/logicalW,h/logicalH);
+            text(canvas,t.text,logicalW*.5f,3.f,t.size,rgb,1,true,true);
+        }
+        it=combatNumbers_.emplace(key,std::move(bmp)).first;
+    }
+    Bitmap* bmp=it->second.get();
+    const float a=static_cast<float>(color >> 24)/255.f;
+    ImageAttributes attrs;
+    if (a<.999f) {
+        ColorMatrix cm={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,a,0},{0,0,0,0,1}}};
+        attrs.SetColorMatrix(&cm);
+        attrs.SetWrapMode(WrapModeTileFlipXY);
+    }
+    g.DrawImage(bmp,dest,0.f,0.f,static_cast<float>(bmp->GetWidth()),static_cast<float>(bmp->GetHeight()),
+                UnitPixel,a<.999f?&attrs:nullptr);
+}
+
 void Renderer::paragraph(Graphics& g, const std::string& s, const RectF& r, float size, uint32_t color, int align,
                          bool bold) {
     if (s.empty()) return;
@@ -2247,7 +2295,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     // v1.6: 본체 뒤 효과(fx_front=0)를 드래곤보다 먼저 그린다.
     // 지금은 fx= 를 적은 스킬이 하나도 없어서 이 층에 걸리는 효과가 없다 — 화면은 그대로다.
     drawProcession(g, w.dragon(), sprites, cs, false);
-    drawFx(g, w, sprites, dragonSp, cs, false);
+    drawFx(g,w,sprites,dragonSp,cs,false,ctx.refraction);
     drawBreath(g, w.dragon(), sprites, cs);
     drawSoulfireBreath(g, w, sprites);
     drawSoulfireImpact(g, w, sprites);
@@ -2303,7 +2351,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     for (const auto& member:w.party()) drawReforgeWeld(g,member.actor,sprites,cs);
     drawProjectiles(g, w, sprites, dragonSp, cs);
 
-    drawFx(g, w, sprites, dragonSp, cs, true);
+    drawFx(g,w,sprites,dragonSp,cs,true,ctx.refraction);
     drawProcession(g, d, sprites, cs, true);
 
     // FX 위에 배지를 그리고 피해 숫자는 기존처럼 가장 뒤에 올린다.
@@ -2314,10 +2362,31 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         else ++it;
     }
 
-    for (const FloatText& t : w.texts()) {
-        float a = 1.f - std::clamp((t.t - t.duration * 0.6f) / (t.duration * 0.4f), 0.f, 1.f);
-        uint32_t c = (t.color & 0x00FFFFFF) | (static_cast<uint32_t>(255 * a) << 24);
-        text(g, t.text, t.pos.x, t.pos.y, t.size, c, 1, true, true);
+    const auto drawFloating=[&](const FloatText& t) {
+        const float a=1.f-std::clamp((t.t-t.duration*.6f)/(t.duration*.4f),0.f,1.f);
+        const uint32_t c=(t.color&0x00FFFFFF)|(static_cast<uint32_t>(255*a)<<24);
+        drawCombatNumber(g,t,c);
+    };
+    const auto& floating=w.texts();
+    if (w.party().size()<3 || floating.size()<36) {
+        for (const auto& t:floating) drawFloating(t);
+    } else {
+        // Keep every distinct/heal/status message. Only mask repeated damage numerals
+        // that overprint another identical, newer number at the same screen position.
+        std::vector<unsigned char> suppressed(floating.size());
+        using NumberBucket=std::tuple<int,int,std::string,uint32_t,int>;
+        std::map<NumberBucket,bool> numbers;
+        for (size_t i=floating.size();i-->0;) {
+            const auto& t=floating[i];
+            if (t.text.empty() || t.text.size()>8 || t.text.find_first_not_of("0123456789")!=std::string::npos)
+                continue;
+            NumberBucket key{static_cast<int>(std::floor(t.pos.x/16.f)),
+                             static_cast<int>(std::floor(t.pos.y/14.f)), t.text,t.color,
+                             static_cast<int>(t.size*10.f)};
+            suppressed[i]=!numbers.try_emplace(std::move(key),true).second;
+        }
+        for (size_t i=0;i<floating.size();++i)
+            if (!suppressed[i]) drawFloating(floating[i]);
     }
 }
 
@@ -3165,7 +3234,6 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
     const Vec2 mouth = breathHit::mouthPosition(dragon.pos, anchor, left, bodyHeight, cfg::kDragonRadius, bodyAspect);
     const float scale = breathScale(sp, skill, cast.range, charScale);
     if (scale <= 0.f) return;
-    const float center = (512.f - bonestorm::anchorX) * scale;
     const float halfW = 512.f * scale, halfH = 256.f * scale;
 
     // 이번 프레임의 그림 key(0~3 시작, 4~11 반복, 12~15 끝).
@@ -3199,9 +3267,14 @@ void Renderer::drawBreath(Graphics& g, const DragonActor& dragon, const Sprites&
     g.RotateTransform(std::atan2(cast.aim.y, aimX) * 57.2957795f);
     if (left) g.ScaleTransform(1.f, -1.f);
     const auto paste = [&](int k, float alpha) {
-        Bitmap* frame = pack->frames[static_cast<size_t>(k)].get();
-        drawFrameCached(g, FrameCache::Source{frame, 0, 0, BreathSheets::kWidth, BreathSheets::kHeight}, center, 0.f,
-                        halfW * 2.f, halfH * 2.f, false, 0.f, alpha);
+        const auto& tile=pack->frames[static_cast<size_t>(k)];
+        if (!tile.bitmap || alpha <= .004f) return;
+        const int width=static_cast<int>(tile.bitmap->GetWidth()), height=static_cast<int>(tile.bitmap->GetHeight());
+        const float x=(tile.x+width*.5f-bonestorm::anchorX)*scale;
+        const float y=(tile.y+height*.5f-256.f)*scale;
+        const float w=width*scale, h=height*scale;
+        if (!g.IsVisible(RectF(x-w*.5f,y-h*.5f,w,h))) return;
+        drawFrameCached(g,{tile.bitmap.get(),0,0,width,height},x,y,w,h,false,0.f,alpha);
     };
     if (blendKey >= 0) paste(blendKey, 1.f - keyAlpha);
     paste(key, keyAlpha);
@@ -3256,9 +3329,13 @@ void Renderer::warmBreathCache(Graphics& g, const World& w, const Sprites& sprit
             breathWarmFrames_ = 0;
         }
         if (++breathWarmFrames_ < cfg::kBreathCacheSettleFrames) return;
-        for (const auto& frame : pack->frames)
-            frameCache_.prefetch(FrameCache::Source{frame.get(), 0, 0, BreathSheets::kWidth, BreathSheets::kHeight},
-                                 devW, devH, false, 0.f, g.GetInterpolationMode());
+        for (const auto& frame : pack->frames) {
+            if (!frame.bitmap) continue;
+            const int width=static_cast<int>(frame.bitmap->GetWidth()), height=static_cast<int>(frame.bitmap->GetHeight());
+            int tileW=0,tileH=0;
+            frameDeviceSize(g,width*scale,height*scale,tileW,tileH);
+            frameCache_.prefetch({frame.bitmap.get(),0,0,width,height},tileW,tileH,false,0.f,g.GetInterpolationMode());
+        }
         return;
     }
 }
@@ -3476,7 +3553,7 @@ static void drawRecallTransit(Graphics& g, const Fx& fx) {
 }
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
-                      bool inFront) {
+                      bool inFront,twinShearArt::SurfaceView raster) {
     const auto drawEmber = [&](const DragonActor& caster) {
         if (!caster.alive || !caster.emberSweep) return;
         using namespace emberSweep;
@@ -3710,6 +3787,8 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         for (int v = 0; v < furnaceGate::variants; ++v)
             packed[v] = sprites.fxTrack(std::string(inFront ? "steel_gate_front_" : "steel_gate_rear_") +
                                       std::to_string(v));
+        bool surfaceSynced=false;
+        const bool crowded=w.party().size()>=3 && raster.pixels;
         const auto drawPacked = [&](const PreparedFxTrack& track, int local, Vec2 foot) {
             if (local < 0 || static_cast<size_t>(local) >= track.size()) return;
             const auto& tile = track[local];
@@ -3719,7 +3798,14 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             const float x = foot.x + (tile.x+tile.w*.5f-anchor.anchorX)*cast.scale*flip;
             const float y = foot.y + (tile.y+tile.h*.5f-anchor.anchorY)*cast.scale;
             const float w = tile.w*cast.scale, h = tile.h*cast.scale;
-            if (!g.IsVisible(RectF(x-w*.5f,y-h*.5f,w,h))) return;
+            const RectF bounds(x-w*.5f,y-h*.5f,w,h);
+            if (!g.IsVisible(bounds)) return;
+            if (crowded && redLawArt::fastDraw(g,bounds,tile,raster.pixels,raster.width,raster.height,
+                                                cast.facingLeft,&surfaceSynced)) {
+                markRegion(bounds,2.f);
+                return;
+            }
+            surfaceSynced=false;
             drawFrameCached(g,{tile.bitmap.get(),0,0,tile.w,tile.h},x,y,w,h,cast.facingLeft,0.f,1.f);
         };
         const auto draw = [&](int atlasIndex, int local, Vec2 foot) {

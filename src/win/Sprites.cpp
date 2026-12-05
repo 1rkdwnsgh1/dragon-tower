@@ -440,8 +440,14 @@ void Sprites::loadBreathSheets(const std::filesystem::path& dir, const SpeciesDe
         // 층을 16장으로 합치고 원본 층은 여기서 버린다(그리는 쪽은 합친 것만 쓴다).
         BreathSheets sheets;
         for (int k = 0; k < BreathSheets::kFrames && complete; ++k) {
-            sheets.frames[static_cast<size_t>(k)] = composeBreathFrame(bundle, umbral, k);
-            complete = sheets.frames[static_cast<size_t>(k)] != nullptr;
+            auto full = composeBreathFrame(bundle, umbral, k);
+            if (!full) { complete = false; break; }
+            constexpr int width=BreathSheets::kWidth, height=BreathSheets::kHeight;
+            // Store just the nontransparent part and its original canvas offset.
+            const FxPass pass{Sheet{full.get(),1,width,height,1},0,0,0};
+            auto cropped=prepareFxFrame(width,height,&pass,1);
+            if (!cropped) { complete = false; break; }
+            sheets.frames[static_cast<size_t>(k)]={std::move(cropped->bitmap),cropped->x,cropped->y};
         }
         if (!complete) {
             warnings_.push_back(label + "/" + skill.layeredBreath + ": could not compose breath frames; using fallback");
@@ -830,11 +836,40 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
     }
     if (def.key == "demon" && std::any_of(def.skills.begin(), def.skills.end(),
             [](const SkillDef& sk) { return sk.demonSpire; })) {
-        for (const char* asset : spireArt::assets) {
-            const auto relative = std::string("seal_spire_laser/") + asset + ".png";
-            auto image = loadPng(dir / relative, detachFiles_);
-            if (image) images_["demon_spire_" + std::string(asset)] = std::move(image);
-            else warnings_.push_back(label + "/" + relative + ": missing Seal Spire sprite");
+        for (size_t i=0;i<spireArt::assets.size();++i) {
+            const char* asset=spireArt::assets[i];
+            const auto relative=std::string("seal_spire_laser/")+asset+".png";
+            auto image=loadPng(dir/relative,detachFiles_);
+            if (!image) { warnings_.push_back(label+"/"+relative+": missing Seal Spire sprite"); continue; }
+            const auto key=std::string("demon_spire_")+asset;
+            const bool laser=i==7;
+            const auto prepare=[&](int w,int h,float alpha) -> std::unique_ptr<Gdiplus::Bitmap> {
+                using namespace Gdiplus;
+                auto tile=std::make_unique<Bitmap>(w,h,PixelFormat32bppPARGB);
+                if (tile->GetLastStatus()!=Ok) return {};
+                Graphics canvas(tile.get());
+                canvas.Clear(Color(0,0,0,0));
+                canvas.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+                ImageAttributes attrs;
+                attrs.SetWrapMode(WrapModeTileFlipXY);
+                if (alpha<.999f) {
+                    ColorMatrix mat={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,alpha,0},{0,0,0,0,1}}};
+                    attrs.SetColorMatrix(&mat);
+                }
+                if (canvas.DrawImage(image.get(),Rect(0,0,w,h),0,0,static_cast<int>(image->GetWidth()),
+                                     static_cast<int>(image->GetHeight()),UnitPixel,&attrs)!=Ok) return {};
+                return tile;
+            };
+            const auto& size=spireArt::mipSizes[i];
+            if (auto mip=prepare(size[0],size[1],laser?.97f:1.f))
+                images_[key+"_mip"]=std::move(mip);
+            if (laser) {
+                if (auto premultiplied=prepare(static_cast<int>(image->GetWidth()),
+                                               static_cast<int>(image->GetHeight()),.97f))
+                    image=std::move(premultiplied);
+                else { warnings_.push_back(label+"/"+relative+": could not bake laser opacity"); }
+            }
+            images_[key]=std::move(image);
         }
     }
     if (def.demonAura) {
@@ -1101,7 +1136,26 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
                     ready = buildPass(false,rear[v]) && buildPass(true,front[v]);
                 }
                 if (ready) {
+                    // Keep a compact premultiplied copy for the four-dragon
+                    // combat blitter. Empty frames do not allocate pixels.
+                    const auto preparePartyPixels=[](PreparedFxTrack& track) {
+                        for (auto& cell:track) {
+                            if (!cell.bitmap) continue;
+                            const Gdiplus::Rect rect(0,0,cell.w,cell.h);
+                            Gdiplus::BitmapData data{};
+                            if (cell.bitmap->LockBits(&rect,Gdiplus::ImageLockModeRead,PixelFormat32bppPARGB,&data)!=Gdiplus::Ok)
+                                continue;
+                            cell.pargb.resize(static_cast<size_t>(cell.w)*cell.h);
+                            for (int y=0;y<cell.h;++y)
+                                std::memcpy(cell.pargb.data()+static_cast<size_t>(y)*cell.w,
+                                    static_cast<const BYTE*>(data.Scan0)+static_cast<ptrdiff_t>(y)*data.Stride,
+                                    static_cast<size_t>(cell.w)*sizeof(uint32_t));
+                            if (cell.bitmap->UnlockBits(&data)!=Gdiplus::Ok) cell.pargb.clear();
+                        }
+                    };
                     for (int v = 0; v < furnaceGate::variants; ++v) {
+                        preparePartyPixels(rear[v]);
+                        preparePartyPixels(front[v]);
                         preparedFx_.emplace("steel_gate_rear_"+std::to_string(v),std::move(rear[v]));
                         preparedFx_.emplace("steel_gate_front_"+std::to_string(v),std::move(front[v]));
                     }

@@ -4,6 +4,7 @@
 #include "core/DemonBloodseal.h"
 #include "core/DemonSkyRift.h"
 #include "core/DemonTwinShear.h"
+#include "PartyStress.h"
 #include "Platform.h"
 #include "Renderer.h"
 #include "core/DemonRecall.h"
@@ -1181,7 +1182,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const bool capture = args && count == 4 && std::wstring(args[1]) == L"--capture";
         const bool towerCapture = args && (count == 4 || count == 5) && std::wstring(args[1]) == L"--tower-capture";
         const bool speciesCapture = args && count == 4 && std::wstring(args[1]) == L"--select-capture";
-        const bool batch = capture || towerCapture || speciesCapture;
+        const bool partyStress = args && count == 4 && std::wstring(args[1]) == L"--party-stress";
+        const bool partyStages = args && count == 4 && std::wstring(args[1]) == L"--party-stress-stages";
+        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages;
         const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
         const std::filesystem::path jobs = batch ? args[3] : L"";
         int numberValue = 25;
@@ -1192,7 +1195,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
             else numberValue = std::stoi(number);
         }
         if (args) LocalFree(args);
-        if (towerCapture) {
+        if (partyStress || partyStages) {
+            status = dt::win::capturePartyStress(initial, jobs, partyStages);
+        } else if (towerCapture) {
             status = numberValue >= 1 && numberValue <= 100 ? dt::win::captureSelection(initial, jobs, numberValue) : 2;
         } else if (speciesCapture) {
             status = dt::win::captureSelection(initial, jobs, 0);
