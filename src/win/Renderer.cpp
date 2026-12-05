@@ -3246,8 +3246,22 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 }
                 markRegion(RectF(std::min(c.nearPoint.x,edge.x),edge.y-2.f,length,5.f),2.f);
             }
-            if (inFront && t<end) {
-                const float power=unit((t-begin)/.06f)*unit((end-t)/.08f);
+            const float power=ease((t-begin)/.040f)*ease((end-t)/.064f);
+            if (!inFront && power>.009f) {
+                // Reuse the ground art under the ray; it is separate from stationary heat patches.
+                const int key=8+static_cast<int>((t-begin)*34.f)%3;
+                const float flicker=.5f+.5f*std::sin((t-begin)*48.f);
+                tile(0,key,edge+Vec2{(c.left?1.f:-1.f)*2.f*c.scale,0.f},
+                     1.42f+.23f*flicker,c.left,.88f*power);
+                const auto glow=[&](float x,float y,float rx,float ry,const Color& color) {
+                    SolidBrush brush(color);
+                    g.FillEllipse(&brush,x-rx*c.scale,y-ry*c.scale,2.f*rx*c.scale,2.f*ry*c.scale);
+                };
+                glow(edge.x,edge.y+.3f*c.scale,20.f,3.1f,Color(static_cast<BYTE>(72.f*power),255,77,21));
+                glow(edge.x,edge.y+.7f*c.scale,11.f,1.7f,Color(static_cast<BYTE>(145.f*power),255,118,35));
+                markRegion(RectF(edge.x-22.f*c.scale,edge.y-5.f*c.scale,44.f*c.scale,10.f*c.scale),2.f);
+            }
+            if (inFront && power>.009f) {
                 const auto ray=[&](int a,int r,int green,int b,float thickness) {
                     Pen ink(Color(static_cast<BYTE>(a*power),r,green,b),thickness*c.scale);
                     g.DrawLine(&ink,c.mouth.x,c.mouth.y,edge.x,edge.y);
@@ -3256,7 +3270,34 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 ray(100,255,99,31,5.5f);
                 ray(235,244,118,40,3.5f);
                 ray(255,255,247,199,1.35f);
-                fillCircle(g,edge.x,edge.y,4.8f*c.scale,Color(static_cast<BYTE>(power*128.f),255,136,31));
+                // Flatten the contact into the surface instead of leaving a round bead at the beam tip.
+                const float sign=c.left?-1.f:1.f;
+                Pen footGlow(Color(static_cast<BYTE>(202.f*power),255,145,47),1.6f*c.scale);
+                g.DrawLine(&footGlow,edge.x-11.f*c.scale,edge.y,edge.x+12.f*c.scale,edge.y);
+                Pen footCore(Color(static_cast<BYTE>(245.f*power),255,239,178),1.15f*c.scale);
+                g.DrawLine(&footCore,edge.x-4.f*c.scale,edge.y,edge.x+5.f*c.scale,edge.y);
+                markRegion(RectF(edge.x-13.f*c.scale,edge.y-3.f*c.scale,26.f*c.scale,6.f*c.scale),2.f);
+                // Stagger short low embers. Each leaves the beam's actual past point, not its current tip.
+                constexpr float periods[]{.117f,.151f,.129f,.178f,.149f,.137f,.167f};
+                for (int j=0;j<7;++j) {
+                    const float period=periods[j];
+                    const float age=std::fmod(t-begin+period*(.13f*j),period);
+                    const float born=t-age;
+                    if (born<begin) continue;
+                    const float a=age/period;
+                    const float opacity=power*ease(a/.18f)*(1.f-ease((a-.29f)/.71f));
+                    if (opacity<.01f) continue;
+                    const Vec2 root=c.endpoint(born);
+                    const float way=(j==1 || j==5) ? sign : -sign;
+                    const float slide=way*(4.f+static_cast<float>((j*7)%15))*a;
+                    const float lift=(3.5f+static_cast<float>((j*5)%9)*.83f)*4.f*a*(1.f-a);
+                    const Vec2 p=root+Vec2{slide,-lift}*c.scale;
+                    const Vec2 streak{way*(.9f+.2f*(j%3))*c.scale,-.78f*c.scale};
+                    Pen ember(Color(static_cast<BYTE>(233.f*opacity),255,155+(j%3)*32,67+(j%3)*36),
+                              std::max(.9f,1.18f*c.scale));
+                    g.DrawLine(&ember,p.x-streak.x,p.y-streak.y,p.x+streak.x,p.y+streak.y);
+                    markRegion(RectF(p.x-3.f*c.scale,p.y-3.f*c.scale,6.f*c.scale,6.f*c.scale),2.f);
+                }
                 for (int j=0;j<5;++j) {
                     const float k=std::fmod(t*6.f+j*.238f,1.f);
                     const Vec2 p=c.mouth+(edge-c.mouth)*k;
