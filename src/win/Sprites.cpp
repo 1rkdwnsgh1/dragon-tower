@@ -15,6 +15,7 @@
 #include "DemonBloodsealArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/SteelShatterburst.h"
 #include "core/MoltenDepositArt.h"
 
 #include "core/World.h"
@@ -862,6 +863,28 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.key == "steel_dragon") {
+        if (std::any_of(def.skills.begin(), def.skills.end(),
+                        [](const SkillDef& sk) { return sk.steelShatterburst; })) {
+            const auto loadShatter = [&](const char* key, int w, int h, int cols, int frames) {
+                auto bitmap = loadPng(dir / "shatterburst" / (std::string(key) + ".png"), true);
+                const int rows = (frames + cols - 1) / cols;
+                if (!bitmap || bitmap->GetWidth() != static_cast<unsigned>(w * cols) ||
+                    bitmap->GetHeight() != static_cast<unsigned>(h * rows)) {
+                    warnings_.push_back(label + "/shatterburst/" + key + ": atlas missing or malformed");
+                    return;
+                }
+                SheetData data;
+                data.bmp = std::move(bitmap);
+                data.frames = frames;
+                data.columns = cols;
+                data.frameW = w;
+                data.frameH = h;
+                sheets_[def.key + "/fx_" + key] = std::move(data);
+            };
+            loadShatter(steelShatter::orbKey, steelShatter::orbCell, steelShatter::orbCell, 1, 1);
+            loadShatter(steelShatter::blastKey, steelShatter::cw, steelShatter::ch,
+                        steelShatter::cols, steelShatter::frames);
+        }
         if (std::any_of(def.skills.begin(), def.skills.end(),
                         [](const SkillDef& sk) { return sk.emberSweep; })) {
             using namespace emberSweep;

@@ -286,6 +286,13 @@ struct CarpetCast {
     MoltenCastRef molten{};
 };
 
+struct ShatterburstFlight {
+    float direction, remaining, scale, span, halfHeight;
+    float firstStep, age = 0.f;
+    int hits = 0;
+    bool impacted = false;
+};
+
 struct Projectile {
     Vec2 pos;
     int targetId = 0;
@@ -304,6 +311,7 @@ struct Projectile {
     std::optional<FurnaceFlight> furnace;
     std::optional<HeatBladeFlight> heatBlade;
     std::optional<CarpetFlight> carpetBomb;
+    std::optional<ShatterburstFlight> shatterburst;
     MoltenCastRef molten{};
 };
 
@@ -891,6 +899,7 @@ private:
     void advanceCarpetFlight(Projectile& shot, float dt);
     void clearCarpetBombardment();
     void advanceSteelBasicFlight(Projectile& shot, float dt);
+    void advanceShatterburst(Projectile& shot, float dt);
     void beginBoneShot(int skillIndex, const Enemy& target, bool basic);
     void updateEnemies(float dt);
     void enemyAttack(Enemy& e);

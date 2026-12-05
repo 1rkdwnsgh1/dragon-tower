@@ -155,3 +155,17 @@ range=315
 radius=48
 scale_with_size=yes
 ember_sweep=yes
+
+; 첫 접촉으로 전방의 직사각형 화염·철편 폭발, 0.06초 간격 6타.
+[skill.8]
+name=파쇄 폭열탄
+desc=직진하는 강철 구체가 처음 맞은 곳에서 전방으로 폭발한다. 직사각형 범위의 적에게 6회 연속 피해를 준다.
+kind=Projectile
+level=14
+cooldown=13
+power=5.4
+range=490
+radius=53
+extra=420
+scale_with_size=yes
+steel_shatterburst=yes

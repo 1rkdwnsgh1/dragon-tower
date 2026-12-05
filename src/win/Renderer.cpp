@@ -12,6 +12,7 @@
 #include "DemonAura.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/SteelShatterburst.h"
 #include "core/MoltenDepositArt.h"
 #include "Renderer.h"
 #include "DemonBloodsealArt.h"
@@ -2471,6 +2472,34 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
     const uint32_t spColor = dragonSp.color;
     // 투사체
     for (const Projectile& p : w.projectiles()) {
+        if (p.shatterburst) {
+            const auto& f = *p.shatterburst;
+            const bool left = f.direction < 0.f;
+            const Sheet sh = sprites.fxSheet("steel_dragon", f.impacted ? steelShatter::blastKey : steelShatter::orbKey);
+            if (!sh.bmp) continue;
+            if (!f.impacted) {
+                const float size = 42.f * f.scale;
+                const RectF rect(p.pos.x-size*.5f,p.pos.y-size*.5f,size,size);
+                if (!g.IsVisible(rect)) continue;
+                markRegion(rect, 3.f);
+                drawSheetFrame(g, sh, 0, p.pos.x, p.pos.y, size, left, 0.f, 1.f);
+            } else {
+                const int frame = animFrame(f.age, steelShatter::fps, steelShatter::frames, false);
+                const float sx = f.span / steelShatter::referenceLength;
+                const float sy = f.halfHeight / 53.f;
+                const float cx = p.pos.x + f.direction * (steelShatter::cw * .5f - steelShatter::pivotX) * sx;
+                const float cy = p.pos.y + (steelShatter::ch * .5f - steelShatter::pivotY) * sy;
+                const float width = steelShatter::cw * sx, height = steelShatter::ch * sy;
+                const RectF rect(cx-width*.5f,cy-height*.5f,width,height);
+                if (!g.IsVisible(rect)) continue;
+                markRegion(rect, 3.f);
+                // Texture is precomposited cloud, sparks, and residue; exactly one draw per plume.
+                drawFrameCached(g, {sh.bmp, (frame % steelShatter::cols) * steelShatter::cw,
+                    (frame / steelShatter::cols) * steelShatter::ch, steelShatter::cw, steelShatter::ch},
+                    cx, cy, width, height, left, 0.f, 1.f);
+            }
+            continue;
+        }
         if (p.carpetBomb) {
             const Vec2 aim = p.carpetBomb->aim;
             drawCarpetSprite(g, sprites, carpet::projectile, p.pos, p.t, p.carpetBomb->scale,

@@ -139,6 +139,7 @@ struct SkillDef {
     bool furnaceBurst = false;
     bool furnaceGate = false;
     bool emberSweep = false;
+    bool steelShatterburst = false;
     bool demonBlackwind = false;
     bool demonRiftbolt = false;
     bool demonBloodseal = false;
