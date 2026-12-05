@@ -1150,7 +1150,38 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
         const auto& layer=front?reforgeArt::front:reforgeArt::rear;
         const int frame=std::min(layer.frames-1,static_cast<int>(f.age*steelReforge::fps));
         const float opacity=(front?.48f:.66f)*(.62f+.38f*heat)*(1.f-tail*tail);
-        drawWingAtlas(g,sprites,layer,frame,x,y,sx,rise*(.69f+.41f*heat),false,opacity);
+        // Hue changes on the current cropped vapor cel only. The ring, model and weld stay intact.
+        // Reuse the two existing smoke draws; do not bake seven copies of the atlas.
+        const auto* track=sprites.fxTrack(layer.key);
+        if (!track || frame<0 || frame>=static_cast<int>(track->size())) return;
+        const auto& tile=(*track)[frame];
+        if (!tile.bitmap || opacity < .01f) return;
+        const float sy=rise*(.69f+.41f*heat);
+        const float width=tile.w*sx, height=tile.h*sy;
+        const RectF dest(x+(tile.x-layer.px)*sx,y+(tile.y-layer.py)*sy,width,height);
+        if (!g.IsVisible(dest)) return;
+        constexpr float shades[][3]={
+            {.83f,.27f,.23f}, {.98f,.30f,.16f}, {1.09f,.38f,.12f}, {1.13f,.51f,.13f},
+            {1.16f,.66f,.18f}, {1.18f,.84f,.31f}, {1.19f,1.00f,.54f}};
+        static_assert(sizeof(shades)/sizeof(shades[0])==steelReforge::maxHeat+1);
+        const auto& tint=shades[std::clamp(f.heat,0,steelReforge::maxHeat)];
+        // The red channel provides illuminated detail, not a solid layer color. Cooling loses
+        // both saturation and luminance without interrupting the individual puffs' fade.
+        const float cool=tail*tail;
+        const float r=tint[0]+(.62f-tint[0])*cool;
+        const float gch=tint[1]+(.50f-tint[1])*cool;
+        const float b=tint[2]+(.46f-tint[2])*cool;
+        ColorMatrix colors={{{.86f*r,.86f*gch,.86f*b,0.f,0.f},
+                            {.21f*r,.21f*gch,.21f*b,0.f,0.f},
+                            {0.f,0.f,0.f,0.f,0.f},
+                            {0.f,0.f,0.f,opacity,0.f},
+                            {0.f,0.f,0.f,0.f,1.f}}};
+        ImageAttributes attrs;
+        attrs.SetColorMatrix(&colors,ColorMatrixFlagsDefault,ColorAdjustTypeBitmap);
+        attrs.SetWrapMode(WrapModeTileFlipXY);
+        markRegion(dest,2.f);
+        g.DrawImage(tile.bitmap.get(),dest,0.f,0.f,static_cast<float>(tile.w),
+                    static_cast<float>(tile.h),UnitPixel,&attrs);
     };
     draw(w.dragon());
     for (const auto& ally:w.party()) draw(ally.actor);

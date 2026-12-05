@@ -570,6 +570,11 @@ void PreviewWindow::reset() {
             input.skill[0] = true;
         }
         world_.updateCombat(0.f, CombatMode::Direct, input);
+        // Capture-only palette check: optional cluster flag, with the job's angle supplying the rank.
+        if (captureGateCluster_ && sk->steelReforge && dragon.reforge) {
+            dragon.reforge->heat=std::clamp(static_cast<int>(std::lround(captureAim_)),0,steelReforge::maxHeat);
+            dragon.basicCd=10000.f;
+        }
         // A/B capture can isolate the approved FX from the pre-existing molten passive.
         if (sk->emberSweep && captureGateCluster_) world_.dragon().emberMolten.reset();
         if (sk->demonTwinShear && !world_.twinShears().empty()) {
@@ -693,7 +698,7 @@ void PreviewWindow::seek(float time) {
                                                     skill()->furnaceGate || skill()->emberSweep || skill()->steelShatterburst || skill()->steelWingGust || skill()->steelReforge))) {
                 PlayerInput input;
                 const float stepTime = time - remaining;
-                if (skill() && skill()->steelReforge && stepTime>=2.27f && stepTime<2.29f)
+                if (!captureGateCluster_ && skill() && skill()->steelReforge && stepTime>=2.27f && stepTime<2.29f)
                     input.skill[1]=true;
                 if (captureGateCluster_ && skill() && skill()->coreOverheat &&
                     speciesDef(species_).moltenDeposit && stepTime > .52f && stepTime < 1.28f)
