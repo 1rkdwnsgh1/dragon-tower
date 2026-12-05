@@ -12,6 +12,11 @@ inline constexpr std::array<const char*, 12> assets = {
     "tower", "ground", "fissure", "fragment-a", "fragment-b", "fragment-c", "soot",
     "laser", "aperture", "contact", "mark", "rupture"
 };
+// These are oversampled game-size sources, never replacements for the authored images.
+inline constexpr std::array<std::array<int,2>, assets.size()> mipSizes{{
+    {{112,164}}, {{204,64}}, {{204,60}}, {{48,48}}, {{48,48}}, {{48,48}},
+    {{128,56}}, {{512,28}}, {{64,56}}, {{64,48}}, {{64,64}}, {{144,136}}
+}};
 inline float sat(float x) { return std::clamp(x, 0.f, 1.f); }
 inline float curve(float x) { x = sat(x); return x * x * (3.f - 2.f * x); }
 inline float fade(float t, float start, float span) { return 1.f - curve((t - start) / span); }
@@ -27,14 +32,27 @@ inline void each(const World& world, const Fn& fn) {
 inline void paint(Graphics& g, const Sprites& sprites, const char* asset, Vec2 center,
                   float w, float h, float alpha = 1.f, float angle = 0.f) {
     if (alpha <= .004f || w <= .02f || h <= .02f) return;
-    Bitmap* bmp = sprites.get(std::string("demon_spire_") + asset);
+    const std::string key=std::string("demon_spire_")+asset;
+    Bitmap* bmp=sprites.get(key);
     if (!bmp) return;
+    // Full-size source remains available for zoomed previews/high-DPI. Using device
+    // bounds avoids upsampling the small source on uncommon transforms.
+    if (Bitmap* mip=sprites.get(key+"_mip")) {
+        PointF device[]={{0,0},{w,0},{0,h}};
+        if (g.TransformPoints(CoordinateSpaceDevice,CoordinateSpaceWorld,device,3)==Ok) {
+            const float dw=std::hypot(device[1].X-device[0].X,device[1].Y-device[0].Y);
+            const float dh=std::hypot(device[2].X-device[0].X,device[2].Y-device[0].Y);
+            if (dw*1.38f <= mip->GetWidth() && dh*1.38f <= mip->GetHeight()) bmp=mip;
+        }
+    }
+    // The laser itself is always 97% opaque; this factor is baked into both sources.
+    if (asset==assets[7]) alpha=1.f;
     const auto state = g.Save();
     g.TranslateTransform(center.x, center.y);
     if (angle != 0.f) g.RotateTransform(angle * (180.f / pi));
     ColorMatrix tint = {{{1,0,0,0,0}, {0,1,0,0,0}, {0,0,1,0,0}, {0,0,0,sat(alpha),0}, {0,0,0,0,1}}};
     ImageAttributes attrs;
-    attrs.SetColorMatrix(&tint);
+    if (alpha<.999f) attrs.SetColorMatrix(&tint);
     attrs.SetWrapMode(WrapModeTileFlipXY);
     g.DrawImage(bmp, Gdiplus::RectF(-w*.5f, -h*.5f, w, h), 0.f, 0.f,
                 static_cast<float>(bmp->GetWidth()), static_cast<float>(bmp->GetHeight()), UnitPixel, &attrs);
@@ -103,7 +121,7 @@ inline void foreground(Graphics& g, const demonSpire::Spire& spire, const Sprite
         const float angle = std::atan2(delta.y, delta.x);
         const float thickness = (8.5f+1.3f*std::sin(t*32.f))*z;
         const Vec2 trail = from + delta*grow;
-        paint(g, sprites, "laser", (trail+from)*.5f, delta.length()*grow, thickness, .97f, angle);
+        paint(g, sprites, assets[7], (trail+from)*.5f, delta.length()*grow, thickness, .97f, angle);
         if (grow < .85f) continue;
         const float phase = std::fmod((t-spire.nextFire)*2.4f,1.f);
         paint(g, sprites, "contact", from+delta*phase, 11.f*z, 4.f*z, .54f*std::sin(pi*phase), angle);

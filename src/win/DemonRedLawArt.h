@@ -11,7 +11,8 @@ namespace dt::win::redLawArt {
 // Blend the already-premultiplied sprite directly into the same Windows render
 // surface used by the game. No intermediate full-frame bitmap or GDI+ scaling.
 inline bool fastDraw(Gdiplus::Graphics& g, const Gdiplus::RectF& rect,
-                     const PreparedFxFrame& frame, std::uint32_t* surface, int width, int height) {
+                     const PreparedFxFrame& frame, std::uint32_t* surface, int width, int height,
+                     bool flip=false,bool* synced=nullptr) {
     using namespace Gdiplus;
     if (!surface || frame.pargb.empty() || width<=0 || height<=0) return false;
     Gdiplus::PointF p[]={{rect.X,rect.Y},{rect.GetRight(),rect.GetBottom()}};
@@ -25,9 +26,12 @@ inline bool fastDraw(Gdiplus::Graphics& g, const Gdiplus::RectF& rect,
     const float dx = frame.w/(p[1].X-p[0].X), dy = frame.h/(p[1].Y-p[0].Y);
     static thread_local std::vector<int> xs;
     xs.resize(static_cast<std::size_t>(right-left));
-    for (int x=left;x<right;++x)
-        xs[static_cast<std::size_t>(x-left)]=std::clamp(static_cast<int>((x+.5f-p[0].X)*dx),0,frame.w-1);
-    g.Flush(FlushIntentionSync);
+    for (int x=left;x<right;++x) {
+        const int source=std::clamp(static_cast<int>((x+.5f-p[0].X)*dx),0,frame.w-1);
+        xs[static_cast<std::size_t>(x-left)]=flip?frame.w-1-source:source;
+    }
+    if (!synced || !*synced) g.Flush(FlushIntentionSync);
+    if (synced) *synced=true;
     constexpr std::uint32_t lo=0x00ff00ffu, round=0x00800080u;
     for (int y=top;y<bottom;++y) {
         auto* dst=surface+static_cast<std::size_t>(y)*width+left;

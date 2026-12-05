@@ -220,7 +220,7 @@ private:
                          int frame, Vec2 anchor, Vec2 pivot, float sx, float sy,
                          bool flip, float alpha, float flash = 0.f, bool dirty = true);
     void drawFx(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp,
-                float charScale, bool inFront);
+                float charScale, bool inFront, twinShearArt::SurfaceView raster = {});
     // 효과 하나를 fx_<key>.png 시트로 그린다. 시트가 없으면 false — 부르는 쪽이 도형으로 그린다.
     bool drawFxSheet(Gdiplus::Graphics& g, const Fx& f, const Sprites& sprites, const SpeciesDef& sp,
                      float charScale);
@@ -314,6 +314,9 @@ private:
     Gdiplus::RectF lastMenuRect_{0.f, 0.f, 0.f, 0.f};
     std::unique_ptr<Gdiplus::FontFamily> family_;
     std::map<int, std::unique_ptr<Gdiplus::Font>> fonts_;
+    using CombatNumberKey = std::tuple<std::string,int,uint32_t,int>;
+    std::map<CombatNumberKey,std::unique_ptr<Gdiplus::Bitmap>> combatNumbers_;
+    void drawCombatNumber(Gdiplus::Graphics& g, const FloatText& t, uint32_t color);
     float width_ = 0.f;
     float height_ = 0.f;
     // 이번 프레임의 화면 배율. drawOverlay 시작에서 ctx.scale 로 정한다(UI 조각 캐시가 쓴다).
