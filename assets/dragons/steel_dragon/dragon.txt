@@ -182,3 +182,17 @@ range=400
 radius=55
 scale_with_size=yes
 steel_wing_gust=yes
+
+; 회복용 고온 구역. 열기는 성공한 평타·스킬 발동마다 한 번 오른다.
+[skill.10]
+name=용광 재단조
+desc=시전한 곳에 고온 구역을 남긴다. 안에서 회복하며, 평타와 스킬로 열기를 쌓으면 회복량이 증가한다.
+kind=Heal
+level=17
+cooldown=18
+power=0.008
+radius=178
+duration=5.25
+scale_with_size=yes
+steel_reforge=yes
+fx_fps=48

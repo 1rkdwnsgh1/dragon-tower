@@ -195,6 +195,9 @@ private:
     int breathWarmFrames_ = 0;
     void drawProcession(Gdiplus::Graphics& g, const DragonActor& dragon, const Sprites& sprites,
                         float scale, bool inFront);
+    void drawReforgeZones(Gdiplus::Graphics& g,const World& w,const Sprites& sprites,bool front);
+    void drawReforgeWeld(Gdiplus::Graphics& g,const DragonActor& d,const Sprites& sprites,float scale);
+    void drawReforgeHeat(Gdiplus::Graphics& g,const DragonActor& d,float above);
     void drawWingAtlas(Gdiplus::Graphics& g,const Sprites& sprites,const steelWingGust::Atlas& a,int frame,
                        float x,float y,float sx,float sy,bool flip,float opacity=1.f);
     void drawWingWake(Gdiplus::Graphics& g,const World& w,const Sprites& sprites);

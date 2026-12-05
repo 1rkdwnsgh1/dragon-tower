@@ -1,3 +1,4 @@
+#include "ReforgeArt.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include "core/DemonRiftbolt.h"
@@ -1131,6 +1132,58 @@ void Renderer::drawWingAtlas(Graphics& g,const Sprites& sprites,const steelWingG
     drawFrameCached(g,{tile.bitmap.get(),0,0,tile.w,tile.h},cx,cy,w,h,flip,0.f,opacity);
 }
 
+void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprites,bool front) {
+    const auto draw = [&](const DragonActor& d) {
+        if (!d.alive || !d.reforge) return;
+        const auto& f = *d.reforge;
+        const float x=f.position.x, y=f.position.y+cfg::kDragonRadius;
+        const float heat=static_cast<float>(f.heat)/steelReforge::maxHeat;
+        const float sx=f.radius/110.4f;
+        const float rise=f.radius/178.f;
+        const float ramp=std::clamp(f.age/.26f,0.f,1.f);
+        const float tail=std::clamp((f.age-f.duration)/steelReforge::cooling,0.f,1.f);
+        if (!front && f.age < f.duration) {
+            const float sy=f.radius*steelReforge::depthRatio/29.f;
+            drawWingAtlas(g,sprites,reforgeArt::ring,0,x,y,f.radius/146.f,sy,false,
+                ramp*(.64f+.36f*heat)*std::clamp((f.duration-f.age)/.16f,0.f,1.f));
+        }
+        const auto& layer=front?reforgeArt::front:reforgeArt::rear;
+        const int frame=std::min(layer.frames-1,static_cast<int>(f.age*steelReforge::fps));
+        const float opacity=(front?.48f:.66f)*(.62f+.38f*heat)*(1.f-tail*tail);
+        drawWingAtlas(g,sprites,layer,frame,x,y,sx,rise*(.69f+.41f*heat),false,opacity);
+    };
+    draw(w.dragon());
+    for (const auto& ally:w.party()) draw(ally.actor);
+}
+
+void Renderer::drawReforgeWeld(Graphics& g,const DragonActor& d,const Sprites& sprites,float scale) {
+    if (!d.alive || !d.reforge || d.flying || !steelReforge::inside(*d.reforge,d.pos)) return;
+    const auto& f=*d.reforge;
+    const bool spark=f.pulseAge<steelReforge::pulseLife;
+    if (f.age>=f.duration && !spark) return;
+    const float axis=d.facing.x < 0.f ? -1.f : 1.f;
+    const float h=cfg::kDragonRadius*3.f*scale*speciesDef(d.species).anims[static_cast<int>(d.anim)].renderScale;
+    const float warm=static_cast<float>(f.heat)/steelReforge::maxHeat;
+    const float x=d.pos.x+axis*h*.098f, y=d.pos.y+cfg::kDragonRadius-h*(.282f+.018f*warm);
+    drawWingAtlas(g,sprites,reforgeArt::weld,std::min(7,1+f.heat),x,y,h/153.f,h/153.f,axis<0.f,
+        .40f+.53f*warm);
+    if (spark)
+        drawWingAtlas(g,sprites,reforgeArt::weld,8+static_cast<int>(f.pulseAge*steelReforge::fps),
+            x,y,h/153.f,h/153.f,axis<0.f,.65f+.35f*warm);
+}
+
+void Renderer::drawReforgeHeat(Graphics& g,const DragonActor& d,float above) {
+    if (!d.reforge || d.reforge->age>=d.reforge->duration) return;
+    const auto& f=*d.reforge;
+    const bool inside=!d.flying && steelReforge::inside(f,d.pos);
+    for (int i=0;i<steelReforge::maxHeat;++i) {
+        const float x=d.pos.x-22.f+8.f*i;
+        fillRound(g,RectF(x,above,5.f,2.5f),1.f,i<f.heat
+            ? Color(inside?255:120,255,150+i*13,55) : Color(155,87,61,59));
+    }
+    markRegion(RectF(d.pos.x-25.f,above-2.f,50.f,7.f));
+}
+
 void Renderer::drawWingWake(Graphics& g,const World& w,const Sprites& sprites) {
     for(const auto& p:w.projectiles()) if(p.wingGust) {
         const auto& f=*p.wingGust;
@@ -2092,6 +2145,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     const bool layeredFlames = std::any_of(w.dots().begin(), w.dots().end(),
                                          [](const DotZone& zone) { return !zone.flames.empty(); });
     drawWingWake(g, w, sprites);
+    drawReforgeZones(g,w,sprites,false);
     std::vector<EnemyHealthLabel> health;
     const bool cleaveImpact = std::any_of(w.fx().begin(), w.fx().end(),
                                          [](const Fx& f) { return f.type == FxType::CleaveImpact; });
@@ -2171,6 +2225,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         drawDragon(g, a, sprites, time, a.pos.x, acy, ah, false, true, true, ctx.effectTime);
         const float aTop = acy - ah * 0.5f - (a.carpetCast ? carpet::lift(a.carpetCast->time, cs) : 0.f);
         bar(g, RectF(a.pos.x - 30.f, aTop - 18.f, 60.f, 7.f), a.hp / std::max(1.f, a.stats.maxHp), kHpC);
+        drawReforgeHeat(g,a,aTop-8.f);
         text(g, "Lv." + std::to_string(a.level) + " 자동", a.pos.x, aTop - 36.f, 12.f, 0xFFBFD4FF, 1, true, true);
     }
 
@@ -2200,10 +2255,14 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         const float dTop = dcy - dh * 0.5f - (d.carpetCast ? carpet::lift(d.carpetCast->time, cs) : 0.f);
         float bw = 74.f;
         bar(g, RectF(d.pos.x - bw * 0.5f, dTop - 22.f, bw, 8.f), d.hp / d.stats.maxHp, kHpC);
+        drawReforgeHeat(g,d,dTop-10.f);
         text(g, "Lv." + std::to_string(game.dragonRecord().level), d.pos.x, dTop - 42.f,
              13.f, 0xFFFFF3C4, 1, true, true);
     }
 
+    drawReforgeZones(g,w,sprites,true);
+    drawReforgeWeld(g,d,sprites,cs);
+    for (const auto& member:w.party()) drawReforgeWeld(g,member.actor,sprites,cs);
     drawProjectiles(g, w, sprites, dragonSp, cs);
 
     drawFx(g, w, sprites, dragonSp, cs, true);
@@ -2769,7 +2828,10 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         redLawArt::draw(g, w.dragon(), sprites, false, refraction.pixels, refraction.width, refraction.height);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::structure(g, spire, sprites); });
-    if (effects) drawWingWake(g, w, sprites);
+    if (effects) {
+        drawWingWake(g, w, sprites);
+        drawReforgeZones(g,w,sprites,false);
+    }
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -2817,6 +2879,13 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         redLawArt::draw(g,d,sprites,true,refraction.pixels,refraction.width,refraction.height);
         drawSoulfire(g, w, sprites, SoulfirePass::Front);
         drawSoulfireImpact(g, w, sprites);
+        drawReforgeZones(g,w,sprites,true);
+        drawReforgeWeld(g,d,sprites,charScale);
+        if (d.reforge) {
+            const float y=d.pos.y+cfg::kDragonRadius-cfg::kDragonRadius*3.f*charScale*(240.f/256.f)-22.f;
+            bar(g,RectF(d.pos.x-35.f,y,70.f,7.f),d.hp/std::max(1.f,d.stats.maxHp),kHpC);
+            drawReforgeHeat(g,d,y+10.f);
+        }
         drawProjectiles(g, w, sprites, species, charScale);
         drawFx(g, w, sprites, species, charScale, true);
         drawProcession(g, d, sprites, charScale, true);

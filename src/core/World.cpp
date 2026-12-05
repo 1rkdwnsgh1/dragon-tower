@@ -289,6 +289,8 @@ Vec2 World::randomEdgePoint(float margin) {
 }
 
 void World::clearEnemies(bool withPoof) {
+    dragon_.reforge.reset();
+    for (auto& member : party_) member.actor.reforge.reset();
     dragon_.recallAnchor.reset();
     dragon_.recallFlight.reset();
     for (auto& member : party_) {
@@ -508,6 +510,7 @@ void World::basicAttack(float dt) {
         // 입력을 받은 틱의 끝에서 F01을 시작한다.
         d.animTime = -dt;
         d.steelAttack = SteelAttackCast{t->id};
+        addReforgeHeat(1);
         d.basicCd = cfg::kBasicAttackCooldown;
         return;
     }
@@ -1029,7 +1032,45 @@ static bool inFurnacePillar(const Enemy& e, Vec2 foot, float radius, float scale
     return dx * dx + dy * dy <= reach * reach;
 }
 
+void World::addReforgeHeat(int amount) {
+    auto& d = dragon_;
+    if (d.reforge && d.alive && !d.flying && d.reforge->age < d.reforge->duration &&
+        steelReforge::inside(*d.reforge,d.pos))
+        d.reforge->heat = std::min(steelReforge::maxHeat,d.reforge->heat+amount);
+}
+
+void World::advanceReforge(float dt) {
+    auto& d = dragon_;
+    if (!d.alive) { d.reforge.reset(); return; }
+    if (!d.reforge || dt <= 0.f) return;
+    auto& f = *d.reforge;
+    f.age += dt;
+    f.pulseAge += dt;
+    while (f.beat*steelReforge::interval <= std::min(f.duration,f.age)+1e-5f) {
+        const float eventAge = std::max(0.f,f.age-f.beat*steelReforge::interval);
+        ++f.beat;
+        if (d.flying || !steelReforge::inside(f,d.pos) || d.hp >= d.stats.maxHp) continue;
+        const float healed = std::min(d.stats.maxHp-d.hp,d.stats.maxHp*steelReforge::healFraction(f.baseHeal,f.heat));
+        d.hp += healed;
+        f.pulseAge = eventAge;
+        if (eventAge < steelReforge::pulseLife)
+            addText("+" + std::to_string(std::max(1,static_cast<int>(std::lround(healed)))),
+                    d.pos-Vec2{0.f,65.f},0xFFABEDBC,13.f,.62f);
+    }
+    if (f.age >= f.duration+steelReforge::cooling) d.reforge.reset();
+}
+
 bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
+    auto& d = dragon_;
+    const bool fromField = d.reforge && d.alive && !d.flying && d.reforge->age < d.reforge->duration &&
+                           steelReforge::inside(*d.reforge,d.pos);
+    const bool cast = castSkillImpl(i,aiChoice,moveInput);
+    if (cast && fromField && d.reforge && !speciesDef(d.species).skills[static_cast<size_t>(i)].steelReforge)
+        d.reforge->heat = std::min(steelReforge::maxHeat,d.reforge->heat+2);
+    return cast;
+}
+
+bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
     DragonActor& d = dragon_;
     if ((d.emberSweep && d.emberSweep->elapsed < emberSweep::poseEnd) || d.recallFlight || d.carpetCast || (d.breath && d.breath->elapsed < d.breath->inputLock)) return false;
     if (d.steelAttack && d.steelAttack->skill >= 0) return false;
@@ -1071,6 +1112,17 @@ bool World::castSkill(int i, bool aiChoice, Vec2 moveInput) {
         return false;
     }
     if (i >= static_cast<int>(d.skillCd.size())) return false;
+    if (s.steelReforge) {
+        if (sp.key != "steel_dragon" || !d.alive || d.held || d.flying || d.dashTime > 0.f ||
+            d.skillCd[static_cast<size_t>(i)] > 0.f || s.radius <= 0.f || s.duration < steelReforge::interval)
+            return false;
+        const float r = skillRadius(s);
+        if (aiChoice && (d.hp >= d.stats.maxHp*.75f || !nearestEnemy(d.pos,r*1.6f))) return false;
+        d.reforge = steelReforge::Field{d.pos,r,s.duration,s.power};
+        d.skillCd[static_cast<size_t>(i)] = s.cooldown;
+        addText(s.name,d.pos-Vec2{0.f,78.f},0xFFF9A759,15.f,.9f);
+        return true;
+    }
     if (s.boneShot && d.awakened) {
         if (aiChoice) return false;  // 자동 선택은 변신을 해제하지 않는다.
         d.awakened = false;
@@ -3323,6 +3375,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     DragonActor& d = dragon_;
     // 전투 중에는 자동 행동(날기)을 쓰지 않는다. 적이 없어 wander가 돌면 그 안에서 다시 켜진다.
     d.flying = d.carpetCast.has_value();
+    advanceReforge(dt);
     const bool carpetAlreadyActive = d.carpetCast.has_value();
     if (d.recallAnchor) {
         d.recallAnchor->elapsed += std::max(0.f, dt);
@@ -3864,6 +3917,9 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 }
 
 void World::updateFx(float dt, bool combatEnded) {
+    if (!dragon_.alive || combatEnded) dragon_.reforge.reset();
+    for (auto& member : party_)
+        if (!member.actor.alive || combatEnded) member.actor.reforge.reset();
     if (combatEnded) {
         dragon_.abyssLedger = {};
         if (dragon_.skillCast && dragon_.skillCast->redLaw) cancelSkillCast(0.f);

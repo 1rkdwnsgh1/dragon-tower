@@ -6781,6 +6781,70 @@ static void testSteelWingGust(Species steel) {
         CHECK(w.projectiles().empty() && w.enemies()[1].wingBurnLeft==0.);
     }
 }
+static void testSteelReforge(Species steel) {
+    std::printf("[steel furnace reforge]\n");
+    const auto& skills=speciesDef(steel).skills;
+    const auto it=std::find_if(skills.begin(),skills.end(),[](const SkillDef& s){return s.steelReforge;});
+    const auto gust=std::find_if(skills.begin(),skills.end(),[](const SkillDef& s){return s.steelWingGust;});
+    CHECK(it!=skills.end() && gust!=skills.end());
+    if (it==skills.end() || gust==skills.end()) return;
+    const int i=static_cast<int>(it-skills.begin()), attackSkill=static_cast<int>(gust-skills.begin());
+    CHECK(it->unlockLevel==17 && it->kind==SkillKind::Heal && it->fxAnim.fps==48.f);
+    for (float scale:{1.f,1.35f}) {
+        World w;
+        const Vec2 origin{680.f,430.f};
+        w.setBounds(kDesk);w.setSizeScale(scale);w.setupDragon(steel,17,0.f,origin);
+        w.setSlots({i,attackSkill,-1,-1});
+        auto& d=w.dragon();d.hp=d.stats.maxHp*.4f;d.stats.regen=0.f;d.basicCd=100.f;
+        const auto step=[&](float dt) {w.updateCombat(dt,CombatMode::Direct,{});w.updateFx(dt);};
+        PlayerInput open{};open.skill[0]=true;w.updateCombat(0.f,CombatMode::Direct,open);
+        CHECK(d.reforge && distance(d.reforge->position,origin)<.001f && d.reforge->heat==0);
+        if (!d.reforge) continue;
+        CHECK(d.reforge->radius==it->radius*scale);
+        const float max=d.stats.maxHp, hp=d.hp;
+        step(.74f); CHECK(d.hp==hp);
+        step(.01f); CHECK(std::fabs(d.hp-hp-max*it->power)<.002f && d.reforge->pulseAge<.01f);
+        const float base=d.hp;
+        d.pos.x+=d.reforge->radius+1.f; step(.75f);
+        CHECK(d.hp==base && distance(d.reforge->position,origin)<.001f);
+        CHECK(!steelReforge::inside(*d.reforge,origin+Vec2{0.f,d.reforge->radius*steelReforge::depthRatio+1.f}));
+        d.pos=origin;
+        auto& e=w.spawnEnemy(defaultMelee(),1,{origin.x+120.f,origin.y},false);
+        e.hp=e.maxHp=100000.f;e.stun=1000.f;
+        d.basicCd=0.f;step(.01f);
+        CHECK(d.reforge->heat==1);
+        d.basicCd=100.f;
+        PlayerInput other{};other.skill[1]=true;w.updateCombat(0.f,CombatMode::Direct,other);
+        CHECK(d.reforge->heat==3);
+        step(1.16f);
+        CHECK(d.reforge->heat==3); // first contact / its burn do not award heat again.
+        const float warm=base+max*steelReforge::healFraction(it->power,3);
+        CHECK(std::fabs(d.hp-warm)<.003f);
+        w.updateCombat(0.f,CombatMode::Direct,open);
+        CHECK(d.reforge->age>2.f && d.reforge->heat==3); // failed re-cast leaves age and heat intact.
+        d.pos.x+=d.reforge->radius+1.f;
+        d.skillCd[attackSkill]=0.f;
+        w.updateCombat(0.f,CombatMode::Direct,other);
+        CHECK(d.reforge->heat==3);
+        d.pos=origin; step(1.00f);
+        d.hp=max-.01f;step(.24f);
+        CHECK(d.hp<=max);
+        step(1.4f);
+        CHECK(d.reforge && d.reforge->age>=it->duration);
+        const float atEnd=d.hp;
+        step(.30f);CHECK(d.hp==atEnd);
+        step(1.30f);CHECK(!d.reforge);
+        d.skillCd[i]=0.f;w.updateCombat(0.f,CombatMode::Direct,open);
+        CHECK(d.reforge.has_value());
+        w.clearEnemies(true);CHECK(!d.reforge); // stop-hunt/leave-tower path
+    }
+    World locked;
+    locked.setBounds(kDesk);locked.setupDragon(steel,16,0.f,{600.f,430.f});
+    locked.setSlots({i,-1,-1,-1});
+    PlayerInput open{};open.skill[0]=true;locked.updateCombat(0.f,CombatMode::Direct,open);
+    CHECK(!locked.dragon().reforge);
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -6801,7 +6865,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     CHECK(move.fps == 16.f && move.frameW == 256 && move.loop);
     const auto& attack = def.anims[static_cast<int>(AnimState::Attack)];
     CHECK(attack.fps == kSteelBasicFps && attack.frameW == 256 && !attack.loop);
-    CHECK(def.skills.size() == 9);
+    CHECK(def.skills.size() == 10);
 
     Game game;
     game.init(SaveData{}, kDesk);
@@ -6824,6 +6888,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     testSteelEmberSweep(steel);
     testSteelShatterburst(steel);
     testSteelWingGust(steel);
+    testSteelReforge(steel);
     testSteelFurnaceGate(steel);
     testMoltenDeposit(steel);
 

@@ -1,5 +1,6 @@
 // 전투 시뮬레이션. 바탕화면 사냥과 탑이 같은 규칙(체력·피해·스킬)을 쓴다.
 #pragma once
+#include "core/SteelReforge.h"
 #include "core/DemonAbyss.h"
 #include "core/DemonRiftbolt.h"
 
@@ -615,6 +616,7 @@ struct RiftLashCast {
 };
 
 struct DragonActor {
+    std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
     unsigned moltenOwner = 0;
@@ -866,6 +868,9 @@ private:
     bool ultimateRequested_ = false;
     void autoFillSlots();  // 빈 칸을 해제된 액티브로 채운다(이미 든 칸은 그대로)
     bool castSkill(int i, bool aiChoice, Vec2 moveInput = {});  // i = 스킬 목록 번호
+    bool castSkillImpl(int i, bool aiChoice, Vec2 moveInput);
+    void addReforgeHeat(int amount);
+    void advanceReforge(float dt);
     MoltenCastRef newMoltenCast(const SkillDef& skill);
     void addMoltenPool(const MoltenCastRef& cast, const Enemy& target);
     unsigned nextMoltenOwner_ = 1;

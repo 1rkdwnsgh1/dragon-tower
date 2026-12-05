@@ -128,3 +128,5 @@
 ## 사람이 Windows 에서 확인할 것
 
 이 환경에서는 `src/win` 을 실행할 수 없다. 쌓인 확인 항목은 [windows-checklist.md](windows-checklist.md).
+
+- 강철룡의 [용광 재단조](characters/steel-dragon.md#스킬-10-용광-재단조) A안을 기존 검수 브랜치에 반영했다. 고정 구역, 열 누적 치유와 48fps 연기를 연결했다.
