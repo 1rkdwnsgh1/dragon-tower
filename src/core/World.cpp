@@ -1812,7 +1812,8 @@ void World::hitBreathTick(BreathCast& cast, const SkillDef& skill) {
         origin = breathHit::mouthPosition(dragon.pos, landmark, mirror, h, cfg::kDragonRadius);
     }
     const auto* silhouette = (furnace || revenant) ? &breathHit::bonestorm : umbral ? &breathHit::umbral : nullptr;
-    const float atlasScale = breathHit::layeredScale(umbral, cast.range, attackBodyHeight);
+    const float atlasScale = breathHit::layeredScale(umbral, cast.range,
+        furnace ? cfg::kDragonRadius * 3.f * sizeScale_ * breathHit::furnaceFxReferenceScale : attackBodyHeight);
     const Vec2 end = origin + cast.aim * cast.range;
     const float bodyRadius = cfg::kDragonRadius * breathHit::bodyRadiusRatio * sizeScale_;
     const float damage = cast.damage / (cast.sustained ? BreathCast::sustainedTicks : 1);

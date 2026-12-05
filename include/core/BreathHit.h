@@ -15,6 +15,11 @@ inline const std::array<Vec2, 12> shadowMouth{{
     {232,112},{233,110},{225,100},{229,100},{224,99},{239,104},
     {246,108},{248,110},{245,113},{232,116},{230,117},{232,117},
 }};
+// Furnace's stream footprint was authored against the 1.0 attack canvas. The
+// mobile muzzle follows the real pose, but body-size normalization must not
+// enlarge that approved stream or change its hit silhouette.
+inline constexpr float furnaceFxReferenceScale = 1.f;
+
 inline float layeredScale(bool umbral, float configuredRange, float attackBodyHeight) {
     return umbral ? configuredRange/(umbralVisualTipX-anchorX) : attackBodyHeight*(175.f/256.f)/88.f;
 }

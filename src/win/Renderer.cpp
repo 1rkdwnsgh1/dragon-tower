@@ -1170,9 +1170,17 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         const auto& atlas = cast.emerged ? recallArt::exit : recallArt::entry;
         if (showBody && (cast.emerged || cast.elapsed < demonRecall::flightStart)) {
             const float t = cast.emerged ? cast.elapsed-demonRecall::emerge : cast.elapsed;
-            drawRecallLayer(g,sprites,atlas.key,recallArt::frame(atlas,t),
-                            cast.emerged ? route.landing : route.origin,{atlas.pivotX,atlas.pivotY},
-                            route.sx,route.sy,cast.facingLeft,d.invuln > 0.f ? .55f : 1.f,
+            const int cel = recallArt::frame(atlas,t);
+            const float bodyScale = route.sy * recallArt::bodySizeRatio;
+            Vec2 pivot = cast.emerged ? route.landing : route.origin;
+            const float sign = cast.facingLeft ? -1.f : 1.f;
+            const float standing = cast.emerged ? std::clamp((cel-7.f)/5.f,0.f,1.f)
+                                               : 1.f-std::clamp((cel-6.f)/10.f,0.f,1.f);
+            const float portalToBody = cast.emerged ? 130.5f : 129.5f;
+            pivot.x += sign * (cast.emerged ? -1.f : 1.f) *
+                (portalToBody*bodyScale - recallArt::bodyPivotOffset*route.sx) * standing;
+            drawRecallLayer(g,sprites,atlas.key,cel,pivot,{atlas.pivotX,atlas.pivotY+14.f},
+                            bodyScale,bodyScale,cast.facingLeft,d.invuln > 0.f ? .55f : 1.f,
                             d.hitFlash > 0.f ? .25f : 0.f);
         }
         return;
@@ -1181,7 +1189,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         sprites.fxSheet("demon", "blackwind_body").bmp) {
         const auto& cast = *d.skillCast;
         const int frame = demonBlackwind::frame(cast.elapsed);
-        const float scale = demonBlackwind::actorPixelsToWorld * height / (cfg::kDragonRadius * 3.f);
+        const float scale = demonBlackwind::actorPixelsToWorld * .90f *
+            height / (cfg::kDragonRadius * 3.f);  // 340px cast width -> idle's ~122px on screen
         const Vec2 anchor{x, y + (240.f / 256.f - .5f) * height};
         const float opacity = d.invuln > 0.f ? .55f : 1.f;
         const float runeH = height * 1.308f;
@@ -1213,7 +1222,8 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         gateFrame >= 0.f && gateFrame < furnaceGate::castPoseEnd;
     if (gateCast) state = AnimState::Attack;
     if (breathing) state = AnimState::Attack;
-    Sheet sh = breathing ? breathBody : sprites.sheet(sp.key, state);
+    AnimState sheetState = state;
+    Sheet sh = breathing ? breathBody : sprites.sheet(sp.key, state, &sheetState);
     // v1.4: 스킬 전용 본체 모션이 재생 중이고 그 시트가 있으면 공용 attack 대신 그것을 쓴다.
     // 시트가 없으면 아래에서 공용 attack(sh)으로 그려진다 — 데이터만 있고 그림이 없어도 괜찮다.
     const AnimDef* skillAnim = nullptr;
@@ -1233,13 +1243,14 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
         state == AnimState::Attack && !d.skillCast && !skillAnim && !breathing;
     if (riftPose) {
         const Sheet cast = sprites.fxSheet(sp.key, "demon_rift_body_cast");
-        if (cast.bmp) sh = cast;
+        if (cast.bmp) { sh = cast; sheetState = state; }
         flip = sp.flipAllowed && d.riftLash->facingLeft;
     }
     const bool backdraftPose = breath && breath->demonBackdraft && d.alive &&
         state == AnimState::Attack && sprites.fxSheet(sp.key, "demon_rift_body_cast").bmp;
     if (backdraftPose) {
         sh = sprites.fxSheet(sp.key, "demon_rift_body_cast");
+        sheetState = state;
         flip = sp.flipAllowed && d.breath->facingLeft;
     }
     const bool boneShotMotion = skillAnim && d.skillMotion >= 0 && sp.skills[d.skillMotion].boneShot;
@@ -1287,7 +1298,7 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     }
 
     if (sh.bmp) {
-        const AnimDef& ad = skillAnim ? *skillAnim : sp.anims[static_cast<int>(state)];
+        const AnimDef& ad = skillAnim ? *skillAnim : sp.anims[static_cast<int>(sheetState)];
         float t = preview ? time : bombing ? bombing->time : d.animTime;
         // render_scale 로 이 상태만 크게/작게 그린다. 칸 안의 바닥 기준선(240/256)이
         // 제자리에 남도록 그만큼 위로 올려 그려, 발 위치가 흔들리지 않게 한다.
@@ -2774,7 +2785,8 @@ static float breathScale(const SpeciesDef& sp, const SkillDef& skill, float rang
     // At alpha 128 the firing body silhouette is 175px high and the core is 88px high.
     // Scale both axes from that thickness so the internal shapes keep their proportions.
     const AnimDef& pose = sp.anims[static_cast<int>(AnimState::Attack)];
-    const float bodyHeight = cfg::kDragonRadius * 3.f * charScale * pose.renderScale;
+    const float silhouetteScale = skill.usesFurnaceBreath() ? breathHit::furnaceFxReferenceScale : pose.renderScale;
+    const float bodyHeight = cfg::kDragonRadius * 3.f * charScale * silhouetteScale;
     return breathHit::layeredScale(skill.usesUmbralBreath(), range, bodyHeight);
 }
 

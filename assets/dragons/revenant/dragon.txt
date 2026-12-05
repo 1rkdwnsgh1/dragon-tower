@@ -338,7 +338,7 @@ motion=procession
 motion_frames=8
 motion_fps=5.333333
 motion_frame_w=256
-motion_render_scale=1.25
+motion_render_scale=1.3500
 
 ; 임시 검증값. 기존 슬롯 번호 유지를 위해 끝에 추가한다.
 [skill.9]
