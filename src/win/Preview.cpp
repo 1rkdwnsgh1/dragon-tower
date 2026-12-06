@@ -5,6 +5,7 @@
 #include "core/DemonSkyRift.h"
 #include "core/DemonTwinShear.h"
 #include "PartyStress.h"
+#include "LegionDefenseWindow.h"
 #include "Platform.h"
 #include "Renderer.h"
 #include "core/DemonRecall.h"
@@ -1184,7 +1185,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const bool speciesCapture = args && count == 4 && std::wstring(args[1]) == L"--select-capture";
         const bool partyStress = args && count == 4 && std::wstring(args[1]) == L"--party-stress";
         const bool partyStages = args && count == 4 && std::wstring(args[1]) == L"--party-stress-stages";
-        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages;
+        const bool legion = args && count == 4 && std::wstring(args[1]) == L"--legion-capture";
+        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion;
         const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
         const std::filesystem::path jobs = batch ? args[3] : L"";
         int numberValue = 25;
@@ -1195,7 +1197,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
             else numberValue = std::stoi(number);
         }
         if (args) LocalFree(args);
-        if (partyStress || partyStages) {
+        if (legion) {
+            using namespace dt;
+            loadDragonFolders(initial / "dragons");
+            loadEnemyFolders(initial / "enemies");
+            std::vector<DragonRecord> roster;
+            for (const auto* key:{"steel_dragon","demon","revenant","shadow","steel_dragon"}) {
+                Species s{};
+                if (!speciesFromKey(key,s)) continue;
+                DragonRecord d;d.id=static_cast<int>(roster.size())+1;d.species=s;d.level=20;
+                roster.push_back(d);
+            }
+            dt::win::Sprites sprites;
+            sprites.load(initial);
+            status = dt::win::LegionDefenseWindow::capture(jobs,sprites,roster);
+        } else if (partyStress || partyStages) {
             status = dt::win::capturePartyStress(initial, jobs, partyStages);
         } else if (towerCapture) {
             status = numberValue >= 1 && numberValue <= 100 ? dt::win::captureSelection(initial, jobs, numberValue) : 2;

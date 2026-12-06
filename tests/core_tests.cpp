@@ -1,3 +1,4 @@
+#include "core/LegionDefense.h"
 #include "core/SteelShatterburst.h"
 #include "core/SteelWingGust.h"
 #include "core/DemonBlackwind.h"
@@ -6860,6 +6861,90 @@ static void testSteelReforge(Species steel) {
     CHECK(!locked.dragon().reforge);
 }
 
+static void testLegionDefense(Species steel) {
+    std::printf("[legion defense isolated lanes]\n");
+    std::vector<DragonRecord> roster(5);
+    for (size_t i=0;i<roster.size();++i) {
+        roster[i].id=static_cast<int>(i+1);roster[i].species=steel;roster[i].level=22;
+    }
+    LegionDefense campaign; campaign.reset(roster);
+    CHECK(campaign.laneCount()==4 && campaign.lanes()[0].world.party().size()==1);
+    CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0);
+    CHECK(campaign.start() && !campaign.swapSlots(0,2));
+    auto& middle=campaign.lanes()[1].world;
+    auto& a=middle.spawnEnemy(defaultMelee(),1,{826.f,LegionDefense::ground},false);
+    a.hp=17.f;a.defenseRush=true;
+    auto& b=middle.spawnEnemy(defaultMelee(),1,{916.f,LegionDefense::ground},false);
+    b.hp=21.f;
+    middle.dragon().alive=false;
+    campaign.tick(1.f/60.f);
+    CHECK(campaign.lanes()[1].broken && campaign.lanes()[1].sent==2);
+    CHECK(campaign.lanes()[1].left==0 && campaign.lanes()[1].right==2);
+    CHECK(campaign.lanes()[0].received==1 && campaign.lanes()[2].received==1);
+    CHECK(campaign.lanes()[1].world.aliveEnemyCount()==0);
+    CHECK(!campaign.lanes()[0].world.enemies().empty() && campaign.lanes()[0].world.enemies()[0].hp==17.f);
+    CHECK(!campaign.lanes()[2].world.enemies().empty() && campaign.lanes()[2].world.enemies()[0].hp==21.f);
+    CHECK(campaign.integrity()==LegionDefense::maxIntegrity); // falling lane not a direct leak
+    auto& edge=campaign.lanes()[3].world;
+    edge.dragon().alive=false;
+    edge.spawnEnemy(defaultMelee(),1,{845.f,LegionDefense::ground},false);
+    campaign.tick(1.f/60.f);
+    CHECK(campaign.lanes()[3].left==2 && campaign.lanes()[3].right==-1);
+    CHECK(campaign.lanes()[2].received==2);
+    auto& leak=campaign.lanes()[2].world.spawnEnemy(defaultMelee(),1,{LegionDefense::gateX-2.f,LegionDefense::ground},false);
+    leak.defenseRush=true;
+    campaign.tick(1.f/60.f);
+    CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1 && campaign.lanes()[2].leaked==1);
+    campaign.tick(1.f/60.f);CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1);
+
+    // Start with zero equipped skills, but the AI must still find a high-index unlocked heal.
+    auto testHeal=[&](int level) {
+        World w;w.setBounds({0,0,LegionDefense::width,LegionDefense::height});w.setDefenseCombat(true);
+        w.setupDragon(steel,level,-1.f,{300.f,LegionDefense::ground});
+        w.setSlots({-1,-1,-1,-1});
+        auto& d=w.dragon();d.hp*=.48f;
+        d.basicCd=10.f;
+        const auto& skills=speciesDef(steel).skills;
+        const auto it=std::find_if(skills.begin(),skills.end(),[](const SkillDef& s){return s.steelReforge;});
+        if(it==skills.end()) return false;
+        const auto idx=static_cast<int>(it-skills.begin());
+        std::fill(d.skillCd.begin(),d.skillCd.end(),99.f);d.skillCd[idx]=0.f;
+        auto& e=w.spawnEnemy(defaultMelee(),1,{450.f,LegionDefense::ground},false);e.stun=999.f;
+        w.updateCombat(.03f,CombatMode::Auto,{});
+        return d.reforge.has_value();
+    };
+    CHECK(testHeal(22) && !testHeal(16));
+    LegionDefense one;roster.resize(1);one.reset(roster);
+    CHECK(one.laneCount()==1 && one.start());
+    one.lanes()[0].world.dragon().alive=false;
+    one.tick(.02f);CHECK(one.phase()==LegionDefense::Phase::Defeat);
+    for(const auto& rec:roster) CHECK(rec.alive && rec.hp==-1.f);
+
+    // Real mixed roster smoke test, no injected HP, rewards, or enemy kills.
+    std::vector<DragonRecord> mixed;
+    for(const auto* key:{"steel_dragon","revenant","demon","shadow"}) {
+        Species s{};
+        if(!speciesFromKey(key,s)) continue;
+        DragonRecord d;d.id=static_cast<int>(mixed.size())+1;d.species=s;d.level=20;
+        mixed.push_back(d);
+    }
+    if (mixed.size()==4) {
+        LegionDefense match; match.reset(mixed);
+        int ticks=0,peak=0;
+        for(;ticks<6*60*89;++ticks) {
+            if(match.phase()==LegionDefense::Phase::Deploy) match.start();
+            if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;
+            match.tick(1.f/60.f);
+            int total=0;
+            for(const auto& lane:match.lanes()) total+=lane.world.aliveEnemyCount();
+            peak=std::max(peak,total);
+        }
+        std::printf("  mixed roster: wave %d, integrity %d, peak enemies %d, %d simulated seconds\n",
+            match.wave(),match.integrity(),peak,ticks/60);
+        CHECK(ticks<6*60*89 && match.wave()>=3 && peak>=6 && peak<=LegionDefense::maxEnemies);
+    }
+}
+
 static void testSteelDragon(const std::filesystem::path& assets) {
     std::printf("[steel dragon registration]\n");
     const DragonScanResult scan = loadDragonFolders(assets / "dragons");
@@ -7076,6 +7161,7 @@ int main(int argc, char** argv) {
         testSpectralCleave(assets);
         testBoneShot(assets);
         testSteelDragon(assets);
+        { Species steel; if (speciesFromKey("steel_dragon",steel)) testLegionDefense(steel); }
         testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");

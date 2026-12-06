@@ -27,6 +27,7 @@ constexpr int kMenuToggleInput = 100;
 constexpr int kMenuShowHide = 101;
 constexpr int kMenuResetPanel = 102;
 constexpr int kMenuExit = 103;
+constexpr int kMenuLegionDefense = 105;
 constexpr int kMenuFrameStats = 104;  // 큐 11번: 프레임 측정 표시 켜고 끄기
 }  // namespace
 
@@ -226,6 +227,7 @@ void App::layout() {
 }
 
 void App::shutdown() {
+    legionDefense_.close();
     UnregisterHotKey(overlay_, kHotkeyId);
     UnregisterHotKey(overlay_, kHotkeyHideId);
     if (taskbar_) {
@@ -472,6 +474,7 @@ void App::setUserHidden(bool on) {
 }
 
 void App::tick(float dt) {
+    if (legionDefense_.active()) {legionDefense_.tick(dt);return;}
     time_ += dt;
     fullscreenTimer_ += dt;
     if (fullscreenTimer_ >= 0.25f) {
@@ -578,6 +581,11 @@ void App::onClick(float lx, float ly) {
     }
 }
 
+void App::openLegionDefense() {
+    if (game_.hasDragon() && !legionDefense_.open(inst_,overlay_,game_.stable(),game_.dragonRecord(),sprites_))
+        game_.notify("용군단 방어전 창을 열 수 없습니다.",0xFFFFAA88,3.f);
+}
+
 void App::doAction(const UiButton& b) {
     switch (b.action) {
         case UiAction::ChooseSpecies: game_.chooseSpecies(static_cast<Species>(b.arg)); break;
@@ -585,6 +593,7 @@ void App::doAction(const UiButton& b) {
         case UiAction::StopHunt: game_.stopHunt(); break;
         case UiAction::SetMode: game_.setHuntMode(static_cast<CombatMode>(b.arg)); break;
         case UiAction::OpenTower: game_.openTowerSelection(); break;
+        case UiAction::OpenLegionDefense: openLegionDefense(); break;
         case UiAction::UseUltimate: game_.useUltimate(); break;
         case UiAction::ConfirmTowerFloor: game_.openTowerWarning(); break;
         case UiAction::SelectTowerFloor: game_.selectTowerFloor(b.arg); break;
@@ -780,6 +789,7 @@ void App::showTrayMenu() {
     AppendMenuW(m, MF_STRING, kMenuFrameStats,
                 frameProfiler().enabled() ? L"프레임 측정 끄기" : L"프레임 측정 켜기 (디버그)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, game_.hasDragon()?MF_STRING:MF_GRAYED, kMenuLegionDefense,L"용군단 방어전");
     AppendMenuW(m, MF_STRING, kMenuExit, L"종료");
     POINT p{};
     GetCursorPos(&p);
@@ -998,6 +1008,7 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     // 저장하지 않는다 — 디버그 표시이므로 다시 켜면 꺼진 상태로 시작한다.
                     frameProfiler().setEnabled(!frameProfiler().enabled());
                     return 0;
+                case kMenuLegionDefense: openLegionDefense(); return 0;
                 case kMenuExit: requestExit(); return 0;
                 default: break;
             }

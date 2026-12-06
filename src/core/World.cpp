@@ -252,6 +252,18 @@ bool World::skillReady(int i) const {
     return dragon_.skillCd[static_cast<size_t>(i)] <= 0.f;
 }
 
+void World::receiveDefenseEnemy(const Enemy& source,Vec2 position) {
+    // Reassign the enemy to the new lane, not the old lane's casts/projectiles.
+    auto& e=spawnEnemy(source.kind,source.level,position,false);
+    e.hp=source.hp;e.maxHp=source.maxHp;e.def=source.def;e.atk=source.atk;e.speed=source.speed;
+    e.stun=source.stun;e.riftboltLock=source.riftboltLock;e.breathSlowLeft=source.breathSlowLeft;
+    e.breathMoveFactor=source.breathMoveFactor;e.wingBurnLeft=source.wingBurnLeft;
+    e.wingBurnNext=source.wingBurnNext;e.wingBurnDamage=source.wingBurnDamage;
+    e.curseStacks=source.curseStacks;e.curseRemaining=source.curseRemaining;
+    e.phase2=source.phase2;e.spawnedAdds=source.spawnedAdds;e.defenseRush=source.defenseRush;
+    e.splitNext=source.splitNext;
+}
+
 Enemy& World::spawnEnemy(EnemyKind kind, int level, Vec2 pos, bool spawnFx) {
     Enemy e;
     e.id = nextEnemyId_++;
@@ -346,7 +358,9 @@ Enemy* World::nearestEnemy(Vec2 from, float maxDist) {
     for (Enemy& e : enemies_) {
         if (!e.alive || e.hopping()) continue;  // 분열해 날아가는 중에는 노리지 않는다
         float d = distance(from, e.pos) - e.radius;
-        if (d <= bestD) {
+        if (defenseCombat_) {
+            if (d<=maxDist && (!best || e.pos.x<best->pos.x)) best=&e;
+        } else if (d <= bestD) {
             bestD = d;
             best = &e;
         }
@@ -2618,6 +2632,14 @@ float World::desiredRange() const {
 void World::dragonAi(float dt, bool castSkills, const PlayerInput& in, bool allowManual) {
     DragonActor& d = dragon_;
     Enemy* t = nearestEnemy(d.pos, 1e9f);
+    if (defenseCombat_) {
+        // Prefer a reachable intruder closest to the gate. Remain inside the lane.
+        const float reach=std::max(270.f,desiredRange()+110.f);
+        for (auto& e:enemies_) if (e.alive && !e.hopping() && distance(e.pos,d.pos)<reach &&
+                                      (!t || t->pos.x>e.pos.x || distance(t->pos,d.pos)>=reach)) t=&e;
+        d.moving=false;
+        if (!t) return;
+    }
     if (!t) {
         wander(dt);  // 애니메이션은 updateCombat 끝에서 한 번만 진행한다
         return;
@@ -2640,6 +2662,21 @@ void World::dragonAi(float dt, bool castSkills, const PlayerInput& in, bool allo
     // 물러나는 중에도 적을 바라본다(뒷걸음질). 그래야 스킬이 적 쪽으로 나간다.
     if (std::fabs(t->pos.x - d.pos.x) > 4.f) d.facing = Vec2{t->pos.x > d.pos.x ? 1.f : -1.f, 0.f};
     if (castSkills) {
+        if (defenseCombat_) {
+            if (!ultimateBlockedReason(true) && castUltimate(true)) return;
+            const auto& skills=speciesDef(d.species).skills;
+            const int count=static_cast<int>(skills.size());
+            if (!count) return;
+            for (int offset=0;offset<count;++offset) {
+                const int i=(d.defenseSkillCursor+offset)%count;
+                const auto& skill=skills[static_cast<size_t>(i)];
+                if (skill.kind==SkillKind::PassiveStat || skill.kind==SkillKind::PassiveOnKill ||
+                    skill.ultimate || !skillReady(i)) continue;
+                if (skill.kind==SkillKind::Heal && d.hp>=d.stats.maxHp*(skill.steelReforge?.82f:.55f)) continue;
+                if (castSkill(i,true)) {d.defenseSkillCursor=(i+1)%count;break;}
+            }
+            return;
+        }
         // 2026-11-20: 궁극기는 쓸 수 있게 되면 가장 먼저 쓴다(자동 모드 AI 사용, 사용자 결정).
         if (!ultimateBlockedReason(true) && castUltimate(true)) return;
         // v1.4: 자동 전투도 장착한 칸만 쓴다. 칸 순서가 곧 우선순위다.
@@ -3007,6 +3044,11 @@ bool World::updateEnemy(Enemy& e, float dt) {
         }
         return false;
     }
+    if (defenseCombat_ && (e.defenseRush || !dragon_.alive || e.pos.x<dragon_.pos.x-e.radius)) {
+        e.pos.x-=e.speed*moveTime;
+        e.facing=-1.f;
+        return false;
+    }
     if (!dragon_.alive) return false;
 
     const EnemyDef& ed = enemyDef(e.kind);
@@ -3027,6 +3069,11 @@ bool World::updateEnemy(Enemy& e, float dt) {
             for (int i = 0; i < count; ++i) {
                 float dy = -80.f + 160.f * (count == 1 ? 0.5f : static_cast<float>(i) / (count - 1));
                 // cppcheck-suppress invalidContainerLoop
+                if(defenseCombat_ && defenseSpawnSlots_<=0) {
+                    pendingSplits_.push_back({add,summonLevel,origin,count-i,0,EnemyKind{}});
+                    break;
+                }
+                if(defenseCombat_) --defenseSpawnSlots_;
                 spawnEnemy(add, summonLevel, bounds_.clampPoint(origin + Vec2{-120.f, dy}, 40.f));
             }
             return true;  // 벡터가 재할당되었을 수 있으므로 이번 프레임은 여기서 멈춘다
@@ -3672,7 +3719,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw)) advanceSkillCast(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& member = party_[static_cast<size_t>(k)].actor;
-        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt)) continue;
+        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt &&
+                               !(defenseCombat_ && member.skillCast->redLaw))) continue;
         swapAlly(k);
         advanceSkillCast(dt);
         swapAlly(k);
@@ -3901,6 +3949,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
         splits.swap(pendingSplits_);
         for (const PendingSplit& sp : splits) {
             for (int c = 0; c < sp.count; ++c) {
+                if(defenseCombat_ && defenseSpawnSlots_<=0) {
+                    auto rest=sp;rest.count=sp.count-c;pendingSplits_.push_back(rest);break;
+                }
+                if(defenseCombat_) --defenseSpawnSlots_;
                 const float ang = 6.2831853f * (static_cast<float>(c) + 0.5f) / static_cast<float>(sp.count) + rng_.uniform(-0.4f, 0.4f);
                 const Vec2 at = bounds_.clampPoint(sp.at + Vec2{std::cos(ang), std::sin(ang)} * (110.f * sizeScale_), 30.f);
                 Enemy& child = spawnEnemy(sp.kind, sp.level, sp.at, false);

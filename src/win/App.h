@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Renderer.h"
+#include "LegionDefenseWindow.h"
 #include "Sprites.h"
 #include <shellapi.h>  // NOTIFYICONDATAW (트레이 아이콘)
 
@@ -107,6 +108,8 @@ private:
     // v0.6 조용할 때 프레임을 줄인다
     float idleAccum_ = 0.f;
 
+    void openLegionDefense();
+    LegionDefenseWindow legionDefense_;
     Game game_;
     Renderer renderer_;
     Sprites sprites_;

@@ -93,6 +93,7 @@ struct SoulfireHit {
 };
 
 struct Enemy {
+    bool defenseRush = false;
     int id = 0;
     EnemyKind kind{};
     int level = 1;
@@ -616,6 +617,7 @@ struct RiftLashCast {
 };
 
 struct DragonActor {
+    int defenseSkillCursor = 0;
     std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
@@ -705,6 +707,10 @@ struct PartyMember {
 class World {
 public:
     World();
+    void setDefenseCombat(bool on) { defenseCombat_=on; }
+    void setDefenseSpawnSlots(int slots) { defenseSpawnSlots_=slots; }
+    bool defenseHasQueuedSplits() const {return !pendingSplits_.empty();}
+    void receiveDefenseEnemy(const Enemy& source, Vec2 position);
 
     void setBounds(const RectF& r) { bounds_ = r; }
     // v1.0: 띠로 내려가는 중. 순간이동 대신 날아서 내려가고, 닿으면 경계를 띠로 바꾼다.
@@ -956,6 +962,8 @@ private:
     std::vector<Fx> fx_;
     std::vector<FloatText> texts_;
     std::vector<WorldEvent> events_;
+    bool defenseCombat_ = false;
+    int defenseSpawnSlots_ = 0;
     int nextEnemyId_ = 1;
     CombatMode currentMode_ = CombatMode::SkillManual;
 };

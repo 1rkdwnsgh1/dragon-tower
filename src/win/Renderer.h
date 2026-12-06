@@ -50,6 +50,7 @@ enum class UiAction {
     StopHunt,
     SetMode,        // arg = CombatMode
     OpenTower,
+    OpenLegionDefense,
     UseUltimate,      // 상태창 궁극기 아이콘(자동 모드에서도 눌러 쓴다)
     ConfirmTowerFloor,
     SelectTowerFloor,
@@ -113,7 +114,7 @@ public:
     void drawAnimationPreview(Gdiplus::Graphics& g, const World& world, const Sprites& sprites,
                               float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false,
                               bool statusReview = false, bool abyssPreview = false,
-                              twinShearArt::SurfaceView refraction = {});
+                              twinShearArt::SurfaceView refraction = {}, bool liveLane = false);
     void drawEnemyPreview(Gdiplus::Graphics& g, const Enemy& enemy, const Sprites& sprites,
                           AnimState state, float time, float charScale);
 

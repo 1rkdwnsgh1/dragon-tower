@@ -2923,7 +2923,7 @@ void Renderer::drawCleaveImpacts(Graphics& g, const World& w, const Sprites& spr
 void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& sprites,
                                     float time, bool body, bool effects, float charScale, bool cleaveTarget,
                                     bool statusReview, bool abyssPreview,
-                                    twinShearArt::SurfaceView refraction) {
+                                    twinShearArt::SurfaceView refraction, bool liveLane) {
     frameCache_.beginFrame(sprites.generation());
     const DragonActor& d = w.dragon();
     const SpeciesDef& species = speciesDef(d.species);
@@ -2939,6 +2939,10 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawProcession(g, d, sprites, charScale, false);
         drawFx(g, w, sprites, species, charScale, false);
         drawBreath(g, d, sprites, charScale);
+        if (liveLane) for (const auto& member:w.party()) {
+            drawBreath(g,member.actor,sprites,charScale);
+            drawProcession(g,member.actor,sprites,charScale,false);
+        }
     }
     if (effects) {
         drawBlackwind(g, w, sprites, charScale, false);
@@ -2965,6 +2969,10 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
             // Suppress the HUD in the capture while reusing the game's enemy renderer.
             std::vector<EnemyHealthLabel> health;
             for (const Enemy& e : w.enemies()) {
+                if (liveLane) {
+                    if (e.alive) drawEnemy(g,e,sprites,time,charScale,nullptr,&health,w.moltenStatusRemaining(e));
+                    continue;
+                }
                 Enemy target = e;
                 target.stun = 0.f;
                 const AnimState state = e.hitFlash > 0.f ? AnimState::Hit : AnimState::Idle;
@@ -2996,8 +3004,16 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         const float cy = d.pos.y + cfg::kDragonRadius - (240.f / 256.f - 0.5f) * height;
         drawDragon(g, d, sprites, time, d.pos.x, cy, height, false, body, effects);
     }
+    if (liveLane && body) for (const auto& member:w.party()) {
+        const auto& ally=member.actor;
+        const float h=cfg::kDragonRadius*3.f*charScale;
+        const float y=ally.pos.y+cfg::kDragonRadius-(240.f/256.f-.5f)*h;
+        drawDragon(g,ally,sprites,time,ally.pos.x,y,h,false,true,effects);
+    }
     if (effects) {
         redLawArt::draw(g,d,sprites,true,refraction.pixels,refraction.width,refraction.height);
+        if (liveLane) for (const auto& member:w.party())
+            redLawArt::draw(g,member.actor,sprites,true);
         drawSoulfire(g, w, sprites, SoulfirePass::Front);
         drawSoulfireImpact(g, w, sprites);
         drawReforgeZones(g,w,sprites,true);
@@ -3010,6 +3026,14 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawProjectiles(g, w, sprites, species, charScale);
         drawFx(g, w, sprites, species, charScale, true);
         drawProcession(g, d, sprites, charScale, true);
+        if (liveLane) for (const auto& member:w.party()) {
+            drawProcession(g,member.actor,sprites,charScale,true);
+            drawReforgeWeld(g,member.actor,sprites,charScale);
+        }
+    }
+    if (liveLane) for (const auto& t:w.texts()) {
+        const float a=1.f-std::clamp((t.t-t.duration*.6f)/(t.duration*.4f),0.f,1.f);
+        drawCombatNumber(g,t,(t.color&0x00ffffff)|(static_cast<uint32_t>(a*255.f)<<24));
     }
     if (abyssPreview && effects) {
         const auto& ledger = d.abyssLedger;
@@ -4504,7 +4528,8 @@ void Renderer::drawMenu(Graphics& g, const Game& game, const RenderContext& ctx,
                UiAction::OpenSkills, 0, game.hasDragon() && game.screen() == Screen::Desktop);
         button(g, out, ctx, RectF(x + hw + 8.f * s, y, hw, 38.f * s), "탑 도전", UiAction::OpenTower, 0, towerOk);
         y += 46.f * s;
-        button(g, out, ctx, RectF(x, y, w, 38.f * s), "기록·도감", UiAction::OpenCodex);
+        button(g, out, ctx, RectF(x, y, hw, 38.f * s), "기록·도감", UiAction::OpenCodex);
+        button(g, out, ctx, RectF(x+hw+8.f*s,y,hw,38.f*s), "용군단 방어전", UiAction::OpenLegionDefense,0,game.hasDragon());
     } else {
         // ---------------- 환경 설정 ----------------
         text(g, "캐릭터 크기", x, y, 13.f * s, kSub, 0, true);
