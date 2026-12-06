@@ -3192,10 +3192,21 @@ bool World::updateEnemy(Enemy& e, float dt) {
     const float slowedWhileFree = std::max(0.f, slowed - locked);
     const float moltenWhileFree = std::max(0.f, moltenTime - locked);
     const float overlap = std::min(slowedWhileFree, moltenWhileFree);
-    const float moveTime = dt - locked - (slowedWhileFree - overlap) * breathReduction -
+    float moveTime = dt - locked - (slowedWhileFree - overlap) * breathReduction -
                            (moltenWhileFree - overlap) * moltenReduction -
                            overlap * std::max(breathReduction, moltenReduction);
     e.breathSlowLeft -= slowed;
+    if(onDefenseMap() && e.terrainShift>0.f && !e.defenseHunter) {
+        const float step=std::min(dt,e.terrainShift);
+        e.pos=limitDefenseMap(e.pos+e.terrainVelocity*step,e.radius);
+        e.terrainShift-=step;
+        moveTime=std::max(0.f,moveTime-step);
+    }
+    if(onDefenseMap() && e.terrainSlow>0.f && !e.defenseHunter) {
+        const float fraction=std::min(dt,e.terrainSlow)/dt;
+        moveTime*=1.f-.25f*fraction;
+        e.terrainSlow=std::max(0.f,e.terrainSlow-dt);
+    }
     if (e.stun > 0.f) {
         e.stun -= dt;
         return false;
@@ -3360,7 +3371,7 @@ void World::updateEnemies(float dt) {
     confineDefenseEnemies(); // Hops, lunges and separation may otherwise cross the playable edge.
 }
 
-bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten) {
+bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten,bool terrain) {
     if (!e.alive || e.hopping() || !(raw > 0.f) || !std::isfinite(raw)) return false;  // 분열해 날아가는 중에는 맞지 않는다
     const int consumed = detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
     const bool exploded = consumed > 0;
@@ -3374,7 +3385,7 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
     if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
     if (!(dmg > 0.f) || !std::isfinite(dmg)) return false;
     if (molten) addMoltenPool(molten, e);
-    if(onDefenseMap()) {
+    if(onDefenseMap() && !terrain) {
         const int owner=defenseDamageOwner();
         // While executing an ally, dragon_ and its party slot are physically swapped.
         const int slot=owner<0?swappedAlly_:owner;
@@ -3408,17 +3419,24 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
         e.curseStacks = 0;
         e.curseRemaining = 0.0;
         e.curseZoneCooldown = 0.0;
-        events_.push_back({WorldEventType::EnemyKilled, e.kind, e.expReward, e.level});
+        events_.push_back({WorldEventType::EnemyKilled, e.kind, e.expReward, e.level,-1,e.defenseLane,e.pos,e.defenseHunter});
         addFx(FxType::Death, e.pos, e.pos, e.radius * 1.6f, 0.5f, 0xFFFFFFFF);
         if (!defenseCombat_) addText("+" + std::to_string(e.expReward) + " EXP", e.pos - Vec2{0.f, e.radius + 34.f}, 0xFFB6E3FF, 14.f, 1.1f);
-        onEnemyKilled(e.pos);  // v1.4 처치 패시브
+        if(!terrain) onEnemyKilled(e.pos);  // v1.4 처치 패시브
     }
     return true;
 }
 
-void World::damageDragon(float raw) {
+void World::damageDragon(float raw,bool hunter) {
     DragonActor& d = dragon_;
     if (!d.alive) return;
+    const int sector=d.defenseSector;
+    if(!hunter && raw>0.f && onDefenseMap() && defenseTerrainGuard(sector) &&
+       distance(d.pos,defenseRoad(defenseCenter_,sector,145.f))<=105.f) {
+        defenseTerrainGuard_[sector]=false;
+        events_.push_back({WorldEventType::TerrainGuard,EnemyKind{},0,0,-1,sector,d.pos,false});
+        return;
+    }
     float dmg = mitigate(raw, d.stats.def);
     if (d.shieldTime > 0.f) dmg *= (1.f - d.shieldPct);
     if (d.guardTime > 0.f) dmg *= cfg::kGuardDamageMul;  // T6 수호의 물약
@@ -3518,7 +3536,7 @@ void World::resolveZone(const AttackZone& z, CombatMode mode) {
             }
             } else {
                 addFx(FxType::Ring,z.a,z.a,59.f,.26f,0xFFFFAE59);
-                damageDragon(z.damage);
+                damageDragon(z.damage,true);
             }
         }
         if(victim>=0) swapAlly(victim);

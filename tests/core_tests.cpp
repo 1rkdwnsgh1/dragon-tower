@@ -7255,6 +7255,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
 #include "shadow_extended.inl"
 
 #include "legion_potion_shop.inl"
+#include "legion_terrain.inl"
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
@@ -7391,6 +7392,7 @@ int main(int argc, char** argv) {
         testShadowEchoDash();
         testShadowExtendedKit();
         testLegionPotionShop();
+        testLegionTerrain();
         testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");

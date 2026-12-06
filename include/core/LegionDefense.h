@@ -97,6 +97,20 @@ public:
         if (phase_!=Phase::Deploy || a>=lineup_.size() || b>=lineup_.size()) return false;
         std::swap(lineup_[a],lineup_[b]); makeWorld(); return true;
     }
+
+    enum class TerrainCue { Warning, Impact, Flight };
+    struct TerrainFx { int sprite=-1; TerrainCue cue=TerrainCue::Impact; Vec2 at{},to{}; float time=0.f,maxTime=1.f; };
+    static Vec2 terrainAnchor(int lane,bool inner=false) {return route(lane,0,inner?158.f:404.f);}
+    int terrainSkin(int lane) const {
+        if(lane<0 || lane>=sectors) return 0;
+        const auto index=terrainIndex(lane);
+        if(index<0) return 0;
+        const auto& key=speciesDef(roster_[index].species).key;
+        return key=="steel_dragon"?1:key=="demon"?2:key=="revenant"?3:key=="shadow"?4:0;
+    }
+    bool terrainActive(int lane) const {return lane>=0 && lane<sectors && !sectors_[lane].broken && terrainSkin(lane)>0;}
+    int terrainSouls(int lane) const {return lane>=0 && lane<sectors?terrain_[lane].souls:0;}
+    const auto& terrainEffects() const {return terrainFx_;}
     int focusSector() const {return (wave_-1)%sectors;}
     Post post(int sector) const {return posts_[sector];}
     const Alert& alert() const {return alert_;}
@@ -161,6 +175,7 @@ public:
         waveIntegrity_=integrity_;waveDefenders_=liveDefenders();
         for (int i=0;i<sectors;++i) {
             auto& s=sectors_[i];s.spawned=0;
+            world_.setDefenseTerrainGuard(i,terrainActive(i) && terrainSkin(i)==1);
             s.quota=planned(i);
             const int sweep=(4+i-focusSector())%4;
             const bool leadsWithBoss=arrival(i,0)==Arrival::Boss;
@@ -173,9 +188,10 @@ public:
         dt=std::min(dt,.05f); age_+=dt;
         if(alert_.kind!=AlertKind::None) alert_.elapsed+=dt;
         world_.setDefenseSpawnSlots(std::max(0,maxEnemies-world_.aliveEnemyCount()));
+        advanceTerrain(dt);
         world_.updateCombat(dt,CombatMode::Auto,{});
         world_.updateFx(dt);
-        world_.takeEvents();
+        terrainWorldEvents(world_.takeEvents());
         for(auto& e:world_.enemiesMutable()) {
             if(!e.alive || e.defenseHunter || distance(e.pos,center)>gate) continue;
             e.alive=false;
@@ -239,13 +255,156 @@ private:
     Phase phase_=Phase::Deploy;
     float age_=0.f;
     static int leakCost(const Enemy& e) {return enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
+
+    struct TerrainState {
+        float outer=0.f,windup=0.f,inner=0.f,delivery=0.f;
+        int souls=0,soulEnemy=0,soulAlly=-1;
+    };
+    std::array<TerrainState,sectors> terrain_{};
+    std::array<TerrainFx,20> terrainFx_{};
+    void cueTerrain(int sprite,TerrainCue cue,Vec2 at,float life,Vec2 to={}) {
+        auto dst=std::min_element(terrainFx_.begin(),terrainFx_.end(),[](const auto& a,const auto& b){return a.time<b.time;});
+        *dst={sprite,cue,at,to,life,life};
+    }
+    static bool normalTerrainTarget(const Enemy& e,int lane,Vec2 node,float radius) {
+        return e.alive && !e.defenseHunter && e.defenseLane==lane && enemyDef(e.kind).role!=EnemyRole::Boss &&
+            distance(e.pos,node)<=radius;
+    }
+    void terrainWorldEvents(const std::vector<WorldEvent>& events) {
+        for(const auto& event:events) {
+            const int lane=event.terrainLane;
+            if(lane<0 || lane>=sectors) continue;
+            if(event.type==WorldEventType::TerrainGuard) {
+                cueTerrain(4,TerrainCue::Impact,event.at,.7f);
+            } else if(event.type==WorldEventType::EnemyKilled && !event.hunter && terrainActive(lane) && terrainSkin(lane)==3) {
+                auto& st=terrain_[lane];
+                if(st.souls>=4) continue;
+                ++st.souls;
+                st.inner=std::max(st.inner,.48f); // let the collector reach the lantern before it is spent
+                cueTerrain(2,TerrainCue::Flight,event.at,.48f,terrainAnchor(lane,true));
+            }
+        }
+    }
+    void advanceTerrain(float dt) {
+        for(auto& fx:terrainFx_) fx.time=std::max(0.f,fx.time-dt);
+        auto& enemies=world_.enemiesMutable();
+        for(int lane=0;lane<sectors;++lane) {
+            if(!terrainActive(lane)) continue;
+            auto& st=terrain_[lane];
+            st.outer=std::max(0.f,st.outer-dt);
+            st.inner=std::max(0.f,st.inner-dt);
+            const int skin=terrainSkin(lane);
+            const Vec2 outer=terrainAnchor(lane),inner=terrainAnchor(lane,true);
+            const auto normalAt=[&](const Enemy& e,Vec2 node,float r) {return normalTerrainTarget(e,lane,node,r);};
+            const auto ready=std::any_of(enemies.begin(),enemies.end(),[&](const Enemy& e) {
+                return normalAt(e,outer,skin==1?79.f:skin==2?102.f:67.f) && (skin!=4 || !(e.terrainEntered&1u));
+            });
+            if(skin==1) {
+                for(auto& e:enemies) if(normalAt(e,outer,92.f))
+                    e.terrainSlow=std::max(e.terrainSlow,.52f);
+            }
+            if(skin!=3 && st.windup<=0.f && st.outer<=0.f && ready) {
+                st.windup=skin==4?.29f:.43f;
+                st.outer=skin==1?5.1f:skin==2?4.7f:3.6f;
+                cueTerrain(skin-1,TerrainCue::Warning,outer,st.windup);
+            } else if(st.windup>0.f) {
+                st.windup=std::max(0.f,st.windup-dt);
+                if(st.windup<=0.f) {
+                    bool applied=false;
+                    for(auto& e:enemies) {
+                        if(!normalAt(e,outer,skin==1?91.f:skin==2?112.f:82.f)) continue;
+                        if(skin==2) {
+                            const Vec2 delta=outer-e.pos;
+                            const float len=delta.length();
+                            if(len>11.f) {
+                                e.terrainShift=.23f;
+                                e.terrainVelocity=delta.normalized()*(std::min(53.f,len-9.f)/e.terrainShift);
+                            }
+                            e.terrainSlow=std::max(e.terrainSlow,.42f);
+                            applied=true;
+                        } else {
+                            if(skin==4 && (e.terrainEntered&1u)) continue;
+                            if(world_.strikeDefenseTerrain(e,e.maxHp*(skin==1?.12f:.15f))) {
+                                if(skin==4)e.terrainEntered|=1u;
+                                applied=true;
+                            }
+                        }
+                    }
+                    // The terrain animates through the release even if enemies leave during its tell.
+                    cueTerrain(skin-1,TerrainCue::Impact,outer,applied?.72f:.46f);
+                }
+            }
+            if(skin==2 && st.inner<=0.f) {
+                bool pushed=false;
+                for(auto& e:enemies) if(normalAt(e,inner,71.f) && !(e.terrainEntered&2u)) {
+                    const float out=std::abs(e.pos.x-center.x);
+                    const auto destination=route(lane,0,std::min(entryX,std::max(out,119.f)+79.f));
+                    e.terrainShift=.24f;
+                    e.terrainVelocity=(destination-e.pos)*(1.f/e.terrainShift);
+                    e.terrainEntered|=2u;
+                    pushed=true;
+                }
+                if(pushed) {st.inner=3.9f;cueTerrain(5,TerrainCue::Impact,inner,.68f);}
+            } else if(skin==4) {
+                bool veiled=false;
+                for(auto& e:enemies) if(normalAt(e,inner,113.f) && !(e.terrainEntered&4u) &&
+                    enemyDef(e.kind).attack.kind==EnemyAttackKind::Shot && e.castTimer<=0.f) {
+                    e.attackCd=std::max(.80f,e.attackCd+.65f);
+                    e.terrainEntered|=4u;
+                    veiled=true;
+                }
+                if(veiled && st.inner<=0.f) {st.inner=.9f;cueTerrain(7,TerrainCue::Impact,inner,.90f);}
+            } else if(skin==3) {
+                if(st.delivery>0.f) {
+                    st.delivery=std::max(0.f,st.delivery-dt);
+                    if(st.delivery<=0.f) {
+                        bool delivered=false;
+                        if(st.soulAlly>=0) {
+                            if(auto* d=actor(static_cast<size_t>(st.soulAlly));d && d->alive && d->hp<d->stats.maxHp) {
+                                d->hp=std::min(d->stats.maxHp,d->hp+d->stats.maxHp*.085f);
+                                cueTerrain(6,TerrainCue::Impact,d->pos,.64f);delivered=true;
+                            }
+                        } else for(auto& e:enemies) if(e.id==st.soulEnemy && normalAt(e,inner,330.f) &&
+                            world_.strikeDefenseTerrain(e,e.maxHp*.14f)) {
+                            cueTerrain(6,TerrainCue::Impact,e.pos,.57f);delivered=true;break;
+                        }
+                        if(!delivered) st.souls=std::min(4,st.souls+1);
+                        st.soulAlly=-1;st.soulEnemy=0;
+                    }
+                    continue;
+                }
+                if(st.souls<=0 || st.inner>0.f) continue;
+                DragonActor* hurt=nullptr; int wounded=-1;
+                for(const size_t i:sectors_[lane].members) if(auto* d=actor(i);d && d->alive &&
+                    d->hp<d->stats.maxHp*.84f && distance(d->pos,inner)<=365.f &&
+                    (!hurt || d->hp/d->stats.maxHp<hurt->hp/hurt->stats.maxHp)) {hurt=d;wounded=static_cast<int>(i);}
+                if(hurt) {
+                    --st.souls;st.inner=1.12f;st.delivery=.46f;st.soulAlly=wounded;
+                    cueTerrain(6,TerrainCue::Flight,inner,st.delivery,hurt->pos);
+                } else {
+                    Enemy* target=nullptr;float nearest=265.f;
+                    for(auto& e:enemies) if(normalAt(e,inner,nearest)) {
+                        nearest=distance(e.pos,inner);target=&e;
+                    }
+                    if(target) {
+                        --st.souls;st.inner=1.12f;st.delivery=.5f;st.soulEnemy=target->id;
+                        cueTerrain(2,TerrainCue::Flight,inner,st.delivery,target->pos);
+                    }
+                }
+            }
+        }
+    }
     void refreshCoverage(bool notify=false) {
         for(int sector=0;sector<sectors;++sector) {
             auto& s=sectors_[sector];
             const bool formerlyBroken=s.broken;
             s.broken=true;
             for(size_t i:s.members) {const auto* d=actor(i);if(d && d->alive){s.broken=false;break;}}
-            if(notify && !formerlyBroken && s.broken) alert_={AlertKind::Collapse,sector,0.f,0};
+            if(notify && !formerlyBroken && s.broken) {
+                alert_={AlertKind::Collapse,sector,0.f,0};
+                world_.setDefenseTerrainGuard(sector,false);
+                terrain_[sector]={};
+            }
         }
         for(int half=0;half<8;++half) {
             const int sector=half/2;
@@ -261,7 +420,7 @@ private:
         world_.setDefenseArena(center,radius,gate,owners_);
     }
     void makeWorld() {
-        world_=World{};active_.clear();firstSpawn_=0;
+        world_=World{};active_.clear();firstSpawn_=0;terrain_={};terrainFx_={};
         world_.setBounds({0,0,width,height});
         world_.setProjectileViewport({-presentationMargin,0,width+2.f*presentationMargin,height});
         world_.setDefenseCombat(true);

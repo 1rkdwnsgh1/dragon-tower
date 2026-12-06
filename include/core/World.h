@@ -98,6 +98,9 @@ struct Enemy {
     bool defenseHunter = false;
     int defenseLane = -1;
     float defenseLaneOffset = 0.f;
+    float terrainSlow=0.f,terrainShift=0.f;
+    Vec2 terrainVelocity{};
+    unsigned terrainEntered=0u;
     int defenseVictim = -2; // -2 none; -1 primary; otherwise stable party index within this wave
     int id = 0;
     EnemyKind kind{};
@@ -710,7 +713,7 @@ struct DragonActor {
     bool held = false;         // v0.9 사람이 마우스로 잡고 있는 중(자동 행동을 멈춘다)
 };
 
-enum class WorldEventType { EnemyKilled, DragonDied, EnemySpawned };
+enum class WorldEventType { EnemyKilled, DragonDied, EnemySpawned, TerrainGuard };
 
 struct WorldEvent {
     WorldEventType type;
@@ -718,6 +721,9 @@ struct WorldEvent {
     int exp = 0;
     int level = 0;  // T6: 쓰러뜨린 적의 레벨(크레딧 계산)
     int ally = -1;  // T7: DragonDied 가 파티 동료의 것이면 그 번호(party() 의 자리). 조작 중인 드래곤이면 -1
+    int terrainLane=-1;
+    Vec2 at{};
+    bool hunter=false;
 };
 
 // 탑 100층 T7(2026-11-24): 필드 보스 파티의 동료. 조작하지 않는 드래곤은 자동 사냥과 같은 AI 로 싸운다.
@@ -745,6 +751,9 @@ public:
         defenseCenter_=center; defenseRadius_=radius; defenseGate_=gate; defenseOwners_=owners;
     }
     void setDefenseSpawnSlots(int slots) { defenseSpawnSlots_=slots; }
+    void setDefenseTerrainGuard(int sector,bool on) { if(sector>=0 && sector<4) defenseTerrainGuard_[sector]=on; }
+    bool defenseTerrainGuard(int sector) const { return sector>=0 && sector<4 && defenseTerrainGuard_[sector]; }
+    bool strikeDefenseTerrain(Enemy& e,float raw) { return onDefenseMap() && !e.defenseHunter && damageEnemy(e,raw,false,false,{},true); }
     bool defenseHasQueuedSplits() const {return !pendingSplits_.empty();}
     void receiveDefenseEnemy(const Enemy& source, Vec2 position);
 
@@ -981,8 +990,8 @@ private:
     void recordAbyssBasicHit();
     void announceAbyssMark(int before);
     bool damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
-                     const MoltenCastRef& molten = {});
-    void damageDragon(float raw);
+                     const MoltenCastRef& molten = {},bool terrain=false);
+    void damageDragon(float raw,bool hunter=false);
     float dragonDodgeChance() const;
 
     RectF bounds_{0.f, 0.f, 1280.f, 720.f};
@@ -1011,6 +1020,7 @@ private:
     Vec2 defenseCenter_{};
     float defenseRadius_=0.f, defenseGate_=0.f;
     std::array<int,8> defenseOwners_{};
+    std::array<bool,4> defenseTerrainGuard_{};
     bool onDefenseMap() const { return defenseCombat_ && defenseRadius_>0.f; }
     Vec2 limitDefenseMap(Vec2 pos,float margin=0.f) const;
     const RectF& projectileFlightBounds() const {

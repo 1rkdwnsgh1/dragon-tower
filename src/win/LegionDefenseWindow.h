@@ -82,6 +82,7 @@ public:
         for(const auto& gate:board.themedGates_) if(!gate) return 3;
         for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
         for(const auto& road:board.anchorRoads_) if(!road) return 3;
+        for(const auto& art:board.terrainFxArt_) if(!art || art->GetWidth()!=624 || art->GetHeight()!=85) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
@@ -214,6 +215,38 @@ public:
             return static_cast<bool>(report);
         };
         if(!measure(L"legion-render-qa.txt")) return 4;
+        // Position a fresh read-only fixture at the actual terrain triggers for release captures.
+        {
+            board.run_.reset(roster);
+            if(!board.run_.setPost(0,LegionDefense::Post::Hold) || !board.run_.start()) return 4;
+            auto& w=board.run_.world();
+            const auto spawn=[&](int lane,Vec2 at,EnemyKind kind) {
+                auto& a=w.spawnEnemy(kind,10,at,false);a.defenseLane=lane;a.stun=4.f;
+                a.hp=a.maxHp=950.f;
+            };
+            for(int i:{0,1,3}) spawn(i,LegionDefense::terrainAnchor(i),defaultMelee());
+            spawn(1,LegionDefense::terrainAnchor(1,true),defaultMelee());
+            EnemyKind shooter=defaultMelee();
+            enemyFromKey("elite-goblin",shooter);
+            spawn(3,LegionDefense::terrainAnchor(3,true),shooter);
+            if(const auto* d=board.run_.actor(board.run_.lineup().front())) {
+                AttackZone z;z.a=d->pos;z.radius=5.f;z.damage=20.f;
+                w.debugResolveZone(z,CombatMode::Direct);
+            }
+            const int lanternIndex=board.run_.terrainIndex(2);
+            if(lanternIndex<0) return 4;
+            if(auto* target=board.run_.actor(static_cast<size_t>(lanternIndex))) target->hp*=.65f;
+            auto& soul=w.spawnEnemy(defaultMelee(),1,LegionDefense::terrainAnchor(2,true),false);
+            soul.defenseLane=2;w.debugDamageEnemy(soul,1.e6f);
+            bool warned=false,burst=false,healed=false;
+            for(int j=0;j<81;++j) {
+                board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
+                if(j==9) warned=snap(L"legion-terrain-anticipation.png");
+                if(j==30) burst=snap(L"legion-terrain-release.png");
+                if(j==65) healed=snap(L"legion-terrain-lantern.png");
+            }
+            if(!warned || !burst || !healed) return 4;
+        }
         board.run_.reset(roster);
         bool denseTest=false,hunterForecast=false,hunterLive=false;
         for(int step=0;step<6*60*90;++step) {
@@ -361,6 +394,61 @@ private:
     std::array<std::unique_ptr<Gdiplus::Bitmap>,4> themedGates_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> anchorRoads_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,2> terrainFxArt_;
+    void drawTerrainEffects(Gdiplus::Graphics& g,bool front,bool fighting) {
+        using namespace Gdiplus;
+        using Cue=LegionDefense::TerrainCue;
+        const auto drawSprite=[&](int stage,int id,Vec2 pos,float wide,float high,float alpha) {
+            auto* sprite=terrainFxArt_[stage].get();
+            if(!sprite || alpha<=0.f || id<0 || id>=8) return;
+            const float cell=sprite->GetWidth()/8.f,height=static_cast<float>(sprite->GetHeight());
+            const ColorMatrix fade{{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,alpha,0},{0,0,0,0,1}}};
+            ImageAttributes attributes;attributes.SetColorMatrix(&fade);
+            g.DrawImage(sprite,Gdiplus::RectF(pos.x-wide*.5f,pos.y-high*.83f,wide,high),
+                cell*id,0.f,cell,height,UnitPixel,&attributes);
+        };
+        if(!front) for(int lane=0;lane<4;++lane) if(run_.terrainActive(lane)) {
+            const int skin=run_.terrainSkin(lane)-1;
+            if(skin!=2) drawSprite(1,skin,LegionDefense::terrainAnchor(lane),49.f,37.f,.48f);
+            const bool primed=skin!=0 || !fighting || run_.world().defenseTerrainGuard(lane);
+            drawSprite(1,skin+4,LegionDefense::terrainAnchor(lane,true),43.f,36.f,primed?.58f:.21f);
+            if(skin==2) {
+                const auto st=LegionDefense::terrainAnchor(lane,true);
+                drawSprite(0,2,st-Vec2{0.f,9.f},38.f,48.f,.53f);
+                for(int i=0;i<run_.terrainSouls(lane);++i) {
+                    const float seed=i*LegionDefense::pi*.5f+clock_*2.6f;
+                    drawSprite(1,6,st+Vec2{19.f*std::cos(seed),-14.f+8.f*std::sin(seed)},17.f,18.f,.63f);
+                }
+            }
+        }
+        if(!fighting) return;
+        for(const auto& fx:run_.terrainEffects()) {
+            if(fx.time<=0.f || (fx.cue!=Cue::Warning)!=front) continue;
+            const float p=std::clamp(1.f-fx.time/fx.maxTime,0.f,1.f);
+            if(fx.cue==Cue::Warning) {
+                drawSprite(1,fx.sprite,fx.at,91.f+30.f*p,57.f+18.f*p,.32f+.55f*p);
+            } else if(fx.cue==Cue::Flight) {
+                for(int i=2;i>=0;--i) {
+                    const float q=std::max(0.f,p-i*.085f);
+                    const auto pos=fx.at+(fx.to-fx.at)*q-Vec2{0.f,48.f*q*(1.f-q)};
+                    drawSprite(i?1:0,6,pos,24.f-i*4.f,26.f-i*5.f,.82f-i*.23f);
+                }
+            } else {
+                const float reveal=std::min(1.f,p*9.f+.34f);
+                const float ease=1.f-(1.f-p)*(1.f-p);
+                const float alpha=reveal*(1.f-std::pow(p,1.8f))*.80f;
+                const float wide=(fx.sprite==1 || fx.sprite==5 || fx.sprite==7?136.f:108.f);
+                const float high=fx.sprite==0?155.f:fx.sprite==2 || fx.sprite==6?91.f:110.f;
+                drawSprite(0,fx.sprite,fx.at,wide*(.88f+.16f*ease),high*(.62f+.43f*ease),alpha);
+                if(p>.28f) {
+                    const float tail=(p-.28f)/.72f;
+                    drawSprite(1,fx.sprite,fx.at-Vec2{0.f,11.f*tail},wide*(.92f+.22f*tail),high*.60f,
+                        .50f*std::sin(tail*LegionDefense::pi));
+                }
+            }
+        }
+    }
+
     void drawAnchorVeins(Gdiplus::Graphics& g) {
         using namespace Gdiplus;
         constexpr float facingX[]={1.f,-1.f,-1.f,1.f};
@@ -520,7 +608,7 @@ private:
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
-                self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};
+                self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};self->terrainFxArt_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;self->potionShop_.reset();
@@ -635,6 +723,8 @@ private:
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
+            terrainFxArt_[0]=sprites_->loadLegionHud("terrain_active");
+            terrainFxArt_[1]=sprites_->loadLegionHud("terrain_trace");
             anchorRoads_[0]=sprites_->loadLegionHud("road_foundry");
             anchorRoads_[1]=sprites_->loadLegionHud("road_abyss");
             bastion_=sprites_->loadLegionHud("anchor_relic");
@@ -1069,12 +1159,14 @@ private:
             SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
         }
 
+        if(deploy || fighting) drawTerrainEffects(g,false,fighting);
         if(sprites_ && (deploy || fighting)) {
             if(fighting && !fullFx_) drawTacticalFx(g,run_.world());
             renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,fighting && fullFx_,1.f,true,
                                           false,false,{},true);
         }
         if(fighting) {
+            drawTerrainEffects(g,true,true);
             const auto& world=run_.world();
             for(const auto& e:world.enemies()) if(e.alive && e.defenseHunter) {
                 const float r=std::max(18.f,e.radius*.73f);
@@ -1260,7 +1352,18 @@ private:
                     std::any_of(field.begin(),field.end(),[](const Mob& m){return enemyDef(m.kind).role==EnemyRole::Boss;}))
                 label(L"보스 돌파 시 거점 내구도 5 감소",710,368,11,gold);
             else label(L"해당 진입로에서 등장한 적 기준",710,368,11,soft);
-            strip(387.f);
+            const int theme=run_.terrainSkin(i);
+            if(theme) {
+                const wchar_t* names[]={L"",L"열기 분출 · 슬래그 방벽",L"균열 집결 · 봉인의 문",
+                    L"영혼 수집 · 등불 회복/공격",L"월광 매복 · 잿빛 장막"};
+                std::wstring terrain=run_.terrainActive(i)?names[theme]:L"지형 기믹 정지";
+                if(fighting && run_.terrainActive(i)) {
+                    if(theme==3) terrain+=L"  "+std::to_wstring(run_.terrainSouls(i))+L"/4";
+                    if(theme==1) terrain+=run_.world().defenseTerrainGuard(i)?L"  방벽 준비":L"  방벽 소진";
+                }
+                label(terrain,710,381,10,tones[i],true);
+            }
+            strip(394.f);
 
             std::vector<size_t> defenders;
             for(size_t slot=0;slot<run_.lineup().size();++slot)
