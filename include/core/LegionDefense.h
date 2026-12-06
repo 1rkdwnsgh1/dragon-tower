@@ -24,8 +24,8 @@ public:
         bool broken=true;
     };
     static constexpr int waves=6, maxIntegrity=22, maxEnemies=24, sectors=4;
-    static constexpr float size=1040.f, radius=492.f, gate=61.f, timeLimit=85.f;
-    inline static const Vec2 center{size*.5f,size*.5f};
+    static constexpr float width=1520.f, height=760.f, radius=width*.5f-28.f, gate=61.f, timeLimit=85.f;
+    inline static const Vec2 center{width*.5f,height*.5f};
     static constexpr float pi=3.1415926536f;
     static Vec2 point(float angle,float radius) {
         return center+Vec2{std::cos(angle),std::sin(angle)}*radius;
@@ -234,8 +234,8 @@ private:
     }
     void makeWorld() {
         world_=World{};active_.clear();firstSpawn_=0;
-        world_.setBounds({0,0,size,size});
-        world_.setProjectileViewport({0,0,size,size});
+        world_.setBounds({0,0,width,height});
+        world_.setProjectileViewport({0,0,width,height});
         world_.setDefenseCombat(true);
         world_.seed(970213u+static_cast<unsigned>(wave_*51));
         for(auto& s:sectors_) s.members.clear();
@@ -246,7 +246,7 @@ private:
             const size_t n=members.size();
             const bool hold=posts_[sector]==Post::Hold;
             const float offset=(n==0?0.f:static_cast<float>((n+1)/2)*(n%2==1?1.f:-1.f))*38.f;
-            const float outward=std::max(hold?118.f:185.f,(hold?164.f:322.f)-34.f*static_cast<float>(n));
+            const float outward=std::max(hold?118.f:185.f,(hold?174.f:462.f)-34.f*static_cast<float>(n));
             auto pos=route(sector,0,outward);
             pos.y+=std::clamp(offset,-58.f,58.f);
             DragonActor* actor=nullptr;

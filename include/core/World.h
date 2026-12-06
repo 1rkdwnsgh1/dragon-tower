@@ -731,7 +731,8 @@ public:
     static Vec2 defenseRoad(Vec2 center,int lane,float outward,float spread=0.f) {
         const float side=(lane==0 || lane==3)?1.f:-1.f;
         const float depth=lane<2?1.f:-1.f;
-        const float t=std::clamp((outward-28.f)/252.f,0.f,1.f);
+        const float bend=std::max(252.f,center.x*.53f);
+        const float t=std::clamp((outward-28.f)/bend,0.f,1.f);
         const float blend=t*t*(3.f-2.f*t);
         return center+Vec2{side*outward,depth*(37.f+(181.f+spread)*blend)};
     }

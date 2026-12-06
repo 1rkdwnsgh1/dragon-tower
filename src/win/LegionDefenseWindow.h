@@ -34,8 +34,12 @@ public:
         wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"DragonTowerLegionDefense";
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        const bool work=GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE;
+        const int windowWidth=work?std::min(1470L,monitor.rcWork.right-monitor.rcWork.left):1470;
+        const int windowHeight=work?std::min(800L,monitor.rcWork.bottom-monitor.rcWork.top):800;
         HWND window=CreateWindowExW(0,wc.lpszClassName,L"Dragon Tower | 용군단 방어전",
-            WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1120,800,
+            WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,windowWidth,windowHeight,
             owner,nullptr,instance,this);
         if (!window) {renderer_.shutdown();return false;}
         ShowWindow(window,SW_SHOWNORMAL);
@@ -54,39 +58,40 @@ public:
         CLSID png{};
         if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png))) return 3;
         const auto snap=[&](const wchar_t* name) {
-            Bitmap frame(1120,790,PixelFormat32bppPARGB);
-            {Graphics canvas(&frame);board.draw(canvas,1120,790);canvas.Flush(FlushIntentionSync);}
+            Bitmap frame(1470,790,PixelFormat32bppPARGB);
+            {Graphics canvas(&frame);board.draw(canvas,1470,790);canvas.Flush(FlushIntentionSync);}
             return frame.Save((output/name).c_str(),&png,nullptr)==Ok;
         };
         if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
+        auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
         const auto* dragon=board.run_.actor(board.run_.lineup()[0]);
         if(!dragon) return 3;
-        screenClick(board.mapX_+dragon->pos.x*board.mapSide_/LegionDefense::size,
-                    board.mapY_+(dragon->pos.y-15.f)*board.mapSide_/LegionDefense::size);
+        screenClick(board.mapX_+dragon->pos.x*board.mapScale_,
+                    board.mapY_+(dragon->pos.y-15.f)*board.mapScale_);
         if(board.selected_!=0) return 3;
         // Click another dragon by side panel, then toggle the first sector through the actual post button.
-        for(const auto& [rect,slot]:board.chips_) if(slot==1) {screenClick(rect.X+5,rect.Y+5);break;}
+        for(const auto& [rect,slot]:board.chips_) if(slot==1) {panelClick(rect.X+5,rect.Y+5);break;}
         if(board.run_.lineup()[0]!=1 || board.selected_!=-1 || !snap(L"legion-swapped.png")) return 3;
         board.run_.swapSlots(0,1);
-        screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
+        panelClick(board.posts_[0].X+12,board.posts_[0].Y+7);
         if(board.run_.post(0)!=LegionDefense::Post::Hold || !snap(L"legion-post.png")) return 3;
-        screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
+        panelClick(board.posts_[0].X+12,board.posts_[0].Y+7);
         if(board.run_.post(0)!=LegionDefense::Post::Intercept || !snap(L"legion-stance-restored.png")) return 3;
-        screenClick(board.details_[0].X+5,board.details_[0].Y+5);
+        panelClick(board.details_[0].X+5,board.details_[0].Y+5);
         if(board.inspecting_!=0 || !snap(L"legion-intel-deploy.png") || board.inspectCount_<2) return 3;
-        screenClick(board.inspectButtons_[2].X+6,board.inspectButtons_[2].Y+4);
+        panelClick(board.inspectButtons_[2].X+6,board.inspectButtons_[2].Y+4);
         if(board.inspectDragon_!=1) return 3;
-        screenClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
+        panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
         if(board.inspecting_!=-1 || !board.run_.start()) return 3;
         for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
         if(board.chips_.empty()) return 4;
         const auto chip=board.chips_.front().first;
-        screenClick(chip.X+5,chip.Y+5);
+        panelClick(chip.X+5,chip.Y+5);
         if(board.inspecting_!=0 || !snap(L"legion-intel-combat.png")) return 4;
-        screenClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
+        panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
         if(board.inspecting_!=-1) return 4;
         board.fullFx_=true;
         if(!snap(L"legion-full-fx.png")) return 4;
@@ -99,20 +104,20 @@ public:
         const auto measure=[&](const wchar_t* file) {
             // Match the capture window and normal 30 Hz paint cadence; excludes OS presentation.
             using Clock=std::chrono::steady_clock;
-            Bitmap target(1120,790,PixelFormat32bppPARGB);
+            Bitmap target(1470,790,PixelFormat32bppPARGB);
             std::vector<double> ms;
             int peak=0;
             for(int i=0;i<100;++i) {
                 const auto begin=Clock::now();
                 board.run_.tick(1.f/60.f);board.run_.tick(1.f/60.f);board.clock_+=2.f/60.f;
-                {Graphics canvas(&target);board.draw(canvas,1120,790);canvas.Flush(FlushIntentionSync);}
+                {Graphics canvas(&target);board.draw(canvas,1470,790);canvas.Flush(FlushIntentionSync);}
                 if(i>=10) ms.push_back(std::chrono::duration<double,std::milli>(Clock::now()-begin).count());
                 peak=std::max(peak,board.run_.world().aliveEnemyCount());
             }
             std::sort(ms.begin(),ms.end());
             std::ofstream report(output/file);
             if(!report) return false;
-            report<<"Windows offscreen 1120x790, two simulation ticks and one paint/flush; excludes OS display\n"
+            report<<"Windows offscreen 1470x790, two simulation ticks and one paint/flush; excludes OS display\n"
                   <<"samples="<<ms.size()<<"  actors="<<roster.size()<<"  peakEnemies="<<peak
                   <<"  medianMs="<<ms[ms.size()/2]<<"  p95Ms="<<ms[85]<<"  maxMs="<<ms.back()
                   <<"  above33ms="<<std::count_if(ms.begin(),ms.end(),[](double t){return t>33.33;})<<'\n';
@@ -188,7 +193,9 @@ private:
         }
         if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
     }
-    float mapX_=26.f,mapY_=79.f,mapSide_=630.f;
+    static constexpr float mapScale_=.65f, mapX_=26.f, mapY_=147.f;
+    static constexpr float mapWidth_=LegionDefense::width*mapScale_;
+    static constexpr float panelShift_=mapWidth_-630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
     bool paused_=false,fullFx_=false;
@@ -229,8 +236,9 @@ private:
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
     void click(float x,float y) {
-        const Gdiplus::PointF p((x-offX_)/zoom_,(y-offY_)/zoom_);
-        if(action_.Contains(p)) {pressMain();return;}
+        const Gdiplus::PointF canvas((x-offX_)/zoom_,(y-offY_)/zoom_);
+        const Gdiplus::PointF p(canvas.X-panelShift_,canvas.Y);
+        if(action_.Contains(canvas)) {pressMain();return;}
         const auto phase=run_.phase();
         const bool deploy=phase==LegionDefense::Phase::Deploy;
         if(!deploy && phase!=LegionDefense::Phase::Fighting) return;
@@ -261,7 +269,8 @@ private:
         }
         for(int i=0;i<4;++i) if(details_[i].Contains(p)) {openIntel(i);return;}
         if(!deploy) return;
-        const Vec2 board{(p.X-mapX_)*LegionDefense::size/mapSide_,(p.Y-mapY_)*LegionDefense::size/mapSide_};
+        const Vec2 board{(canvas.X-mapX_)/mapScale_,(canvas.Y-mapY_)/mapScale_};
+        if(board.x<0.f || board.x>LegionDefense::width || board.y<0.f || board.y>LegionDefense::height) return;
         int nearest=-1;
         float reach=46.f;
         for(size_t slot=0;slot<run_.lineup().size();++slot) {
@@ -338,12 +347,14 @@ private:
         if(!atlas_) return;
         const int n=static_cast<int>(atlas_->GetHeight());
         if(n<32 || atlas_->GetWidth()!=static_cast<UINT>(n*5)) return;
-        auto dest=std::make_unique<Bitmap>(n,n,PixelFormat32bppPARGB);
-        Rect sourceRect(0,0,n*5,n),targetRect(0,0,n,n);
+        // Each concept is 2:1, as is the playable field: no vertical stretching in the composition.
+        const int rasterWidth=n*2;
+        auto dest=std::make_unique<Bitmap>(rasterWidth,n,PixelFormat32bppPARGB);
+        Rect sourceRect(0,0,n*5,n),targetRect(0,0,rasterWidth,n),matteRect(0,0,n,n);
         BitmapData src{},dst{},art{},biomes{};
         if(atlas_->LockBits(&sourceRect,ImageLockModeRead,PixelFormat32bppARGB,&src)!=Ok) return;
         if(dest->LockBits(&targetRect,ImageLockModeWrite,PixelFormat32bppPARGB,&dst)!=Ok) {atlas_->UnlockBits(&src);return;}
-        const bool painted=mapSample_ && mapSample_->LockBits(&targetRect,ImageLockModeRead,PixelFormat32bppARGB,&art)==Ok;
+        const bool painted=mapSample_ && mapSample_->LockBits(&matteRect,ImageLockModeRead,PixelFormat32bppARGB,&art)==Ok;
         const int biomeW=speciesPaintings_?static_cast<int>(speciesPaintings_->GetWidth()/4):0;
         const int biomeH=speciesPaintings_?static_cast<int>(speciesPaintings_->GetHeight()):0;
         const Rect fullAtlas(0,0,4*biomeW,biomeH);
@@ -361,9 +372,10 @@ private:
             const auto* in=static_cast<const BYTE*>(src.Scan0)+y*src.Stride;
             const auto* matte=painted?static_cast<const BYTE*>(art.Scan0)+y*art.Stride:nullptr;
             auto* out=static_cast<BYTE*>(dst.Scan0)+y*dst.Stride;
-            for(int x=0;x<n;++x) {
-                const float dx=(x+.5f)*2/n-1.f,dy=(y+.5f)*2/n-1.f;
-                const float r=std::hypot(dx,dy),angle=std::atan2(dy,dx);
+            for(int x=0;x<rasterWidth;++x) {
+                const int baseX=x*n/rasterWidth;
+                const float dx=(x+.5f)*2/rasterWidth-1.f,dy=(y+.5f)*2/n-1.f;
+                const float r=std::hypot(dx*1.45f,dy),angle=std::atan2(dy,dx);
                 // A wind-cut irregular frontier, not a circular mask or a straight-edged crop.
                 const float land=std::pow(std::pow(std::abs(dx+.024f*std::sin(8.f*dy)),4.f)+
                     std::pow(std::abs(dy-.025f*std::sin(7.f*dx)),4.f),.25f);
@@ -382,7 +394,7 @@ private:
                 const int a=keys[sectorA],b=keys[sectorB];
                 float neutral=1.f-std::clamp((r-.14f)*5.5f,0.f,1.f);
                 neutral=neutral*neutral*(3.f-2.f*neutral);
-                const float q=angle/(LegionDefense::pi*.25f);
+                const float q=std::atan2(dy,dx*2.f)/(LegionDefense::pi*.25f);
                 const int half=(static_cast<int>(std::floor(q))+8)%8,own=owners[half];
                 const float local=q-std::floor(q);
                 const float claim=own>=0 && own!=half/2?
@@ -400,21 +412,22 @@ private:
                 };
                 const auto sample=[&](int sector,int key) -> Sample {
                     if(!speciesArt || key==0) return {};
-                    constexpr float halfSize=LegionDefense::size*.5f;
                     const bool upper=sector>=2;
                     // Reflect a little texture across the feathered seam instead of stretching the edge pixel.
-                    const float outward=std::abs(dx)*halfSize;
-                    const float u=1.f-outward/halfSize;
-                    const float road=std::clamp(
-                        LegionDefense::route(sector,0,outward).y/halfSize-(upper?0.f:1.f),.16f,.84f);
+                    const float outward=std::abs(dx)*LegionDefense::width*.5f;
+                    const float u=1.f-std::abs(dx);
+                    const float road=LegionDefense::route(sector,0,outward).y/(LegionDefense::height*.5f)
+                        -(upper?0.f:1.f);
                     const float localY=1.f+dy-(upper?0.f:1.f);
                     const float yLocal=localY>1.f?2.f-localY:std::abs(localY);
                     const float marker=u*4.f;
                     const int i=std::min(3,static_cast<int>(marker));
                     const float w=marker-i;
                     const float vRoad=paintedRoad[key-1][i]*(1-w)+paintedRoad[key-1][i+1]*w;
-                    const float v=yLocal<road?yLocal/road*vRoad:
-                        vRoad+(yLocal-road)/(1.f-road)*(1.f-vRoad);
+                    // A small column offset keeps the trail close to the battle line without scaling
+                    // the trees, archways, or vents. Mirror a small overscan at the tile edge.
+                    const float shifted=yLocal+std::clamp(vRoad-road,-.12f,.12f);
+                    const float v=shifted>1.f?2.f-shifted:std::abs(shifted);
                     const float px=u*(biomeW-1),py=std::clamp(v,0.f,1.f)*(biomeH-1);
                     const int nx=static_cast<int>(px),ny=static_cast<int>(py);
                     const int tile=(key-1)*biomeW;
@@ -424,10 +437,10 @@ private:
                 };
                 const auto lookA=sample(sectorA,a),lookB=sample(sectorB,b);
                 for(int ch=0;ch<3;++ch) {
-                    const auto v=[&](int k) {return static_cast<float>(in[(x+k*n)*4+ch]);};
+                    const auto v=[&](int k) {return static_cast<float>(in[(baseX+k*n)*4+ch]);};
                     const float old=(v(a)*(1-t)+v(b)*t)*(1-neutral)+neutral*v(0);
                     const float tone=(tint[a][ch]*(1-t)+tint[b][ch]*t)*(1-neutral);
-                    float artValue=matte?(.70f*matte[x*4+ch]+.30f*old+tone):old;
+                    float artValue=matte?(.70f*matte[baseX*4+ch]+.30f*old+tone):old;
                     if(lookA.row0 || lookB.row0) {
                         const float paintedValue=lookA.channel(ch,artValue)*(1-t)+lookB.channel(ch,artValue)*t;
                         const float seam=1.f-std::clamp(std::min(std::abs(dx),std::abs(dy))*18.f,0.f,1.f);
@@ -462,7 +475,7 @@ private:
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         g.SetInterpolationMode(InterpolationModeBilinear);
-        constexpr float designW=1080.f,designH=760.f;
+        constexpr float designW=1080.f+panelShift_,designH=760.f;
         zoom_=std::max(.02f,std::min(w/designW,h/designH));
         offX_=(w-designW*zoom_)*.5f;offY_=(h-designH*zoom_)*.5f;
         const auto page=g.Save();
@@ -472,26 +485,27 @@ private:
         const bool fighting=phase==LegionDefense::Phase::Fighting;
         label(L"용군단 방어전",31,14,29,light,true);
         label(L"변경 수호 지도   ·   "+std::to_wstring(run_.roster().size())+L"마리 출전",34,54,14,soft);
-        label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524,28,19,gold,true);
-        label(fullFx_?L"원본 연출 [F]":L"전술 표식 [F]",881,32,15,soft);
-        fill({28,77,1024,1},Color(255,63,58,48));
+        label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524+panelShift_*.5f,28,19,gold,true);
+        label(fullFx_?L"원본 연출 [F]":L"전술 표식 [F]",881+panelShift_,32,15,soft);
+        fill({28,77,1024+panelShift_,1},Color(255,63,58,48));
 
-        const float mx=mapX_,my=mapY_,side=mapSide_;
-        constexpr float worldSize=LegionDefense::size;
+        constexpr float worldW=LegionDefense::width,worldH=LegionDefense::height;
         const auto map=g.Save();
-        g.TranslateTransform(mx,my);g.ScaleTransform(side/worldSize,side/worldSize);
-        g.SetClip(Gdiplus::RectF(0,0,worldSize,worldSize),CombineModeIntersect);
-        constexpr float c=worldSize*.5f;
+        g.TranslateTransform(mapX_,mapY_);g.ScaleTransform(mapScale_,mapScale_);
+        g.SetClip(Gdiplus::RectF(0,0,worldW,worldH),CombineModeIntersect);
+        constexpr float cx=worldW*.5f,cy=worldH*.5f;
         updateTerrain();
-        if(terrain_) g.DrawImage(terrain_.get(),Gdiplus::RectF(0,0,worldSize,worldSize));
-        else fill({0,0,worldSize,worldSize},Color(255,48,54,50));
+        if(terrain_) g.DrawImage(terrain_.get(),Gdiplus::RectF(0,0,worldW,worldH));
+        else fill({0,0,worldW,worldH},Color(255,48,54,50));
         const auto& cover=run_.owners();
         const auto& regions=run_.regions();
         // Cartographic notches, not a physical wall. On collapse the live map is retinted above.
         for(int half=0;half<8;++half) if(cover[half]>=0 && cover[half]!=half/2) {
             const float theta=(half+.52f)*LegionDefense::pi/4.f;
-            const auto a=LegionDefense::point(theta,415.f);
-            const auto b=LegionDefense::point(theta,473.f);
+            const Vec2 ray{std::cos(theta),std::sin(theta)};
+            const float m=std::min(690.f/std::max(.02f,std::abs(ray.x)),322.f/std::max(.02f,std::abs(ray.y)));
+            const auto a=LegionDefense::center+ray*(m-50.f);
+            const auto b=LegionDefense::center+ray*m;
             Pen mark(toneWithAlpha(tones[cover[half]],196),4.f);
             mark.SetStartCap(LineCapRound);mark.SetEndCap(LineCapRound);
             g.DrawLine(&mark,a.x,a.y,b.x,b.y);
@@ -565,16 +579,16 @@ private:
             route.SetDashStyle(DashStyleDash);
             g.DrawLines(&route,path,24);
         }
-        const auto gate=[&](float gr) {return Gdiplus::RectF(c-gr,c-gr,gr*2,gr*2);};
+        const auto gate=[&](float gr) {return Gdiplus::RectF(cx-gr,cy-gr,gr*2,gr*2);};
         if(bastion_) {
             // Artwork is a fixed landmark, not a collision mask. The gate logic keeps its exact radius.
-            g.DrawImage(bastion_.get(),Gdiplus::RectF(c-74.f,c-83.f,148.f,148.f));
+            g.DrawImage(bastion_.get(),Gdiplus::RectF(cx-74.f,cy-83.f,148.f,148.f));
             const float integrity=run_.integrity()/static_cast<float>(LegionDefense::maxIntegrity);
             if(integrity>.0f) {
                 const float pulse=fighting?.82f+std::sin(clock_*3.4f)*.18f:1.f;
                 const float a=(17.f+42.f*integrity)*pulse;
                 SolidBrush lightHalo(Color(static_cast<BYTE>(a),255,161,47));
-                g.FillEllipse(&lightHalo,c-16.f,c-43.f,32.f,38.f);
+                g.FillEllipse(&lightHalo,cx-16.f,cy-43.f,32.f,38.f);
             }
         } else {
             SolidBrush moat(Color(185,31,29,24));g.FillEllipse(&moat,gate(78.f));
@@ -588,7 +602,7 @@ private:
             const float pulse=fighting?std::sin(clock_*3.4f)*.15f+.85f:1.f;
             SolidBrush glow(Color(static_cast<BYTE>(120*pulse),218,136,61));
             g.FillEllipse(&glow,gate(26.f));
-            PointF crystal[]={{c,c-29},{c+17,c-1},{c,c+15},{c-17,c-1}};
+            PointF crystal[]={{cx,cy-29},{cx+17,cy-1},{cx,cy+15},{cx-17,cy-1}};
             SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
         }
 
@@ -635,20 +649,20 @@ private:
             const float progress=alarm.elapsed/.80f;
             Pen hit(Color(static_cast<BYTE>((1.f-progress)*230),252,91,65),4.f);
             const auto entry=LegionDefense::route(alarm.sector,0,28.f);
-            const float angle=std::atan2(entry.y-c,entry.x-c)*180.f/LegionDefense::pi;
+            const float angle=std::atan2(entry.y-cy,entry.x-cx)*180.f/LegionDefense::pi;
             g.DrawArc(&hit,gate(68.f+progress*38.f),angle-36.f,72.f);
         }
         if(fighting && alarm.kind==Alert::Collapse && alarm.elapsed<2.f) {
-            const auto at=LegionDefense::point((alarm.sector+.5f)*LegionDefense::pi*.5f,305.f);
+            const auto at=LegionDefense::route(alarm.sector,0,415.f);
             const float progress=alarm.elapsed/2.f;
             Pen hit(Color(static_cast<BYTE>((1.f-progress)*210),252,123,92),3.f);
             const float rr=31.f+progress*48.f;
             g.DrawEllipse(&hit,at.x-rr,at.y-rr,rr*2,rr*2);
         }
-        fill({c-39.f,c+62.f,78.f,24.f},Color(224,26,23,21));
-        label(L"수호 거점",c-34.f,c+63.f,16,light,true);
+        fill({cx-39.f,cy+62.f,78.f,24.f},Color(224,26,23,21));
+        label(L"수호 거점",cx-34.f,cy+63.f,16,light,true);
         for(int i=0;i<4;++i) {
-            const auto name=LegionDefense::point((i+.5f)*LegionDefense::pi*.5f,408.f);
+            const auto name=LegionDefense::route(i,0,535.f)+Vec2{0.f,i>=2?-69.f:69.f};
             const auto tint=regions[i].broken?Color(255,196,134,122):tones[i];
             label(L"0"+std::to_wstring(i+1)+(regions[i].broken?L"  분담":L""),name.x-17,name.y-11,19,tint,true);
             for(size_t ix:regions[i].members) {
@@ -664,6 +678,8 @@ private:
             }
         }
         g.Restore(map);
+        const auto panel=g.Save();
+        g.TranslateTransform(panelShift_,0);
 
         if(fieldPanel_) {
             g.DrawImage(fieldPanel_.get(),Gdiplus::RectF(672,87,376,617));
@@ -920,6 +936,7 @@ private:
             fill(detail,Color(240,68,54,40));
             label(L"상세",detail.X+6,detail.Y,11,gold,true);
         }
+        g.Restore(panel);
         std::wstring info=deploy?L"드래곤 둘을 눌러 교환 · 구역 버튼으로 전진 요격 / 거점 수비 선택":fighting?
             (paused_?L"일시정지":L"구역이 비면 양옆 드래곤이 빈 방어선을 이어받아."):
             phase==LegionDefense::Phase::Victory?L"방어 성공  ·  수호 거점을 지켰어.":L"방어 실패  ·  기존 저장에는 영향을 주지 않아.";
@@ -927,9 +944,9 @@ private:
             info=std::to_wstring(alarm.sector+1)+(alarm.kind==Alert::Breach?
                  L"구역에서 돌파  ·  거점 −"+std::to_wstring(alarm.loss):L"구역 수비 붕괴  ·  인접 방어선 확장");
         label(info,34,717,15,fighting && alarm.elapsed<2.f && alarm.kind!=Alert::None?gold:light,true);
-        action_={850,710,191,36};
+        action_={850+panelShift_,710,191,36};
         fill(action_,Color(255,115,81,49));
-        label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865,717,14,light,true);
+        label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865+panelShift_,717,14,light,true);
         g.Restore(page);
     }
     static void drawTacticalFx(Gdiplus::Graphics& g,const World& world) {

@@ -370,14 +370,16 @@ int World::defenseHalf(Vec2 pos,Vec2 center) {
 }
 
 Vec2 World::limitDefenseMap(Vec2 pos,float margin) const {
-    const float r=defenseRadius_-margin;
-    return defenseCenter_+Vec2{std::clamp(pos.x-defenseCenter_.x,-r,r),
-                               std::clamp(pos.y-defenseCenter_.y,-r,r)};
+    const float rx=std::max(0.f,defenseRadius_-margin);
+    const float ry=std::max(0.f,std::min(defenseRadius_,bounds_.h*.5f-28.f)-margin);
+    return defenseCenter_+Vec2{std::clamp(pos.x-defenseCenter_.x,-rx,rx),
+                               std::clamp(pos.y-defenseCenter_.y,-ry,ry)};
 }
 
 Enemy* World::nearestEnemy(Vec2 from, float maxDist) {
     Enemy* best = nullptr;
-    float bestD = maxDist;
+    // Rank threatening enemies by gate distance, but never use that distance as the caster's range.
+    float bestD = onDefenseMap()?1.e9f:maxDist;
     for (Enemy& e : enemies_) {
         if (!e.alive || e.hopping()) continue;  // 분열해 날아가는 중에는 노리지 않는다
         float d = distance(from, e.pos) - e.radius;

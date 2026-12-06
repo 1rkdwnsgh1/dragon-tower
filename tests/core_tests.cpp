@@ -6868,6 +6868,8 @@ static void testLegionDefense(Species steel) {
         roster[i].id=static_cast<int>(i+1);roster[i].species=steel;roster[i].level=22;
     }
     LegionDefense campaign; campaign.reset(roster);
+    const auto& field=campaign.world().bounds();
+    CHECK(field.w==2*field.h && field.w>1040.f);
     CHECK(campaign.world().party().size()==4 && campaign.regions()[0].members.size()==2);
     CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0 && campaign.terrainIndex(2)==0);
     const int holdTerrain=campaign.terrainIndex(2),planned2=campaign.planned(2);
@@ -6883,7 +6885,7 @@ static void testLegionDefense(Species steel) {
         for(const auto& e:world.enemies()) if(e.alive && e.id==id) return &e;
         return nullptr;
     };
-    const Vec2 left=LegionDefense::point(2.f,452.f),right=LegionDefense::point(2.7f,438.f);
+    const Vec2 left=LegionDefense::point(2.f,360.f),right=LegionDefense::point(2.7f,438.f);
     auto& a=world.spawnEnemy(defaultMelee(),1,left,false);
     const int idA=a.id;a.hp=17.f;a.stun=1.f;
     auto& b=world.spawnEnemy(defaultMelee(),1,right,false);
@@ -6908,11 +6910,11 @@ static void testLegionDefense(Species steel) {
     CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1 && campaign.regions()[2].leaked==1);
     campaign.tick(1.f/60.f);CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1);
     CHECK(campaign.alert().kind==LegionDefense::AlertKind::Breach && campaign.alert().sector==2 && campaign.alert().loss==1);
-    const Vec2 rim=LegionDefense::point(-1.3f,450.f);
+    const Vec2 rim=LegionDefense::point(-1.3f,340.f);
     auto& runner=world.spawnEnemy(defaultMelee(),1,rim,false);
     const int runnerID=runner.id;runner.defenseRush=true;
     campaign.tick(.05f);
-    CHECK(find(runnerID) && distance(find(runnerID)->pos,LegionDefense::center)<449.f);
+    CHECK(find(runnerID) && distance(find(runnerID)->pos,LegionDefense::center)<339.f);
     campaign.actor(campaign.regions()[2].members[0])->alive=false;
     campaign.tick(.016f);
     for(int owner:campaign.owners()) CHECK(owner==0);
@@ -6941,7 +6943,7 @@ static void testLegionDefense(Species steel) {
                     CHECK((e.pos.x<LegionDefense::center.x)==(lane==1 || lane==2));
                     CHECK((e.pos.y<LegionDefense::center.y)==(lane==2 || lane==3));
                     CHECK(e.facing==(lane==1 || lane==2?1.f:-1.f));
-                    const auto mid=LegionDefense::route(lane,0,325.f);
+                    const auto mid=LegionDefense::route(lane,0,530.f);
                     const auto gate=LegionDefense::route(lane,0,28.f);
                     CHECK(mid.y==origin.y && distance(gate,LegionDefense::center)<LegionDefense::gate);
                     checked[lane]=1;
@@ -6975,7 +6977,8 @@ static void testLegionDefense(Species steel) {
             d->stats.speed=0.f;d->basicCd=999.f;
             std::fill(d->skillCd.begin(),d->skillCd.end(),999.f);
         }
-        ally.pos=LegionDefense::center+Vec2{-93.f,-53.f};
+        // The shot must work at local skill range even far from the bastion.
+        ally.pos=LegionDefense::center+Vec2{-393.f,-215.f};
         auto& victim=meter.world().spawnEnemy(defaultMelee(),1,ally.pos+Vec2{-78.f,0.f},false);
         victim.hp=victim.maxHp=7.f;victim.def=0.f;victim.stun=10.f;
         ally.basicCd=0.f;
@@ -7018,7 +7021,7 @@ static void testLegionDefense(Species steel) {
 
     // Start with zero equipped skills, but the AI must still find a high-index unlocked heal.
     auto testHeal=[&](int level) {
-        World w;w.setBounds({0,0,LegionDefense::size,LegionDefense::size});w.setDefenseCombat(true);
+        World w;w.setBounds({0,0,LegionDefense::width,LegionDefense::height});w.setDefenseCombat(true);
         w.setupDragon(steel,level,-1.f,{300.f,520.f});
         w.setSlots({-1,-1,-1,-1});
         auto& d=w.dragon();d.hp*=.48f;
