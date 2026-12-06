@@ -379,6 +379,7 @@ struct DotZone {
     float duration = 1.f;
     bool appliesCurse = false;
     int spriteSkill = -1;
+    bool shadowSmoke = false;
     std::vector<SoulfireFlame> flames;
     unsigned soulfireCastId = 0;
     float flameHeight = 0.f;

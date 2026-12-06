@@ -226,6 +226,10 @@ private:
     void drawRiftLash(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front);
     bool drawBlackwindLayer(Gdiplus::Graphics& g, const Sprites& sprites, int atlas, int frame, Vec2 pivot,
                             float scale, bool flip, float alpha = 1.f, float flash = 0.f);
+    void drawShadowSmoke(Gdiplus::Graphics& g,const DotZone& z,const Sprites& sprites);
+    void drawShadowProjectile(Gdiplus::Graphics& g,const Projectile& p,const World& w,const Sprites& sprites,float scale);
+    void drawShadowSprite(Gdiplus::Graphics& g,const Fx& f,const Sprites& sprites,float scale);
+    void drawShadowLite(Gdiplus::Graphics& g,const World& w,const Sprites& sprites,float scale,bool front);
     void drawShadowEcho(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float scale, bool front);
     void drawBlackwind(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front);
     bool drawRecallLayer(Gdiplus::Graphics& g, const Sprites& sprites, const char* key,

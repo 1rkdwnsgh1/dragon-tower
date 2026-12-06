@@ -250,6 +250,7 @@ motion_fps=12
 motion_frames=12
 motion_frame_w=256
 fx=smoke_trap
+fx_zone_sprite_only=yes
 fx_fps=12
 fx_frame_w=256
 fx_alpha=0.84

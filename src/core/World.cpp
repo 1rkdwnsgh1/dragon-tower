@@ -466,6 +466,7 @@ void World::addSkillFx(const SkillDef& s, FxType fallback, Vec2 a, Vec2 b, float
     f.radius = radius;
     f.color = color;
     f.key = s.fx;
+    if(speciesDef(dragon_.species).key=="shadow") f.casterSpecies=dragon_.species;
     f.t = -s.fxDelay;
     f.inFront = s.fxInFront;
     f.scale = s.fxScale;
@@ -1807,6 +1808,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             z.duration = s.duration;
             z.appliesCurse = sp.key == "revenant" && s.appliesCurse;
             if (s.fxZoneSpriteOnly && !s.fx.empty()) z.spriteSkill = i;
+            if(sp.key=="shadow" && s.motion=="smoke_trap") z.shadowSmoke=true;
             dots_.push_back(z);
             // 2026-11-17: 장판에도 효과 그림을 쓸 수 있게 했다(implementation-notes 의
             // "필요하면 장판 수명 전체를 덮는 Fx 를 하나 띄운다" 안 그대로).
@@ -2371,7 +2373,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                     enemyDef(e.kind).role!=EnemyRole::Boss)
                     e.stun=std::max(e.stun,s.extra);
             }
-            addFx(FxType::Hit,night.center,night.center,night.radius,.28f,0xFFD1ACF6);
+            // The painted wings reach their impact keyframe here; no duplicate hit-ring.
         }
         if(c.elapsed+epsilon>=c.lockTime) d.skillCast.reset();
         return;
@@ -2394,9 +2396,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
                     continue;
                 damageEnemy(e,trail.damage);
             }
-            // Lightweight tactical pass (the painted assets are displayed by the full renderer).
-            addFx(FxType::LineBlast,trail.from,trail.end,trail.radius,.22f,0xFF9F77CB);
-            fx_.back().key="shadow_echo_tactical";
+            // Both camera modes read the painted echo trail directly from the cast.
         }
         if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
@@ -4130,9 +4130,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                         other.breathSlowLeft=std::max(other.breathSlowLeft,.8f);
                     }
                 }
-                addFx(FxType::Ring,t->pos,t->pos,reach,.25f,psp.color|0xFF000000);
+
             }
-            if (ps && !ps->fxImpact.empty()) {
+            if (psp.key=="shadow" && (p.skill<0 || ps)) {
+                addFx(FxType::Hit,t->pos,t->pos,ps && ps->motion=="moon_spike"?skillRadius(*ps):24.f,.29f,psp.color);
+                fx_.back().key="moon_spike_impact";
+                fx_.back().casterSpecies=p.casterSpecies.value_or(d.species);
+            } else if (ps && !ps->fxImpact.empty()) {
                 SkillDef hit = *ps;
                 hit.fx = ps->fxImpact;  // 맞는 순간용 시트로 바꿔 띄운다
                 addSkillFx(hit, FxType::Hit, t->pos, t->pos, p.big ? 40.f : 24.f, 0.2f, psp.color);

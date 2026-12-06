@@ -106,3 +106,5 @@ the small matching tactical line cue is only needed in the simplified Legion vie
 * fx_echo_dash.png / fx_echo_snap.png: 14 and 8 frames of custom assembled RGBA plume/echo artwork, using a
   newly generated transparent painterly source for Shadow. Formation, traveling trails, cut and dissipate.
 * icon_6.png: matched to the painted returning edge, not an existing skill's icon.
+
+- Shadow FX revision: original generated painted four-frame strips (gather, open/contact, develop, dissipate); RGBA 256px cells. Active path, DOT ground anchor and ultimate impact clock remain based on the existing game mechanics. No flat placeholder rings, lines or orbs for these casts in the Legion lightweight view.

@@ -1276,7 +1276,7 @@ private:
         const auto dragon=[&](const DragonActor& d) {
             if(!d.alive) return;
             const Color color(speciesDef(d.species).color|0xFF000000);
-            if(d.breath) {
+            if(d.breath && speciesDef(d.species).key!="shadow") {
                 const auto& b=*d.breath;
                 const Vec2 origin=b.origin;
                 ray(origin,origin+b.aim*b.range,std::clamp(b.radius*.35f,8.f,38.f),color);
@@ -1286,7 +1286,7 @@ private:
         };
         dragon(world.dragon());
         for(const auto& member:world.party()) dragon(member.actor);
-        for(const auto& z:world.dots()) ring(z.pos,std::clamp(z.radius*.58f,14.f,86.f),
+        for(const auto& z:world.dots()) if(!z.shadowSmoke) ring(z.pos,std::clamp(z.radius*.58f,14.f,86.f),
                                               z.bloodseal?Color(180,231,67,60):Color(128,114,194,179));
         for(const auto& z:world.skyRifts()) {
             ring(z.center,std::clamp(z.radius*.65f,20.f,67.f),Color(190,242,71,63));
@@ -1299,6 +1299,7 @@ private:
             else ray(z.a,z.b,std::clamp(z.radius*.4f,8.f,36.f),tell);
         }
         for(const auto& f:world.fx()) {
+            if(f.casterSpecies && speciesDef(*f.casterSpecies).key=="shadow") continue;
             if(f.t<0.f || f.t>std::min(.32f,f.duration)) continue;
             const Color ink((f.color&0xFFFFFF)|0xAC000000);
             if(f.type==FxType::RiftboltLink || f.type==FxType::Dash || f.type==FxType::LineBlast)
@@ -1307,7 +1308,7 @@ private:
                 ring(f.a,std::clamp(f.radius*.40f+40.f*f.t,10.f,52.f),ink);
         }
         for(const auto& p:world.projectiles()) {
-            if(!p.alive) continue;
+            if(!p.alive || (p.casterSpecies && speciesDef(*p.casterSpecies).key=="shadow")) continue;
             const Color color(p.casterSpecies?speciesDef(*p.casterSpecies).color|0xFF000000:0xFFD3C9A2);
             SolidBrush mark(color);g.FillEllipse(&mark,p.pos.x-5.f,p.pos.y-5.f,10.f,10.f);
         }

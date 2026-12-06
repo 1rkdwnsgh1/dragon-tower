@@ -2688,6 +2688,7 @@ void Renderer::drawDotZones(Graphics& g, const World& w, const Sprites& sprites,
             continue;
         }
         if (z.soulfireCastId) continue;
+        if(z.shadowSmoke) {drawShadowSmoke(g,z,sprites);continue;}
         if (z.spriteSkill >= 0 && z.spriteSkill < static_cast<int>(species.skills.size())) {
             const SkillDef& skill = species.skills[static_cast<size_t>(z.spriteSkill)];
             const Sheet sheet = sprites.fxSheet(species.key, skill.fx);
@@ -2769,6 +2770,7 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
     for (const Projectile& p : w.projectiles()) {
         const auto& projectileSp=p.casterSpecies?speciesDef(*p.casterSpecies):dragonSp;
         const uint32_t spColor=projectileSp.color;
+        if(projectileSp.key=="shadow") {drawShadowProjectile(g,p,w,sprites,cs);continue;}
         if (p.wingGust) {
             const auto& f=*p.wingGust;
             const float x=p.pos.x+f.direction*f.length*std::clamp(p.t/steelWingGust::travel,0.f,1.f);
@@ -2961,6 +2963,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         drawWingWake(g, w, sprites);
         drawReforgeZones(g,w,sprites,false);
     }
+    if(liveLane && !effects) drawShadowLite(g,w,sprites,charScale,false);
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
     if (statusReview) {
@@ -3036,6 +3039,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
             drawReforgeWeld(g,member.actor,sprites,charScale);
         }
     }
+    if(liveLane && !effects) drawShadowLite(g,w,sprites,charScale,true);
     if (liveLane && effects) for (const auto& t:w.texts()) {
         const float a=1.f-std::clamp((t.t-t.duration*.6f)/(t.duration*.4f),0.f,1.f);
         drawCombatNumber(g,t,(t.color&0x00ffffff)|(static_cast<uint32_t>(a*255.f)<<24));
@@ -3420,6 +3424,77 @@ bool Renderer::drawBlackwindLayer(Graphics& g, const Sprites& sprites, int atlas
     return true;
 }
 
+// Shadow uses one image per visible tell, contact or trail, even in the reduced-FX view.
+void Renderer::drawShadowSmoke(Graphics& g,const DotZone& z,const Sprites& sprites) {
+    const Sheet sh=sprites.fxSheet("shadow","smoke_trap");
+    if(!sh.bmp || sh.frames<4) return;
+    const float t=z.duration-z.remaining;
+    const int frame=t<.18f?0:z.remaining<.24f?3:1+static_cast<int>(t*7.f)%2;
+    const float opacity=.91f*std::clamp(z.remaining/.23f,0.f,1.f);
+    drawSheetFrame(g,sh,frame,z.pos.x,z.pos.y-4.f,z.radius*2.22f,false,0.f,opacity);
+}
+void Renderer::drawShadowProjectile(Graphics& g,const Projectile& p,const World& w,const Sprites& sprites,float scale) {
+    if(!p.alive) return;
+    const Sheet sh=sprites.fxSheet("shadow","moon_spike");
+    if(!sh.bmp || sh.frames<4) return;
+    Vec2 aim{1.f,0.f};
+    for(const auto& e:w.enemies()) if(e.id==p.targetId) {aim=(e.pos-p.pos).normalized();break;}
+    const bool left=aim.x<0.f;
+    const float angle=std::atan2(aim.y,aim.x)*180.f/kPi-(left?180.f:0.f);
+    const int frame=p.t<.07f?0:1+static_cast<int>(p.t*15.f)%2;
+    const float h=(p.big?71.f:40.f)*scale;
+    drawSheetFrame(g,sh,frame,p.pos.x+(left?1.f:-1.f)*h*.12f,p.pos.y,h,left,angle,1.f);
+}
+void Renderer::drawShadowSprite(Graphics& g,const Fx& f,const Sprites& sprites,float scale) {
+    if(f.key.empty()) return;
+    if(f.key=="claw" || f.key=="barrier") {
+        if(f.casterSpecies) drawFxSheet(g,f,sprites,speciesDef(*f.casterSpecies),scale);
+        return;
+    }
+    const bool impact=f.key=="moon_spike_impact";
+    const Sheet sh=sprites.fxSheet("shadow",impact?"moon_spike":f.key);
+    if(!sh.bmp || sh.frames<4) return;
+    const float p=std::clamp(f.t/std::max(.01f,f.duration),0.f,1.f);
+    const bool left=f.b.x<f.a.x;
+    const auto phase=[](float t,float a,float b,float c) {return t<a?0:t<b?1:t<c?2:3;};
+    int frame=phase(p,.15f,.42f,.68f);
+    float x=f.a.x,y=f.a.y,h=94.f*scale,a=std::min(1.f,(1.f-p)*3.f);
+    if(f.key=="eclipse_wings") {
+        frame=phase(f.t,.31f,.73f,.99f);
+        h=2.22f*f.radius;y-=h*.15f;
+        a*=f.t<.20f?.5f+f.t*2.5f:1.f;
+    } else if(f.key=="three_umbrae") {
+        x+=(left?-1.f:1.f)*203.f*scale;
+        h=462.f*scale;
+    } else if(f.key=="backlash") {
+        h=2.16f*f.radius;
+    } else if(f.key=="shade_mend") {
+        h=104.f*scale;y-=16.f*scale;
+    } else if(f.key=="wisp_haste") {
+        x+=(left?1.f:-1.f)*25.f*scale;h=125.f*scale;
+    } else if(impact) {
+        frame=sh.frames-1;
+        h=2.f*f.radius;
+    }
+    drawSheetFrame(g,sh,frame,x,y,h,left,0.f,a);
+}
+void Renderer::drawShadowLite(Graphics& g,const World& w,const Sprites& sprites,float scale,bool front) {
+    if(!front) {
+        for(const auto& z:w.dots()) if(z.shadowSmoke) drawShadowSmoke(g,z,sprites);
+        const auto breath=[&](const DragonActor& d) {
+            if(d.breath && speciesDef(d.species).key=="shadow") drawBreath(g,d,sprites,scale);
+        };
+        breath(w.dragon());
+        for(const auto& m:w.party()) breath(m.actor);
+    } else {
+        for(const auto& p:w.projectiles()) if(p.casterSpecies && speciesDef(*p.casterSpecies).key=="shadow")
+            drawShadowProjectile(g,p,w,sprites,scale);
+    }
+    drawShadowEcho(g,w,sprites,scale,front);
+    for(const auto& f:w.fx()) if(f.t>=0.f && f.inFront==front && f.casterSpecies && speciesDef(*f.casterSpecies).key=="shadow")
+        drawShadowSprite(g,f,sprites,scale);
+}
+
 void Renderer::drawShadowEcho(Graphics& g,const World& w,const Sprites& sprites,float scale,bool front) {
     const auto active=[](const DragonActor& d) {
         return d.alive && d.skillCast && d.skillCast->shadowEcho.has_value();
@@ -3466,9 +3541,7 @@ void Renderer::drawShadowEcho(Graphics& g,const World& w,const Sprites& sprites,
         const Vec2 impact=route.end-line*phase;
         if(snap.bmp) drawSheetFrame(g,snap,animFrame(age-shadowEcho::hit,25.f,snap.frames,false),
                                   impact.x,impact.y,152.f*scale,!cast.facingLeft,0.f,1.f-.72f*phase);
-        const Vec2 previous=route.end-line*std::max(0.f,phase-.62f);
-        Pen flash(col(0xFFB28CDB,(1.f-phase)*.73f),std::max(1.f,2.4f*scale));
-        g.DrawLine(&flash,previous.x,previous.y,impact.x,impact.y);
+
     };
     draw(w.dragon());
     for(const auto& member:w.party())draw(member.actor);
@@ -4018,6 +4091,7 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             continue;
         }
         const auto& fxSpecies=f.casterSpecies?speciesDef(*f.casterSpecies):sp;
+        if(f.casterSpecies && fxSpecies.key=="shadow") {drawShadowSprite(g,f,sprites,charScale);continue;}
         if (f.type == FxType::Hit && f.key == "basic_hit") {
             const Sheet sheet = sprites.fxSheet(fxSpecies.key, f.key);
             if (sheet.frames == 8) {
