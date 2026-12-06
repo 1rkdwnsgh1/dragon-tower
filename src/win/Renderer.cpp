@@ -3032,7 +3032,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
             drawReforgeWeld(g,member.actor,sprites,charScale);
         }
     }
-    if (liveLane) for (const auto& t:w.texts()) {
+    if (liveLane && effects) for (const auto& t:w.texts()) {
         const float a=1.f-std::clamp((t.t-t.duration*.6f)/(t.duration*.4f),0.f,1.f);
         drawCombatNumber(g,t,(t.color&0x00ffffff)|(static_cast<uint32_t>(a*255.f)<<24));
     }

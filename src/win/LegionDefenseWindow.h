@@ -76,12 +76,15 @@ public:
         if(board.run_.post(0)!=LegionDefense::Post::Intercept || !board.run_.start()) return 3;
         for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
+        board.fullFx_=true;
+        if(!snap(L"legion-full-fx.png")) return 4;
+        board.fullFx_=false;
         for(size_t idx:board.run_.regions()[1].members)
             if(auto* d=board.run_.actor(idx)) {d->alive=false;d->hp=0.f;}
         for (int i=0;i<7;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (!board.run_.regions()[1].broken || board.run_.owners()[2]!=0 ||
             board.run_.owners()[3]!=2 || !snap(L"legion-redistribution.png")) return 4;
-        {
+        const auto measure=[&](const wchar_t* file) {
             // Match the capture window and normal 30 Hz paint cadence; excludes OS presentation.
             using Clock=std::chrono::steady_clock;
             Bitmap target(1120,790,PixelFormat32bppPARGB);
@@ -95,14 +98,17 @@ public:
                 peak=std::max(peak,board.run_.world().aliveEnemyCount());
             }
             std::sort(ms.begin(),ms.end());
-            std::ofstream report(output/L"legion-render-qa.txt");
-            if(!report) return 4;
+            std::ofstream report(output/file);
+            if(!report) return false;
             report<<"Windows offscreen 1120x790, two simulation ticks and one paint/flush; excludes OS display\n"
                   <<"samples="<<ms.size()<<"  actors="<<roster.size()<<"  peakEnemies="<<peak
                   <<"  medianMs="<<ms[ms.size()/2]<<"  p95Ms="<<ms[85]<<"  maxMs="<<ms.back()
                   <<"  above33ms="<<std::count_if(ms.begin(),ms.end(),[](double t){return t>33.33;})<<'\n';
-        }
+            return static_cast<bool>(report);
+        };
+        if(!measure(L"legion-render-qa.txt")) return 4;
         board.run_.reset(roster);
+        bool denseTest=false;
         for(int step=0;step<6*60*90;++step) {
             auto phase=board.run_.phase();
             if(phase==LegionDefense::Phase::Deploy) {
@@ -111,8 +117,12 @@ public:
                     if(!snap(L"legion-forecast.png")) return 5;
                 }
                 board.run_.start();
-            } else if(phase!=LegionDefense::Phase::Fighting)
+            } else if(phase!=LegionDefense::Phase::Fighting) {
                 return board.run_.wave()>=2 && snap(L"legion-report.png")?0:5;
+            } else if(!denseTest && board.run_.wave()>=4 && board.run_.world().aliveEnemyCount()>=16) {
+                if(!measure(L"legion-render-dense-qa.txt")) return 5;
+                denseTest=true;
+            }
             board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;
         }
         return 5;
@@ -137,7 +147,7 @@ private:
     Renderer renderer_;
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
-    std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,battleLayer_;
+    std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_;
     std::unique_ptr<Gdiplus::FontFamily> fontFamily_;
     std::array<std::unique_ptr<Gdiplus::Font>,64> fonts_{};
     std::array<int,4> terrainKeys_{};
@@ -147,7 +157,7 @@ private:
     float mapX_=26.f,mapY_=79.f,mapSide_=630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
-    bool paused_=false;
+    bool paused_=false,fullFx_=false;
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
         auto* self=reinterpret_cast<LegionDefenseWindow*>(GetWindowLongPtrW(h,GWLP_USERDATA));
         if(msg==WM_NCCREATE) {
@@ -165,9 +175,10 @@ private:
             case WM_KEYDOWN:
                 if(wp==VK_ESCAPE) self->close();
                 else if(wp==VK_SPACE && !(lp & (1ll<<30))) self->pressMain();
+                else if(wp=='F' && !(lp & (1ll<<30))) {self->fullFx_=!self->fullFx_;InvalidateRect(h,nullptr,FALSE);}
                 return 0;
             case WM_NCDESTROY:
-                self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();self->battleLayer_.reset();
+                self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -301,6 +312,7 @@ private:
         label(L"용군단 방어전",31,14,29,light,true);
         label(L"원형 방어 지도  /  "+std::to_wstring(run_.roster().size())+L"마리 출전",34,54,14,soft);
         label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524,28,19,gold,true);
+        label(fullFx_?L"원본 연출 [F]":L"전술 표식 [F]",881,32,15,soft);
         fill({28,77,1024,1},Color(255,63,58,48));
 
         const float mx=mapX_,my=mapY_,side=mapSide_;
@@ -376,27 +388,10 @@ private:
         PointF crystal[]={{c,c-29},{c+17,c-1},{c,c+15},{c-17,c-1}};
         SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
 
-        if(sprites_ && fighting) {
-            // The zoomed-out battle is composited once on a smaller surface; map signs, health and
-            // terrain stay full resolution. The same skills, sprites and animations remain visible.
-            constexpr int pixels=448;
-            if(!battleLayer_) battleLayer_=std::make_unique<Bitmap>(pixels,pixels,PixelFormat32bppPARGB);
-            if(battleLayer_->GetLastStatus()==Ok) {
-                {
-                    Graphics world(battleLayer_.get());
-                    world.Clear(Color(0,0,0,0));
-                    world.SetSmoothingMode(SmoothingModeAntiAlias);
-                    world.SetInterpolationMode(InterpolationModeBilinear);
-                    world.SetCompositingQuality(CompositingQualityHighSpeed);
-                    world.ScaleTransform(pixels/worldSize,pixels/worldSize);
-                    renderer_.drawAnimationPreview(world,run_.world(),*sprites_,clock_,true,true,1.f,true,false,false,{},true);
-                    world.Flush(FlushIntentionSync);
-                }
-                g.DrawImage(battleLayer_.get(),Gdiplus::RectF(0,0,worldSize,worldSize));
-            } else
-                renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,true,1.f,true,false,false,{},true);
-        } else if(sprites_ && deploy) {
-            renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,false,1.f,true,false,false,{},true);
+        if(sprites_ && (deploy || fighting)) {
+            if(fighting && !fullFx_) drawTacticalFx(g,run_.world());
+            renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,fighting && fullFx_,1.f,true,
+                                          false,false,{},true);
         }
         Pen gateOverlay(Color(153,240,194,112),1.5f);
         g.DrawEllipse(&gateOverlay,gate(60.f));
@@ -525,6 +520,56 @@ private:
         fill(action_,Color(255,115,81,49));
         label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865,717,14,light,true);
         g.Restore(page);
+    }
+    static void drawTacticalFx(Gdiplus::Graphics& g,const World& world) {
+        using namespace Gdiplus;
+        const auto ring=[&](Vec2 p,float r,const Color& c) {
+            SolidBrush fill(toneWithAlpha(c,32));Pen edge(c,2.f);
+            g.FillEllipse(&fill,p.x-r,p.y-r,2*r,2*r);
+            g.DrawEllipse(&edge,p.x-r,p.y-r,2*r,2*r);
+        };
+        const auto ray=[&](Vec2 a,Vec2 b,float width,const Color& c) {
+            Pen spill(toneWithAlpha(c,55),width);spill.SetStartCap(LineCapRound);spill.SetEndCap(LineCapRound);
+            Pen core(c,std::max(1.5f,width*.25f));
+            g.DrawLine(&spill,a.x,a.y,b.x,b.y);g.DrawLine(&core,a.x,a.y,b.x,b.y);
+        };
+        const auto dragon=[&](const DragonActor& d) {
+            if(!d.alive) return;
+            const Color color(speciesDef(d.species).color|0xFF000000);
+            if(d.breath) {
+                const auto& b=*d.breath;
+                const Vec2 origin=b.origin;
+                ray(origin,origin+b.aim*b.range,std::clamp(b.radius*.35f,8.f,38.f),color);
+            }
+            if(d.reforge) ring(d.pos,52.f,Color(145,255,145,74));
+            if(d.emberSweep) ray(d.pos,d.pos+Vec2{d.emberSweep->left?-103.f:103.f,32.f},11.f,color);
+        };
+        dragon(world.dragon());
+        for(const auto& member:world.party()) dragon(member.actor);
+        for(const auto& z:world.dots()) ring(z.pos,std::clamp(z.radius*.58f,14.f,86.f),
+                                              z.bloodseal?Color(180,231,67,60):Color(128,114,194,179));
+        for(const auto& z:world.skyRifts()) {
+            ring(z.center,std::clamp(z.radius*.65f,20.f,67.f),Color(190,242,71,63));
+            ray(z.center-Vec2{0.f,108.f},z.center,17.f,Color(239,253,106,91));
+        }
+        for(const auto& z:world.zones()) {
+            const Color tell(171,240,119,78);
+            if(z.shape==ZoneShape::Circle) ring(z.a,std::clamp(z.radius,16.f,102.f),tell);
+            else ray(z.a,z.b,std::clamp(z.radius*.4f,8.f,36.f),tell);
+        }
+        for(const auto& f:world.fx()) {
+            if(f.t<0.f || f.t>std::min(.32f,f.duration)) continue;
+            const Color ink((f.color&0xFFFFFF)|0xAC000000);
+            if(f.type==FxType::RiftboltLink || f.type==FxType::Dash || f.type==FxType::LineBlast)
+                ray(f.a,f.b,11.f,ink);
+            else if(f.type==FxType::Hit || f.type==FxType::Ring)
+                ring(f.a,std::clamp(f.radius*.40f+40.f*f.t,10.f,52.f),ink);
+        }
+        for(const auto& p:world.projectiles()) {
+            if(!p.alive) continue;
+            const Color color(p.casterSpecies?speciesDef(*p.casterSpecies).color|0xFF000000:0xFFD3C9A2);
+            SolidBrush mark(color);g.FillEllipse(&mark,p.pos.x-5.f,p.pos.y-5.f,10.f,10.f);
+        }
     }
     static Gdiplus::Color toneWithAlpha(Gdiplus::Color c,BYTE alpha) {
         return {alpha,c.GetR(),c.GetG(),c.GetB()};
