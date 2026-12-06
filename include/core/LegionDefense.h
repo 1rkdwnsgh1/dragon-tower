@@ -103,9 +103,13 @@ public:
                        source==(focusSector()+2)%4?-2:0;
         return std::max(2,static_cast<int>(std::round((counts[wave_]+bias)*force)));
     }
-    static float bearing(int source,int order) {
-        constexpr float openings[]={.20f,.71f,.43f,.82f,.32f,.59f,.13f};
-        return (source+openings[order%7])*pi*.5f;
+    static constexpr float entryX=radius-9.f;
+    static float entrySpread(int order) {
+        constexpr float offsets[]={0.f,-17.f,13.f,-8.f,20.f,-21.f,8.f};
+        return offsets[order%7];
+    }
+    static Vec2 route(int source,int order,float outward) {
+        return World::defenseRoad(center,source,outward,entrySpread(order));
     }
     float nextIn(int sector) const {return std::max(0.f,sectors_[sector].nextSpawn-age_);}
     int liveDefenders() const {
@@ -137,7 +141,7 @@ public:
         for(auto& e:world_.enemiesMutable()) {
             if(!e.alive || e.defenseHunter || distance(e.pos,center)>gate) continue;
             e.alive=false;
-            const int entry=World::defenseHalf(e.pos,center)/2;
+            const int entry=e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,center)/2;
             ++sectors_[entry].leaked;
             const int loss=leakCost(e);
             integrity_=std::max(0,integrity_-loss);
@@ -164,7 +168,7 @@ public:
         if(age_>=timeLimit) {
             int penalty=0;
             for(const auto& e:world_.enemies()) if(e.alive && !e.defenseHunter) {
-                penalty+=leakCost(e);++sectors_[World::defenseHalf(e.pos,center)/2].leaked;
+                penalty+=leakCost(e);++sectors_[e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,center)/2].leaked;
             }
             for(int i=0;i<sectors;++i) {
                 auto& s=sectors_[i];
@@ -227,9 +231,10 @@ private:
             auto& members=sectors_[sector].members;
             const size_t n=members.size();
             const bool hold=posts_[sector]==Post::Hold;
-            const float offset=(n==0?0.f:static_cast<float>((n+1)/2)*(n%2==1?1.f:-1.f))*.16f;
-            const float radial=std::max(hold?120.f:153.f,(hold?179.f:309.f)-33.f*static_cast<float>(n));
-            const Vec2 pos=point((sector+.5f)*pi*.5f+std::clamp(offset,-.58f,.58f),radial);
+            const float offset=(n==0?0.f:static_cast<float>((n+1)/2)*(n%2==1?1.f:-1.f))*38.f;
+            const float outward=std::max(hold?118.f:185.f,(hold?164.f:322.f)-34.f*static_cast<float>(n));
+            auto pos=route(sector,0,outward);
+            pos.y+=std::clamp(offset,-58.f,58.f);
             DragonActor* actor=nullptr;
             if(active_.empty()) {
                 world_.setupDragon(rec.species,rec.level,hp_[i],pos);
@@ -266,7 +271,9 @@ private:
         int maxLevel=1;
         for(const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
         const int lev=std::clamp(maxLevel/2+wave_-2,1,26);
-        Enemy& e=world_.spawnEnemy(kind,lev,point(bearing(source,order),radius-9.f),false);
+        Enemy& e=world_.spawnEnemy(kind,lev,route(source,order,entryX),false);
+        e.defenseLane=source;e.defenseLaneOffset=entrySpread(order);
+        e.facing=e.pos.x<center.x?1.f:-1.f;
         e.hp=e.maxHp*=boss?1.12f:heavy?.90f:.66f;
         e.atk*=boss?.68f:.57f;
         if(fast) {e.defenseRush=true;e.speed=std::max(97.f,e.speed*1.12f);}

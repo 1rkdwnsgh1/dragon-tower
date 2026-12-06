@@ -369,9 +369,9 @@ int World::defenseHalf(Vec2 pos,Vec2 center) {
 }
 
 Vec2 World::limitDefenseMap(Vec2 pos,float margin) const {
-    const Vec2 d=pos-defenseCenter_;
     const float r=defenseRadius_-margin;
-    return d.length()>r?defenseCenter_+d.normalized()*r:pos;
+    return defenseCenter_+Vec2{std::clamp(pos.x-defenseCenter_.x,-r,r),
+                               std::clamp(pos.y-defenseCenter_.y,-r,r)};
 }
 
 Enemy* World::nearestEnemy(Vec2 from, float maxDist) {
@@ -3138,6 +3138,8 @@ bool World::updateEnemy(Enemy& e, float dt) {
             const Vec2 origin = e.pos;
             const int count = ed.summonCount;
             const int summonLevel = ed.summonLevel;
+            const int lane=e.defenseLane;
+            const float laneOffset=e.defenseLaneOffset;
             // 아래 spawnEnemy 는 enemies_ 를 재할당할 수 있다. 루프가 끝나면 바로 return
             // 하므로 범위 for 의 반복자는 다시 쓰이지 않고, 좌표·횟수도 위에서 복사해 두었다.
             // 이 셋이 동시에 성립해야 안전하다.
@@ -3145,11 +3147,14 @@ bool World::updateEnemy(Enemy& e, float dt) {
                 float dy = -80.f + 160.f * (count == 1 ? 0.5f : static_cast<float>(i) / (count - 1));
                 // cppcheck-suppress invalidContainerLoop
                 if(defenseCombat_ && defenseSpawnSlots_<=0) {
-                    pendingSplits_.push_back({add,summonLevel,origin,count-i,0,EnemyKind{}});
+                    pendingSplits_.push_back({add,summonLevel,origin,count-i,0,EnemyKind{},lane,laneOffset});
                     break;
                 }
                 if(defenseCombat_) --defenseSpawnSlots_;
-                spawnEnemy(add, summonLevel, bounds_.clampPoint(origin + Vec2{-120.f, dy}, 40.f));
+                // Place summoned adds behind their parent on either approach, then rejoin the road.
+                const float back=lane==0 || lane==3?120.f:-120.f;
+                auto& child=spawnEnemy(add,summonLevel,bounds_.clampPoint(origin+Vec2{back,dy},40.f));
+                child.defenseLane=lane;child.defenseLaneOffset=laneOffset;
             }
             return true;  // 벡터가 재할당되었을 수 있으므로 이번 프레임은 여기서 멈춘다
         }
@@ -3178,15 +3183,25 @@ bool World::updateEnemy(Enemy& e, float dt) {
             return false;
         }
         const bool boss=ed.role==EnemyRole::Boss;
-        const bool passed=distance(e.pos,defenseCenter_)+e.radius<distance(dragon_.pos,defenseCenter_);
-        if(dragon_.alive && (boss || (!e.defenseRush && !passed)) && dist<=attackRange && e.attackCd<=0.f) {
+        const int lane=e.defenseLane;
+        const float side=(lane==0 || lane==3)?1.f:-1.f;
+        const bool passed=lane>=0?(e.pos.x-dragon_.pos.x)*side < -e.radius:
+                            distance(e.pos,defenseCenter_)+e.radius<distance(dragon_.pos,defenseCenter_);
+        const bool sameFront=lane<0 || std::fabs(to.y)<92.f;
+        if(dragon_.alive && (boss || (!e.defenseRush && !passed && sameFront)) && dist<=attackRange && e.attackCd<=0.f) {
             enemyAttack(e);
             return false;
         }
         const float gateDist=distance(e.pos,defenseCenter_);
         const float guardRange=boss?170.f:std::max(105.f,attackRange*1.12f);
-        const bool engaged=dragon_.alive && !passed && !e.defenseRush && dist<guardRange && gateDist>125.f;
-        const Vec2 advance=(engaged?dragon_.pos:defenseCenter_)-e.pos;
+        const bool engaged=dragon_.alive && !passed && sameFront && !e.defenseRush && dist<guardRange && gateDist>125.f;
+        Vec2 next=defenseCenter_;
+        if(lane>=0) {
+            const float outward=side*(e.pos.x-defenseCenter_.x);
+            // Follow the curve with look-ahead, so knockback can displace an enemy without snapping it back.
+            next=defenseRoad(defenseCenter_,lane,std::max(7.f,outward-46.f),e.defenseLaneOffset);
+        }
+        const Vec2 advance=(engaged?dragon_.pos:next)-e.pos;
         const float inner=gateDist<158.f?.68f:1.f;
         if(!engaged || dist>keepDist) e.pos=limitDefenseMap(e.pos+advance.normalized()*(e.speed*moveTime*inner));
         if(std::fabs(advance.x)>2.f) e.facing=advance.x>0.f?1.f:-1.f;
@@ -3266,7 +3281,7 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
             if (e.splitNext < 0.f) e.splitNext = e.maxHp * (1.f - edef.splitEvery);
             int guard = 0;
             while (e.hp <= e.splitNext && e.splitNext > 0.f && guard++ < 8) {
-                pendingSplits_.push_back({child, std::max(1, e.level - edef.splitLevelDrop), e.pos, edef.splitCount, e.id, e.kind});
+                pendingSplits_.push_back({child, std::max(1, e.level - edef.splitLevelDrop), e.pos, edef.splitCount, e.id, e.kind, e.defenseLane, e.defenseLaneOffset});
                 e.squashLeft = cfg::kSplitSquashTime;
                 e.splitNext -= e.maxHp * edef.splitEvery;
                 addText("분열!", e.pos - Vec2{0.f, e.radius + 40.f}, 0xFF8CFF8C, 20.f, 1.0f);
@@ -4098,6 +4113,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                 Enemy& child = spawnEnemy(sp.kind, sp.level, sp.at, false);
                 child.parentId = sp.parentId;
                 child.parentKind = sp.parentKind;
+                child.defenseLane=sp.defenseLane;child.defenseLaneOffset=sp.defenseLaneOffset;
                 child.hopFrom = sp.at;
                 child.hopTo = at;
                 child.hopTime = child.hopLeft = cfg::kSplitHopTime;

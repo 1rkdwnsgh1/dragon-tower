@@ -382,7 +382,7 @@ private:
         const auto map=g.Save();
         g.TranslateTransform(mx,my);g.ScaleTransform(side/worldSize,side/worldSize);
         g.SetClip(Gdiplus::RectF(0,0,worldSize,worldSize),CombineModeIntersect);
-        constexpr float c=worldSize*.5f,r=LegionDefense::radius;
+        constexpr float c=worldSize*.5f;
         updateTerrain();
         if(terrain_) g.DrawImage(terrain_.get(),Gdiplus::RectF(0,0,worldSize,worldSize));
         else fill({0,0,worldSize,worldSize},Color(255,48,54,50));
@@ -401,7 +401,18 @@ private:
         SolidBrush north(Color(190,188,164,116));g.FillPolygon(&north,compass,8);
         Pen hair(Color(186,29,36,32),1.2f);g.DrawLines(&hair,compass,8);
         label(L"N",63,7,17,light,true);
-        // Show the exact entry bearing from the spawn plan, not a second visual-only timetable.
+        // Trace the same four approach roads enemy AI follows, not straight spawn-to-center spokes.
+        for(int i=0;i<4;++i) {
+            PointF road[32];
+            for(int j=0;j<32;++j) {
+                const auto p=LegionDefense::route(i,0,LegionDefense::entryX-j*(LegionDefense::entryX-49.f)/31.f);
+                road[j]={p.x,p.y};
+            }
+            Pen cut(Color(87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
+            Pen track(Color(67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
+            g.DrawLines(&cut,road,32);g.DrawLines(&track,road,32);
+        }
+        // Both arrival arrows and forecast route use their scheduled road and spread.
         using Arrival=LegionDefense::Arrival;
         const Color hunterInk(255,254,205,94);
         for(int i=0;i<4;++i) {
@@ -409,17 +420,17 @@ private:
             if((!deploy && !fighting) || order>=(deploy?run_.planned(i):regions[i].quota)) continue;
             const float until=deploy?0.f:run_.nextIn(i);
             if(!deploy && until>1.05f) continue;
-            const float heading=LegionDefense::bearing(i,order);
+            const float x=LegionDefense::entryX-4.f;
             const auto kind=run_.arrival(i,order);
             const bool focus=run_.wave()>1 && i==run_.focusSector();
             const Color ink=kind==Arrival::Hunter?hunterInk:kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
             const float power=deploy?(focus?.9f:.62f):.59f+(1.f-until/1.05f)*.46f;
             const int n=focus || kind==Arrival::Boss?3:2;
             for(int k=0;k<n;++k) {
-                const float base=r-7.f-22.f*k;
-                const auto tip=LegionDefense::point(heading,base-16.f);
-                const auto a=LegionDefense::point(heading-.024f,base);
-                const auto b=LegionDefense::point(heading+.024f,base);
+                const float base=x-22.f*k;
+                const auto tip=LegionDefense::route(i,order,base-16.f);
+                const auto tail=LegionDefense::route(i,order,base);
+                const Vec2 a=tail+Vec2{0.f,-9.f},b=tail+Vec2{0.f,9.f};
                 PointF chevron[]={{a.x,a.y},{tip.x,tip.y},{b.x,b.y}};
                 if(incoming_) {
                     // Engraved road signs point at the actual planned spawn-to-bastion bearing.
@@ -444,11 +455,15 @@ private:
                     g.DrawLines(&arrival,chevron,3);
                 }
             }
-            const auto a=LegionDefense::point(heading,r-n*22.f-5.f);
-            const auto b=LegionDefense::point(heading,deploy?106.f:r-116.f);
-            Pen route(toneWithAlpha(ink,static_cast<BYTE>(power*96.f)),1.6f);
+            PointF path[24];
+            const float start=x-n*22.f-6.f,end=deploy?61.f:x-132.f;
+            for(int j=0;j<24;++j) {
+                const auto p=LegionDefense::route(i,order,start+(end-start)*j/23.f);
+                path[j]={p.x,p.y};
+            }
+            Pen route(toneWithAlpha(ink,static_cast<BYTE>(power*135.f)),1.8f);
             route.SetDashStyle(DashStyleDash);
-            g.DrawLine(&route,a.x,a.y,b.x,b.y);
+            g.DrawLines(&route,path,24);
         }
         const auto gate=[&](float gr) {return Gdiplus::RectF(c-gr,c-gr,gr*2,gr*2);};
         if(bastion_) {
@@ -519,7 +534,9 @@ private:
         if(fighting && alarm.kind==Alert::Breach && alarm.elapsed<.80f) {
             const float progress=alarm.elapsed/.80f;
             Pen hit(Color(static_cast<BYTE>((1.f-progress)*230),252,91,65),4.f);
-            g.DrawArc(&hit,gate(68.f+progress*38.f),90.f*alarm.sector+8.f,74.f);
+            const auto entry=LegionDefense::route(alarm.sector,0,28.f);
+            const float angle=std::atan2(entry.y-c,entry.x-c)*180.f/LegionDefense::pi;
+            g.DrawArc(&hit,gate(68.f+progress*38.f),angle-36.f,72.f);
         }
         if(fighting && alarm.kind==Alert::Collapse && alarm.elapsed<2.f) {
             const auto at=LegionDefense::point((alarm.sector+.5f)*LegionDefense::pi*.5f,305.f);

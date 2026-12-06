@@ -6862,7 +6862,7 @@ static void testSteelReforge(Species steel) {
 }
 
 static void testLegionDefense(Species steel) {
-    std::printf("[legion defense shared radial battlefield]\n");
+    std::printf("[legion defense shared battlefield with transverse approaches]\n");
     std::vector<DragonRecord> roster(5);
     for (size_t i=0;i<roster.size();++i) {
         roster[i].id=static_cast<int>(i+1);roster[i].species=steel;roster[i].level=22;
@@ -6919,6 +6919,51 @@ static void testLegionDefense(Species steel) {
     // The same-side rear defender prevents its quadrant from collapsing.
     campaign.actor(campaign.regions()[0].members[0])->alive=false;
     campaign.tick(.016f);CHECK(!campaign.regions()[0].broken);
+
+    // Real spawns keep a horizontal marching line; near the gate the same road curves in.
+    {
+        auto quiet=roster;
+        for(auto& d:quiet) d.level=1;
+        LegionDefense roads;roads.reset(quiet);CHECK(roads.start());
+        for(size_t i:roads.lineup()) {
+            auto* d=roads.actor(i);CHECK(d);
+            if(!d) continue;
+            d->stats.speed=0.f;d->basicCd=999.f;
+            std::fill(d->skillCd.begin(),d->skillCd.end(),999.f);
+        }
+        std::array<int,4> checked{};
+        for(int ticks=0;ticks<450;++ticks) {
+            for(const auto& e:roads.world().enemies()) {
+                if(!e.alive || e.defenseLane<0) continue;
+                const int lane=e.defenseLane;
+                const auto origin=LegionDefense::route(lane,0,LegionDefense::entryX);
+                if(checked[lane]==0 && distance(e.pos,origin)<.1f) {
+                    CHECK((e.pos.x<LegionDefense::center.x)==(lane==1 || lane==2));
+                    CHECK((e.pos.y<LegionDefense::center.y)==(lane==2 || lane==3));
+                    CHECK(e.facing==(lane==1 || lane==2?1.f:-1.f));
+                    const auto mid=LegionDefense::route(lane,0,325.f);
+                    const auto gate=LegionDefense::route(lane,0,28.f);
+                    CHECK(mid.y==origin.y && distance(gate,LegionDefense::center)<LegionDefense::gate);
+                    checked[lane]=1;
+                }
+                if(checked[lane]==1 && std::fabs(e.pos.x-origin.x)>25.f && std::fabs(e.pos.x-origin.x)<65.f) {
+                    CHECK(std::fabs(e.pos.y-origin.y)<12.f);
+                    checked[lane]=2;
+                }
+            }
+            roads.tick(1.f/60.f);
+        }
+        for(int n:checked) CHECK(n==2);
+        LegionDefense turn;turn.reset(quiet);CHECK(turn.start());
+        const auto at=LegionDefense::route(3,0,215.f);
+        auto& unit=turn.world().spawnEnemy(defaultMelee(),1,at,false);
+        unit.defenseLane=3;unit.defenseRush=true;unit.hp=unit.maxHp=1.e6f;
+        const int id=unit.id;
+        for(int frame=0;frame<24;++frame) turn.tick(1.f/60.f);
+        const auto& all=turn.world().enemies();
+        const auto moved=std::find_if(all.begin(),all.end(),[&](const Enemy& e){return e.id==id;});
+        CHECK(moved!=all.end() && moved->pos.x<at.x-5.f && moved->pos.y>at.y+5.f);
+    }
 
     // A hunter begins inside the gate, but targets a dragon only. A nearby second dragon
     // survives the same telegraph, then becomes the target if the first is taken out.
@@ -7007,7 +7052,7 @@ static void testLegionDefense(Species steel) {
                 match.tick(1.f/60.f);
                 peak=std::max(peak,match.world().aliveEnemyCount());
             }
-            std::printf("  radial scenario %d: %s wave %d, integrity %d, peak enemies %d, %d sim seconds\n",
+            std::printf("  approach scenario %d: %s wave %d, integrity %d, peak enemies %d, %d sim seconds\n",
                 scenario,match.phase()==LegionDefense::Phase::Victory?"victory":"defeat",
                 match.wave(),match.integrity(),peak,ticks/60);
             CHECK(ticks<6*60*89 && match.wave()>=3 && peak>=4 && peak<=LegionDefense::maxEnemies);

@@ -95,6 +95,8 @@ struct SoulfireHit {
 struct Enemy {
     bool defenseRush = false;
     bool defenseHunter = false;
+    int defenseLane = -1;
+    float defenseLaneOffset = 0.f;
     int defenseVictim = -2; // -2 none; -1 primary; otherwise stable party index within this wave
     int id = 0;
     EnemyKind kind{};
@@ -721,6 +723,14 @@ public:
     World();
     void setDefenseCombat(bool on) { defenseCombat_=on; }
     static int defenseHalf(Vec2 pos, Vec2 center);
+    // The command board, forecast and simulation share a horizontal approach and a late bend.
+    static Vec2 defenseRoad(Vec2 center,int lane,float outward,float spread=0.f) {
+        const float side=(lane==0 || lane==3)?1.f:-1.f;
+        const float depth=lane<2?1.f:-1.f;
+        const float t=std::clamp((outward-28.f)/252.f,0.f,1.f);
+        const float blend=t*t*(3.f-2.f*t);
+        return center+Vec2{side*outward,depth*(37.f+(181.f+spread)*blend)};
+    }
     void setDefenseArena(Vec2 center,float radius,float gate,const std::array<int,8>& owners) {
         defenseCenter_=center; defenseRadius_=radius; defenseGate_=gate; defenseOwners_=owners;
     }
@@ -880,7 +890,7 @@ private:
     std::vector<PartyMember> party_;
     int swappedAlly_ = -1;
     // 분열은 damageEnemy 안에서 정하고 실제로 낳는 것은 프레임 끝에서 한다(적 목록을 도는 중에 늘리면 안 된다).
-    struct PendingSplit { EnemyKind kind; int level; Vec2 at; int count; int parentId; EnemyKind parentKind; };
+    struct PendingSplit { EnemyKind kind; int level; Vec2 at; int count; int parentId; EnemyKind parentKind; int defenseLane=-1; float defenseLaneOffset=0.f; };
     std::vector<PendingSplit> pendingSplits_;
     int aliveChildren(int parentId) const;
     void swapAlly(int k);
