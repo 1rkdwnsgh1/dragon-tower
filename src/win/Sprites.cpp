@@ -51,6 +51,26 @@ std::unique_ptr<Gdiplus::Bitmap> loadPng(const std::filesystem::path& p, bool de
     return copy;
 }
 
+// Bake the ink-violet grade when Shadow effects are loaded, not on every draw.
+bool gradeShadowFx(Gdiplus::Bitmap& bmp) {
+    using namespace Gdiplus;
+    Rect rect(0,0,static_cast<INT>(bmp.GetWidth()),static_cast<INT>(bmp.GetHeight()));
+    BitmapData pixels{};
+    if(bmp.LockBits(&rect,ImageLockModeRead|ImageLockModeWrite,PixelFormat32bppARGB,&pixels)!=Ok)
+        return false;
+    // Midtones recede more than highlights, with blue retained for the violet edge.
+    constexpr int factors[]={166,128,149}; // B, G, R
+    for(int y=0;y<rect.Height;++y) {
+        auto* row=static_cast<BYTE*>(pixels.Scan0)+static_cast<ptrdiff_t>(y)*pixels.Stride;
+        for(int x=0;x<rect.Width;++x) {
+            auto* px=row+x*4;
+            if(!px[3]) continue;
+            for(int c=0;c<3;++c) px[c]=static_cast<BYTE>((px[c]*(factors[c]+px[c]/5)+127)/255);
+        }
+    }
+    return bmp.UnlockBits(&pixels)==Ok;
+}
+
 struct FxPass {
     Sheet sheet;
     int frame, x, y;
@@ -387,8 +407,11 @@ void Sprites::loadBreathSheets(const std::filesystem::path& dir, const SpeciesDe
         const auto folder = dir / skill.layeredBreath;
         const bool umbral = skill.usesUmbralBreath();
         const auto read = [&](const char* name, unsigned columns, unsigned rows) -> std::unique_ptr<Gdiplus::Bitmap> {
-            auto bmp = loadPng(folder / name, detachFiles_ || !umbral);
+            const bool shadow=def.key=="shadow";
+            auto bmp = loadPng(folder / name, detachFiles_ || !umbral || shadow);
             if (bmp && bmp->GetWidth() == columns * 1024 && bmp->GetHeight() == rows * 512) {
+                if(shadow && !gradeShadowFx(*bmp))
+                    warnings_.push_back(label + "/" + name + ": could not apply Shadow ink grade");
                 if (umbral || maskBreathAtlas(*bmp, [](int, int x) {
                         // Soften the far end, leaving only faint residual light beyond the core.
                         constexpr float oldTip = bonestorm::anchorX +
@@ -484,7 +507,8 @@ const BreathSheets* Sprites::breathSheets(const std::string& speciesKey, const s
 
 bool Sprites::loadSheetFile(const std::filesystem::path& file, const AnimDef& anim, const std::string& key,
                             const std::string& label) {
-    auto bmp = loadPng(file, detachFiles_);
+    const bool shadowFx=key.rfind("shadow/fx_",0)==0;
+    auto bmp = loadPng(file, detachFiles_ || shadowFx);
     if (!bmp) {
         std::error_code ec;
         if (detachFiles_ && std::filesystem::exists(file, ec))
@@ -505,6 +529,8 @@ bool Sprites::loadSheetFile(const std::filesystem::path& file, const AnimDef& an
                             "로 나누어떨어지지 않습니다");
         return false;
     }
+    if(shadowFx && !gradeShadowFx(*bmp))
+        warnings_.push_back(label + ": could not apply Shadow ink grade");
     SheetData s;
     s.frames = w / frameW;
     s.frameW = frameW;
