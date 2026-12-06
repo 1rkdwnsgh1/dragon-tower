@@ -338,6 +338,30 @@ void PreviewWindow::reset() {
         return;
     }
 
+    // Replay one real passive dodge. Choose a deterministic replay seed, never force invulnerability or change stats.
+    if(def.key=="shadow" && sk->kind==SkillKind::PassiveStat) {
+        const auto attacker=[&](World& w) {
+            // Hold the pose for a controlled contact; do not modify dodge probability.
+            w.dragon().moveScale=0.f;
+            auto& enemy=w.spawnEnemy(cleaveTargetKind_,1,origin+Vec2{direction*46.f,0.f},false);
+            enemy.speed=0.f;enemy.attackCd=.10f;enemy.facing=-direction;
+        };
+        for(unsigned seed=1;seed<=128;++seed) {
+            World probe;
+            probe.seed(seed);
+            probe.setBounds({0.f,0.f,kWorldWidth,kWorldHeight});
+            probe.setSizeScale(captureScale_);
+            probe.setupDragon(species_,previewLevel,0.f,origin);
+            probe.dragon().basicCd=10000.f;
+            attacker(probe);
+            for(int i=0;i<170 && probe.statDodges==0;++i) probe.updateCombat(kStep,CombatMode::SkillManual,{});
+            if(probe.statDodges>0) {world_.seed(seed);break;}
+        }
+        attacker(world_);
+        stepFps_=24.f;duration_=1.6f;
+        return;
+    }
+
     const float distance = std::clamp((sk->coreOverheat ? sk->radius : sk->range) * 0.7f, 0.f, 280.f);
     const float aim = captureAim_ * kPi / 180.f;
     target_ = origin + Vec2{direction * std::cos(aim), -std::sin(aim)} * distance;
@@ -539,9 +563,9 @@ void PreviewWindow::reset() {
         }
         if (sk->furnaceBurst || sk->carpetBombardment) target_.y = kFloorY - enemyDef(cleaveTargetKind_).radius - distance * std::sin(aim);
         const EnemyKind kind = (sk->spectralCleave || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment) ? cleaveTargetKind_ : defaultMelee();
-        Enemy& target = world_.spawnEnemy(kind, 1, target_, def.key!="shadow" && !sk->spectralCleave && !sk->coreOverheat && !sk->carpetBombardment);
+        Enemy& target = world_.spawnEnemy(def.key=="shadow"?cleaveTargetKind_:kind, 1, target_, def.key!="shadow" && !sk->spectralCleave && !sk->coreOverheat && !sk->carpetBombardment);
         if (sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment) target.facing = -direction;
-        else target.radius = 8.f;
+        else if(def.key!="shadow") target.radius = 8.f;
         target.hp = target.maxHp = 1e20f;
         target.stun = 10000.f;
         if (sk->coreOverheat && def.moltenDeposit && captureGateCluster_) {
@@ -738,7 +762,9 @@ void PreviewWindow::seek(float time) {
                 world_.updateFx(dt);
             } else {
                 world_.updateFx(dt);
-                world_.updateCombat(dt, CombatMode::Direct, {});
+                const bool shadowPassive=skill() && skill()->kind==SkillKind::PassiveStat &&
+                    speciesDef(species_).key=="shadow";
+                world_.updateCombat(dt,shadowPassive?CombatMode::SkillManual:CombatMode::Direct,{});
             }
         }
     }
@@ -931,7 +957,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const auto started = Clock::now();
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
-            steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->motion=="smoke_trap" || sk->motion=="three_umbrae" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
+            steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->motion=="smoke_trap" || sk->motion=="three_umbrae" || speciesDef(species_).key=="shadow" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
                 sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
             sk && sk->demonAbyssLedger,{shearCapture?pixels.data():nullptr,width,height});
@@ -1025,6 +1051,8 @@ int PreviewWindow::capture(const fs::path& initial, const fs::path& jobs) {
             CheckDlgButton(hwnd_, Flip, direction == 'L' ? BST_CHECKED : BST_UNCHECKED);
             reset();
             seek(time);
+            if(skill() && skill()->kind==SkillKind::PassiveStat && speciesDef(species_).key=="shadow" &&
+                time_>=1.53f && world_.statDodges<1) return 4;
             // Seed chosen mark counts only for the opt-in visual review capture.
             if (skill() && skill()->demonAbyssLedger && captureGateCluster_) {
                 auto& ledger = world_.dragon().abyssLedger;
@@ -1095,7 +1123,7 @@ void PreviewWindow::paint() {
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->motion=="smoke_trap" || sk->motion=="three_umbrae" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->motion=="smoke_trap" || sk->motion=="three_umbrae" || speciesDef(species_).key=="shadow" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
                                                false, sk && sk->demonAbyssLedger);
             }
         }

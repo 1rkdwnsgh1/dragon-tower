@@ -3465,6 +3465,9 @@ int World::hitDragons(const std::function<bool(Vec2, float)>& inside, float dama
             statDodges++;
             addText("회피!", d.pos - Vec2{0.f, 56.f}, kColorDodge, 20.f, 0.8f);
             addFx(FxType::Dodge, d.pos, d.pos, 50.f, 0.35f, kColorDodge);
+            if(speciesDef(d.species).key=="shadow") {
+                fx_.back().key="wisp_haste";fx_.back().casterSpecies=d.species;
+            }
             return;
         }
         damageDragon(damage);
@@ -3510,6 +3513,9 @@ void World::resolveZone(const AttackZone& z, CombatMode mode) {
             const bool dodged=d.invuln>0.f || (mode!=CombatMode::Direct && rng_.chance(dragonDodgeChance()));
             if(dodged) {
                 ++statDodges;addFx(FxType::Dodge,d.pos,d.pos,43.f,.25f,0xFFFFD79B);
+            if(speciesDef(d.species).key=="shadow") {
+                fx_.back().key="wisp_haste";fx_.back().casterSpecies=d.species;
+            }
             } else {
                 addFx(FxType::Ring,z.a,z.a,59.f,.26f,0xFFFFAE59);
                 damageDragon(z.damage);

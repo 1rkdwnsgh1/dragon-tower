@@ -58,14 +58,19 @@ bool gradeShadowFx(Gdiplus::Bitmap& bmp) {
     BitmapData pixels{};
     if(bmp.LockBits(&rect,ImageLockModeRead|ImageLockModeWrite,PixelFormat32bppARGB,&pixels)!=Ok)
         return false;
-    // Midtones recede more than highlights, with blue retained for the violet edge.
-    constexpr int factors[]={166,128,149}; // B, G, R
+    // Preserve the painted translucency: neutral soot receives violet light only in exposed folds.
     for(int y=0;y<rect.Height;++y) {
         auto* row=static_cast<BYTE*>(pixels.Scan0)+static_cast<ptrdiff_t>(y)*pixels.Stride;
         for(int x=0;x<rect.Width;++x) {
             auto* px=row+x*4;
             if(!px[3]) continue;
-            for(int c=0;c<3;++c) px[c]=static_cast<BYTE>((px[c]*(factors[c]+px[c]/5)+127)/255);
+            const int v=(54*px[2]+183*px[1]+19*px[0]+128)/256;
+            const float t=std::clamp((v-80.f)/119.f,0.f,1.f);
+            const float light=t*t*(3.f-2.f*t);
+            const float soot=8.f+35.f*(v/255.f);
+            px[2]=static_cast<BYTE>(soot+114.f*light);
+            px[1]=static_cast<BYTE>(soot+31.f*light);
+            px[0]=static_cast<BYTE>(soot+173.f*light);
         }
     }
     return bmp.UnlockBits(&pixels)==Ok;
