@@ -1191,7 +1191,9 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
         const float ramp=std::clamp(f.age/.26f,0.f,1.f);
         const float tail=std::clamp((f.age-f.duration)/steelReforge::cooling,0.f,1.f);
         if (!front && f.age < f.duration) {
-            const float sy=f.radius*steelReforge::depthRatio/29.f;
+            // The side-view decal is foreshortened independently of the world-space heal test.
+            constexpr float groundProjection=.046f;
+            const float sy=f.radius*groundProjection/29.f;
             drawWingAtlas(g,sprites,reforgeArt::ring,0,x,y,f.radius/146.f,sy,false,
                 ramp*(.64f+.36f*heat)*std::clamp((f.duration-f.age)/.16f,0.f,1.f));
         }
