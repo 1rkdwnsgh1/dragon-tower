@@ -1367,6 +1367,9 @@ UiPiece Sprites::ui(const std::string& skinKey, const std::string& name) const {
     return UiPiece{};
 }
 
+std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionSpeciesPaintings() const {
+    return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_species_paintings.png");
+}
 std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionMapPainting() const {
     return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_frontier_map.png");
 }

@@ -127,6 +127,7 @@ public:
 
     std::unique_ptr<Gdiplus::Bitmap> loadLegionTerrain() const;
     std::unique_ptr<Gdiplus::Bitmap> loadLegionMapPainting() const;
+    std::unique_ptr<Gdiplus::Bitmap> loadLegionSpeciesPaintings() const;
     std::unique_ptr<Gdiplus::Bitmap> loadLegionFieldPanel() const;
     std::unique_ptr<Gdiplus::Bitmap> loadLegionHud(std::string_view key) const;
     int loadedCount() const { return static_cast<int>(images_.size()); }

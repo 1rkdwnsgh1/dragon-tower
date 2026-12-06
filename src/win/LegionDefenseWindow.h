@@ -157,7 +157,7 @@ private:
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
     std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,mapSample_,fieldPanel_;
-    std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_;
+    std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_;
     std::unique_ptr<Gdiplus::FontFamily> fontFamily_;
     std::array<std::unique_ptr<Gdiplus::Font>,64> fonts_{};
     std::array<int,4> terrainKeys_{};
@@ -192,7 +192,7 @@ private:
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
-                self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();
+                self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -266,6 +266,7 @@ private:
         if(!artLoaded_ && sprites_) {
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
+            speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
             bastion_=sprites_->loadLegionHud("bastion");
             incoming_=sprites_->loadLegionHud("incoming");
             crest_=sprites_->loadLegionHud("crest");
@@ -296,10 +297,21 @@ private:
         if(n<32 || atlas_->GetWidth()!=static_cast<UINT>(n*5)) return;
         auto dest=std::make_unique<Bitmap>(n,n,PixelFormat32bppPARGB);
         Rect sourceRect(0,0,n*5,n),targetRect(0,0,n,n);
-        BitmapData src{},dst{},art{};
+        BitmapData src{},dst{},art{},biomes{};
         if(atlas_->LockBits(&sourceRect,ImageLockModeRead,PixelFormat32bppARGB,&src)!=Ok) return;
         if(dest->LockBits(&targetRect,ImageLockModeWrite,PixelFormat32bppPARGB,&dst)!=Ok) {atlas_->UnlockBits(&src);return;}
         const bool painted=mapSample_ && mapSample_->LockBits(&targetRect,ImageLockModeRead,PixelFormat32bppARGB,&art)==Ok;
+        const int biomeW=speciesPaintings_?static_cast<int>(speciesPaintings_->GetWidth()/4):0;
+        const int biomeH=speciesPaintings_?static_cast<int>(speciesPaintings_->GetHeight()):0;
+        const Rect fullAtlas(0,0,4*biomeW,biomeH);
+        const bool speciesArt=biomeW>1 && biomeH>1 &&
+            speciesPaintings_->GetWidth()==static_cast<UINT>(4*biomeW) &&
+            speciesPaintings_->LockBits(&fullAtlas,ImageLockModeRead,PixelFormat32bppARGB,&biomes)==Ok;
+        // Hand-marked centerline of the road inside each original concept, from the outside to the gate.
+        constexpr float paintedRoad[4][5]={
+            {.24f,.47f,.51f,.54f,.75f}, {.31f,.55f,.55f,.50f,.72f},
+            {.24f,.42f,.52f,.52f,.70f}, {.50f,.57f,.55f,.47f,.41f}
+        };
         constexpr float tint[5][3]={{0,0,0},{-16,0,30},{-9,-20,28},{8,16,-11},{25,3,-13}};
         constexpr float banners[4][3]={{64,154,243},{105,136,226},{171,195,105},{218,160,149}};
         for(int y=0;y<n;++y) {
@@ -323,7 +335,8 @@ private:
                 const float feather=.205f+.025f*std::sin(13.f*dx+9.f*dy);
                 float t=std::clamp((quadrant-edge+feather)/(2*feather),0.f,1.f);
                 t=t*t*(3-2*t);
-                const int a=keys[(edge+7)%4],b=keys[(edge+8)%4];
+                const int sectorA=(edge+7)%4,sectorB=(edge+8)%4;
+                const int a=keys[sectorA],b=keys[sectorB];
                 float neutral=1.f-std::clamp((r-.14f)*5.5f,0.f,1.f);
                 neutral=neutral*neutral*(3.f-2.f*neutral);
                 const float q=angle/(LegionDefense::pi*.25f);
@@ -331,17 +344,60 @@ private:
                 const float local=q-std::floor(q);
                 const float claim=own>=0 && own!=half/2?
                     .14f*std::clamp(std::min(local,1.f-local)*8.f,0.f,1.f)*(1-neutral):0.f;
+                // Remap art around the actual road. The same authored landmark set follows a slot swap.
+                struct Sample {
+                    const BYTE* row0=nullptr;const BYTE* row1=nullptr;
+                    int x0=0,x1=0;float tx=0.f,ty=0.f;
+                    float channel(int ch,float fallback) const {
+                        if(!row0) return fallback;
+                        const float top=row0[4*x0+ch]*(1-tx)+row0[4*x1+ch]*tx;
+                        const float bottom=row1[4*x0+ch]*(1-tx)+row1[4*x1+ch]*tx;
+                        return top*(1-ty)+bottom*ty;
+                    }
+                };
+                const auto sample=[&](int sector,int key) -> Sample {
+                    if(!speciesArt || key==0) return {};
+                    constexpr float halfSize=LegionDefense::size*.5f;
+                    const bool upper=sector>=2;
+                    // Reflect a little texture across the feathered seam instead of stretching the edge pixel.
+                    const float outward=std::abs(dx)*halfSize;
+                    const float u=1.f-outward/halfSize;
+                    const float road=std::clamp(
+                        LegionDefense::route(sector,0,outward).y/halfSize-(upper?0.f:1.f),.16f,.84f);
+                    const float localY=1.f+dy-(upper?0.f:1.f);
+                    const float yLocal=localY>1.f?2.f-localY:std::abs(localY);
+                    const float marker=u*4.f;
+                    const int i=std::min(3,static_cast<int>(marker));
+                    const float w=marker-i;
+                    const float vRoad=paintedRoad[key-1][i]*(1-w)+paintedRoad[key-1][i+1]*w;
+                    const float v=yLocal<road?yLocal/road*vRoad:
+                        vRoad+(yLocal-road)/(1.f-road)*(1.f-vRoad);
+                    const float px=u*(biomeW-1),py=std::clamp(v,0.f,1.f)*(biomeH-1);
+                    const int nx=static_cast<int>(px),ny=static_cast<int>(py);
+                    const int tile=(key-1)*biomeW;
+                    const auto* rows=static_cast<const BYTE*>(biomes.Scan0);
+                    return {rows+ny*biomes.Stride,rows+std::min(ny+1,biomeH-1)*biomes.Stride,
+                        tile+nx,tile+std::min(nx+1,biomeW-1),px-nx,py-ny};
+                };
+                const auto lookA=sample(sectorA,a),lookB=sample(sectorB,b);
                 for(int ch=0;ch<3;++ch) {
                     const auto v=[&](int k) {return static_cast<float>(in[(x+k*n)*4+ch]);};
                     const float old=(v(a)*(1-t)+v(b)*t)*(1-neutral)+neutral*v(0);
                     const float tone=(tint[a][ch]*(1-t)+tint[b][ch]*t)*(1-neutral);
                     float artValue=matte?(.70f*matte[x*4+ch]+.30f*old+tone):old;
+                    if(lookA.row0 || lookB.row0) {
+                        const float paintedValue=lookA.channel(ch,artValue)*(1-t)+lookB.channel(ch,artValue)*t;
+                        const float seam=1.f-std::clamp(std::min(std::abs(dx),std::abs(dy))*18.f,0.f,1.f);
+                        const float paintedWeight=(.94f-.27f*seam)*(1-neutral);
+                        artValue=artValue*(1-paintedWeight)+(paintedValue*1.06f+2.f)*paintedWeight;
+                    }
                     artValue=artValue*(1.f-claim)+(own>=0?banners[own][ch]*claim:0.f);
                     out[x*4+ch]=static_cast<BYTE>(std::clamp(artValue,0.f,255.f)*alpha);
                 }
                 out[x*4+3]=static_cast<BYTE>(255.f*alpha);
             }
         }
+        if(speciesArt) speciesPaintings_->UnlockBits(&biomes);
         if(painted) mapSample_->UnlockBits(&art);
         dest->UnlockBits(&dst);atlas_->UnlockBits(&src);
         terrain_=std::move(dest);
@@ -408,8 +464,9 @@ private:
                 const auto p=LegionDefense::route(i,0,LegionDefense::entryX-j*(LegionDefense::entryX-49.f)/31.f);
                 road[j]={p.x,p.y};
             }
-            Pen cut(Color(87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
-            Pen track(Color(67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
+            const bool paintedRoad=speciesPaintings_ && terrainKeys_[i]!=0;
+            Pen cut(Color(paintedRoad?46:87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
+            Pen track(Color(paintedRoad?35:67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
             g.DrawLines(&cut,road,32);g.DrawLines(&track,road,32);
         }
         // Both arrival arrows and forecast route use their scheduled road and spread.
