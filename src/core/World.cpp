@@ -890,8 +890,9 @@ void World::advanceSteelBasicFlight(Projectile& shot, float dt) {
                 const Vec2 at = shot.pos + flight.aim * contact;
                 damageEnemy(*target, shot.damage);
                 addFx(FxType::Hit, at, at + flight.aim, 80.f * flight.scale, kSteelBasicHitDuration,
-                      speciesDef(dragon_.species).color);
+                      speciesDef(shot.casterSpecies.value_or(dragon_.species)).color);
                 fx_.back().key = "basic_hit";
+                fx_.back().casterSpecies=shot.casterSpecies;
                 fx_.back().t = -dt;  // 같은 틱의 updateFx 후 F01로 시작한다.
                 shot.alive = false;
                 return;
@@ -2712,13 +2713,25 @@ void World::dragonAi(float dt, bool castSkills, const PlayerInput& in, bool allo
         return;
     }
     float desired = desiredRange();
+    const bool emergency=onDefenseMap() && distance(t->pos,defenseCenter_)<196.f;
+    if(emergency) desired=std::min(desired,83.f);
     float dist = distance(d.pos, t->pos) - t->radius;
     Vec2 dir{0.f, 0.f};
     if (dist > desired) {
         dir = (t->pos - d.pos).normalized();
-    } else if (dist < desired - cfg::kKeepSlack) {
+    } else if (!emergency && dist < desired - cfg::kKeepSlack) {
         // 너무 붙었으면 물러난다. 여유(kKeepSlack)를 두어 앞뒤로 떠는 것을 막는다.
         dir = (d.pos - t->pos).normalized();
+    }
+    if(onDefenseMap() && d.defenseHold) {
+        const float anchorDist=distance(d.pos,d.defenseAnchor);
+        const float targetRing=distance(t->pos,defenseCenter_);
+        // A reserve waits inside the circle, but joins the near fight anywhere in its expanded sector.
+        if(targetRing>278.f || (anchorDist>110.f && targetRing>212.f))
+            dir=anchorDist>8.f?(d.defenseAnchor-d.pos).normalized():Vec2{};
+        else if(distance(d.pos,defenseCenter_)>255.f &&
+                distance(d.pos+dir*12.f,defenseCenter_)>distance(d.pos,defenseCenter_))
+            dir=(d.defenseAnchor-d.pos).normalized();
     }
     moveDragon(dt, dir, 1.f);
     // 물러나는 중에도 적을 바라본다(뒷걸음질). 그래야 스킬이 적 쪽으로 나간다.
@@ -3420,8 +3433,13 @@ void World::advanceBoneShot(Projectile& shot, BoneShotFlight& flight, float dt) 
     const float limit = std::min(flight.remaining, edge);
     const float step = std::min(limit, shot.speed * elapsed);
     if (step > 0.f) {
-        const SpeciesDef& species = speciesDef(dragon_.species);
-        const SkillDef& skill = species.skills[shot.skill];
+        // This flight can belong to a party member rather than the primary actor.
+        const SpeciesDef& species=speciesDef(shot.casterSpecies.value_or(dragon_.species));
+        if(shot.skill<0 || shot.skill>=static_cast<int>(species.skills.size())) {
+            shot.alive=false;
+            return;
+        }
+        const SkillDef& skill=species.skills[shot.skill];
         for (Enemy& enemy : enemies_) {
             if (!enemy.alive || std::find(flight.hitIds.begin(), flight.hitIds.end(), enemy.id) != flight.hitIds.end())
                 continue;
@@ -3441,6 +3459,7 @@ void World::advanceBoneShot(Projectile& shot, BoneShotFlight& flight, float dt) 
             addFx(FxType::Hit, at, at, enemy.radius * 2.6f * flight.scale, kBoneShotImpactDuration, species.color);
             Fx& impact = fx_.back();
             impact.key = skill.fxImpact;
+            impact.casterSpecies=shot.casterSpecies;
             impact.inFront = true;
             damageEnemy(enemy, shot.damage);
         }

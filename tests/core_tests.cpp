@@ -6870,7 +6870,14 @@ static void testLegionDefense(Species steel) {
     LegionDefense campaign; campaign.reset(roster);
     CHECK(campaign.world().party().size()==4 && campaign.regions()[0].members.size()==2);
     CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0 && campaign.terrainIndex(2)==0);
-    CHECK(campaign.start() && !campaign.swapSlots(0,2));
+    const int holdTerrain=campaign.terrainIndex(2),planned2=campaign.planned(2);
+    const float beforeHold=distance(campaign.actor(holdTerrain)->pos,LegionDefense::center);
+    CHECK(campaign.setPost(2,LegionDefense::Post::Hold));
+    CHECK(campaign.terrainIndex(2)==holdTerrain &&
+          distance(campaign.actor(holdTerrain)->pos,LegionDefense::center)<beforeHold-90.f &&
+          campaign.actor(holdTerrain)->defenseHold);
+    CHECK(campaign.start() && !campaign.swapSlots(0,2) && !campaign.setPost(2,LegionDefense::Post::Intercept));
+    CHECK(campaign.regions()[2].quota==planned2);
     auto& world=campaign.world();
     const auto find=[&](int id)->const Enemy* {
         for(const auto& e:world.enemies()) if(e.alive && e.id==id) return &e;
@@ -6886,6 +6893,7 @@ static void testLegionDefense(Species steel) {
     // Freeze survivor attacks while asserting that collapse cannot move or replace enemies.
     campaign.tick(1.f/60.f);
     CHECK(campaign.regions()[1].broken && campaign.owners()[2]==0 && campaign.owners()[3]==2);
+    CHECK(campaign.alert().kind==LegionDefense::AlertKind::Collapse && campaign.alert().sector==1);
     CHECK(campaign.terrainIndex(1)==originalTerrain && world.aliveEnemyCount()==2);
     CHECK(find(idA) && distance(find(idA)->pos,left)<.01f && find(idA)->hp==17.f);
     CHECK(find(idB) && distance(find(idB)->pos,right)<.01f && find(idB)->hp==21.f);
@@ -6899,6 +6907,7 @@ static void testLegionDefense(Species steel) {
     campaign.tick(1.f/60.f);
     CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1 && campaign.regions()[2].leaked==1);
     campaign.tick(1.f/60.f);CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1);
+    CHECK(campaign.alert().kind==LegionDefense::AlertKind::Breach && campaign.alert().sector==2 && campaign.alert().loss==1);
     const Vec2 rim=LegionDefense::point(-1.3f,450.f);
     auto& runner=world.spawnEnemy(defaultMelee(),1,rim,false);
     const int runnerID=runner.id;runner.defenseRush=true;
@@ -6932,6 +6941,7 @@ static void testLegionDefense(Species steel) {
     CHECK(one.start());
     one.world().dragon().alive=false;
     one.tick(.02f);CHECK(one.phase()==LegionDefense::Phase::Defeat);
+    CHECK(one.reports().size()==1 && one.reports()[0].reached==1 && one.reports()[0].fell==1);
     for(const auto& rec:roster) CHECK(rec.alive && rec.hp==-1.f);
 
     // Real mixed roster smoke test, no injected HP, rewards, or enemy kills.
@@ -6943,18 +6953,43 @@ static void testLegionDefense(Species steel) {
         mixed.push_back(d);
     }
     if (mixed.size()==4) {
-        LegionDefense match; match.reset(mixed);
-        int ticks=0,peak=0;
-        for(;ticks<6*60*89;++ticks) {
-            if(match.phase()==LegionDefense::Phase::Deploy) match.start();
-            if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;
-            match.tick(1.f/60.f);
-            const int total=match.world().aliveEnemyCount();
-            peak=std::max(peak,total);
+        int victories=0;
+        for(int scenario=0;scenario<3;++scenario) {
+            for (auto& d:mixed) d.level=scenario==2?25:20;
+            LegionDefense match;match.reset(mixed);
+            int ticks=0,peak=0;
+            for(;ticks<6*60*89;++ticks) {
+                if(match.phase()==LegionDefense::Phase::Deploy) {
+                    if(scenario) {
+                        for(int i=0;i<4;++i)
+                            match.setPost(i,i==match.focusSector()?LegionDefense::Post::Hold:LegionDefense::Post::Intercept);
+                    }
+                    if(match.wave()==2) {
+                        const int main=match.focusSector(),other=(main+2)%4;
+                        CHECK(match.planned(main)>match.planned(other));
+                        CHECK(match.arrival(main,1)==LegionDefense::Arrival::Runner);
+                    }
+                    match.start();
+                }
+                if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;
+                match.tick(1.f/60.f);
+                peak=std::max(peak,match.world().aliveEnemyCount());
+            }
+            std::printf("  radial scenario %d: %s wave %d, integrity %d, peak enemies %d, %d sim seconds\n",
+                scenario,match.phase()==LegionDefense::Phase::Victory?"victory":"defeat",
+                match.wave(),match.integrity(),peak,ticks/60);
+            CHECK(ticks<6*60*89 && match.wave()>=3 && peak>=4 && peak<=LegionDefense::maxEnemies);
+            CHECK(static_cast<int>(match.reports().size())==match.wave());
+            int sum=0;
+            for(const auto& r:match.reports()) {
+                sum+=r.lost-r.repaired;
+                CHECK(r.repaired>=0 && r.repaired<=2);
+                std::printf("    wave %d lost %d gate, restored %d, %d dragons\n",r.reached,r.lost,r.repaired,r.fell);
+            }
+            CHECK(sum==LegionDefense::maxIntegrity-match.integrity());
+            victories+=match.phase()==LegionDefense::Phase::Victory;
         }
-        std::printf("  mixed roster: wave %d, integrity %d, peak enemies %d, %d simulated seconds\n",
-            match.wave(),match.integrity(),peak,ticks/60);
-        CHECK(ticks<6*60*89 && match.wave()>=3 && peak>=6 && peak<=LegionDefense::maxEnemies);
+        CHECK(victories>0);
     }
 }
 

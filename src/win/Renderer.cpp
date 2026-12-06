@@ -3959,8 +3959,9 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                            f.a.x, f.a.y, f.radius, false, 0.f, 1.f);
             continue;
         }
+        const auto& fxSpecies=f.casterSpecies?speciesDef(*f.casterSpecies):sp;
         if (f.type == FxType::Hit && f.key == "basic_hit") {
-            const Sheet sheet = sprites.fxSheet(sp.key, f.key);
+            const Sheet sheet = sprites.fxSheet(fxSpecies.key, f.key);
             if (sheet.frames == 8) {
                 drawSheetFrame(g, sheet, animFrame(f.t, kSteelBasicFps, sheet.frames, false),
                                f.a.x, f.a.y, f.radius, f.b.x < f.a.x, 0.f, 1.f);
@@ -3968,7 +3969,7 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
             }
         }
         // v1.6: 시트가 있으면 스프라이트로 그리고, 없으면 아래 도형 분기로 내려간다.
-        if (!f.key.empty() && drawFxSheet(g, f, sprites, sp, charScale)) continue;
+        if (!f.key.empty() && drawFxSheet(g, f, sprites, fxSpecies, charScale)) continue;
         float p = std::clamp(f.t / std::max(0.01f, f.duration), 0.f, 1.f);
         float fade = 1.f - p;
         switch (f.type) {

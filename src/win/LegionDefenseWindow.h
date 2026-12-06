@@ -6,6 +6,8 @@
 #include "core/LegionDefense.h"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <fstream>
 #include <memory>
 #include <filesystem>
 #include <string>
@@ -56,8 +58,22 @@ public:
             {Graphics canvas(&frame);board.draw(canvas,1120,790);canvas.Flush(FlushIntentionSync);}
             return frame.Save((output/name).c_str(),&png,nullptr)==Ok;
         };
-        if (!snap(L"legion-deploy.png") || !board.run_.swapSlots(1,2) ||
-            !snap(L"legion-swapped.png") || !board.run_.swapSlots(1,2) || !board.run_.start()) return 3;
+        if (!snap(L"legion-deploy.png")) return 3;
+        // Exercise the same screen-space click entry point as the player, without touching their save.
+        auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
+        const auto* dragon=board.run_.actor(board.run_.lineup()[0]);
+        if(!dragon) return 3;
+        screenClick(board.mapX_+dragon->pos.x*board.mapSide_/LegionDefense::size,
+                    board.mapY_+(dragon->pos.y-15.f)*board.mapSide_/LegionDefense::size);
+        if(board.selected_!=0) return 3;
+        // Click another dragon by side panel, then toggle the first sector through the actual post button.
+        for(const auto& [rect,slot]:board.chips_) if(slot==1) {screenClick(rect.X+5,rect.Y+5);break;}
+        if(board.run_.lineup()[0]!=1 || board.selected_!=-1 || !snap(L"legion-swapped.png")) return 3;
+        board.run_.swapSlots(0,1);
+        screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
+        if(board.run_.post(0)!=LegionDefense::Post::Hold || !snap(L"legion-post.png")) return 3;
+        screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
+        if(board.run_.post(0)!=LegionDefense::Post::Intercept || !board.run_.start()) return 3;
         for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
         for(size_t idx:board.run_.regions()[1].members)
@@ -65,7 +81,41 @@ public:
         for (int i=0;i<7;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (!board.run_.regions()[1].broken || board.run_.owners()[2]!=0 ||
             board.run_.owners()[3]!=2 || !snap(L"legion-redistribution.png")) return 4;
-        return 0;
+        {
+            // Match the capture window and normal 30 Hz paint cadence; excludes OS presentation.
+            using Clock=std::chrono::steady_clock;
+            Bitmap target(1120,790,PixelFormat32bppPARGB);
+            std::vector<double> ms;
+            int peak=0;
+            for(int i=0;i<100;++i) {
+                const auto begin=Clock::now();
+                board.run_.tick(1.f/60.f);board.run_.tick(1.f/60.f);board.clock_+=2.f/60.f;
+                {Graphics canvas(&target);board.draw(canvas,1120,790);canvas.Flush(FlushIntentionSync);}
+                if(i>=10) ms.push_back(std::chrono::duration<double,std::milli>(Clock::now()-begin).count());
+                peak=std::max(peak,board.run_.world().aliveEnemyCount());
+            }
+            std::sort(ms.begin(),ms.end());
+            std::ofstream report(output/L"legion-render-qa.txt");
+            if(!report) return 4;
+            report<<"Windows offscreen 1120x790, two simulation ticks and one paint/flush; excludes OS display\n"
+                  <<"samples="<<ms.size()<<"  actors="<<roster.size()<<"  peakEnemies="<<peak
+                  <<"  medianMs="<<ms[ms.size()/2]<<"  p95Ms="<<ms[85]<<"  maxMs="<<ms.back()
+                  <<"  above33ms="<<std::count_if(ms.begin(),ms.end(),[](double t){return t>33.33;})<<'\n';
+        }
+        board.run_.reset(roster);
+        for(int step=0;step<6*60*90;++step) {
+            auto phase=board.run_.phase();
+            if(phase==LegionDefense::Phase::Deploy) {
+                if(board.run_.wave()==2) {
+                    board.run_.setPost(board.run_.focusSector(),LegionDefense::Post::Hold);
+                    if(!snap(L"legion-forecast.png")) return 5;
+                }
+                board.run_.start();
+            } else if(phase!=LegionDefense::Phase::Fighting)
+                return board.run_.wave()>=2 && snap(L"legion-report.png")?0:5;
+            board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;
+        }
+        return 5;
     }
     bool active() const { return hwnd_!=nullptr; }
     void close() {if(hwnd_) DestroyWindow(hwnd_);}
@@ -87,10 +137,14 @@ private:
     Renderer renderer_;
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
-    std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_;
+    std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,battleLayer_;
+    std::unique_ptr<Gdiplus::FontFamily> fontFamily_;
+    std::array<std::unique_ptr<Gdiplus::Font>,64> fonts_{};
     std::array<int,4> terrainKeys_{};
     std::vector<std::pair<Gdiplus::RectF,int>> chips_;
     Gdiplus::RectF action_{};
+    std::array<Gdiplus::RectF,4> posts_{};
+    float mapX_=26.f,mapY_=79.f,mapSide_=630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
     bool paused_=false;
@@ -113,7 +167,8 @@ private:
                 else if(wp==VK_SPACE && !(lp & (1ll<<30))) self->pressMain();
                 return 0;
             case WM_NCDESTROY:
-                self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
+                self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();self->battleLayer_.reset();
+                for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
         }
@@ -130,15 +185,32 @@ private:
         const Gdiplus::PointF p((x-offX_)/zoom_,(y-offY_)/zoom_);
         if(action_.Contains(p)) {pressMain();return;}
         if(run_.phase()!=LegionDefense::Phase::Deploy) return;
-        for(const auto& [rect,i]:chips_) if(rect.Contains(p)) {
-            if(selected_<0) selected_=i;
-            else {
-                if(selected_!=i) run_.swapSlots(static_cast<size_t>(selected_),static_cast<size_t>(i));
-                selected_=-1;
-            }
-            InvalidateRect(hwnd_,nullptr,FALSE);
+        for(int i=0;i<4;++i) if(posts_[i].Contains(p)) {
+            using P=LegionDefense::Post;
+            run_.setPost(i,run_.post(i)==P::Hold?P::Intercept:P::Hold);
+            selected_=-1;
+            if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
             return;
         }
+        for(const auto& [rect,i]:chips_) if(rect.Contains(p)) {chooseDragon(i);return;}
+        const Vec2 board{(p.X-mapX_)*LegionDefense::size/mapSide_,(p.Y-mapY_)*LegionDefense::size/mapSide_};
+        int nearest=-1;
+        float reach=46.f;
+        for(size_t slot=0;slot<run_.lineup().size();++slot) {
+            const auto* actor=run_.actor(run_.lineup()[slot]);
+            if(!actor || !actor->alive) continue;
+            const float d=distance(board,actor->pos-Vec2{0.f,15.f});
+            if(d<reach) {reach=d;nearest=static_cast<int>(slot);}
+        }
+        if(nearest>=0) chooseDragon(nearest);
+    }
+    void chooseDragon(int slot) {
+        if(selected_<0) selected_=slot;
+        else {
+            if(selected_!=slot) run_.swapSlots(static_cast<size_t>(selected_),static_cast<size_t>(slot));
+            selected_=-1;
+        }
+        if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
     }
     void paint(HWND h) {
         using namespace Gdiplus;
@@ -204,10 +276,12 @@ private:
     void draw(Gdiplus::Graphics& g,int w,int h) {
         using namespace Gdiplus;
         auto fill=[&](const Gdiplus::RectF& r,const Color& c){SolidBrush b(c);g.FillRectangle(&b,r);};
-        FontFamily family(L"Malgun Gothic");
+        if(!fontFamily_) fontFamily_=std::make_unique<FontFamily>(L"Malgun Gothic");
         auto label=[&](const std::wstring& s,float x,float y,float size,const Color& c,bool bold=false){
-            SolidBrush b(c);Font font(&family,size,bold?FontStyleBold:FontStyleRegular,UnitPixel);
-            g.DrawString(s.c_str(),static_cast<INT>(s.size()),&font,PointF(x,y),&b);
+            SolidBrush b(c);
+            auto& font=fonts_[2*std::clamp(static_cast<int>(size),1,31)+bold];
+            if(!font) font=std::make_unique<Font>(fontFamily_.get(),size,bold?FontStyleBold:FontStyleRegular,UnitPixel);
+            g.DrawString(s.c_str(),static_cast<INT>(s.size()),font.get(),PointF(x,y),&b);
         };
         const Color light(255,241,223,188),soft(255,168,176,183),gold(255,237,185,103);
         const std::array<Color,4> tones{Color(255,235,147,78),Color(255,215,139,108),
@@ -229,7 +303,8 @@ private:
         label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524,28,19,gold,true);
         fill({28,77,1024,1},Color(255,63,58,48));
 
-        constexpr float mx=26.f,my=79.f,side=630.f,worldSize=LegionDefense::size;
+        const float mx=mapX_,my=mapY_,side=mapSide_;
+        constexpr float worldSize=LegionDefense::size;
         const auto map=g.Save();
         g.TranslateTransform(mx,my);g.ScaleTransform(side/worldSize,side/worldSize);
         g.SetClip(Gdiplus::RectF(0,0,worldSize,worldSize),CombineModeIntersect);
@@ -258,15 +333,33 @@ private:
                 g.DrawLine(&boundary,a.x,a.y,b.x,b.y);
             }
         }
-        // Small inward-pointing chevrons identify the exterior openings without boxing the zones in.
-        for(int half=0;half<8;++half) {
-            const float bearing=(static_cast<float>(half)+.5f)*LegionDefense::pi/4.f;
-            const auto tip=LegionDefense::point(bearing,r-16.f);
-            const auto a=LegionDefense::point(bearing-.012f,r-1.f);
-            const auto b=LegionDefense::point(bearing+.012f,r-1.f);
-            PointF chevron[]={{a.x,a.y},{tip.x,tip.y},{b.x,b.y}};
-            Pen arrival(Color(150,215,125,105),2.5f);
-            g.DrawLines(&arrival,chevron,3);
+        // Show the exact entry bearing from the spawn plan, not a second visual-only timetable.
+        using Arrival=LegionDefense::Arrival;
+        for(int i=0;i<4;++i) {
+            const int order=deploy?0:regions[i].spawned;
+            if((!deploy && !fighting) || order>=(deploy?run_.planned(i):regions[i].quota)) continue;
+            const float until=deploy?0.f:run_.nextIn(i);
+            if(!deploy && until>1.05f) continue;
+            const float heading=LegionDefense::bearing(i,order);
+            const auto kind=run_.arrival(i,order);
+            const bool focus=run_.wave()>1 && i==run_.focusSector();
+            const Color ink=kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
+            const float power=deploy?(focus?.9f:.54f):.53f+(1.f-until/1.05f)*.46f;
+            const int n=focus || kind==Arrival::Boss?3:2;
+            for(int k=0;k<n;++k) {
+                const float base=r-7.f-22.f*k;
+                const auto tip=LegionDefense::point(heading,base-16.f);
+                const auto a=LegionDefense::point(heading-.024f,base);
+                const auto b=LegionDefense::point(heading+.024f,base);
+                PointF chevron[]={{a.x,a.y},{tip.x,tip.y},{b.x,b.y}};
+                Pen arrival(toneWithAlpha(ink,static_cast<BYTE>(255.f*power-36.f*k)),3.4f);
+                g.DrawLines(&arrival,chevron,3);
+            }
+            const auto a=LegionDefense::point(heading,r-n*22.f-5.f);
+            const auto b=LegionDefense::point(heading,deploy?106.f:r-116.f);
+            Pen route(toneWithAlpha(ink,static_cast<BYTE>(power*96.f)),1.6f);
+            route.SetDashStyle(DashStyleDash);
+            g.DrawLine(&route,a.x,a.y,b.x,b.y);
         }
         const auto gate=[&](float gr) {return Gdiplus::RectF(c-gr,c-gr,gr*2,gr*2);};
         SolidBrush moat(Color(185,31,29,24));g.FillEllipse(&moat,gate(78.f));
@@ -283,9 +376,44 @@ private:
         PointF crystal[]={{c,c-29},{c+17,c-1},{c,c+15},{c-17,c-1}};
         SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
 
-        if(sprites_) renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,true,1.f,true,false,false,{},true);
+        if(sprites_ && fighting) {
+            // The zoomed-out battle is composited once on a smaller surface; map signs, health and
+            // terrain stay full resolution. The same skills, sprites and animations remain visible.
+            constexpr int pixels=448;
+            if(!battleLayer_) battleLayer_=std::make_unique<Bitmap>(pixels,pixels,PixelFormat32bppPARGB);
+            if(battleLayer_->GetLastStatus()==Ok) {
+                {
+                    Graphics world(battleLayer_.get());
+                    world.Clear(Color(0,0,0,0));
+                    world.SetSmoothingMode(SmoothingModeAntiAlias);
+                    world.SetInterpolationMode(InterpolationModeBilinear);
+                    world.SetCompositingQuality(CompositingQualityHighSpeed);
+                    world.ScaleTransform(pixels/worldSize,pixels/worldSize);
+                    renderer_.drawAnimationPreview(world,run_.world(),*sprites_,clock_,true,true,1.f,true,false,false,{},true);
+                    world.Flush(FlushIntentionSync);
+                }
+                g.DrawImage(battleLayer_.get(),Gdiplus::RectF(0,0,worldSize,worldSize));
+            } else
+                renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,true,1.f,true,false,false,{},true);
+        } else if(sprites_ && deploy) {
+            renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,false,1.f,true,false,false,{},true);
+        }
         Pen gateOverlay(Color(153,240,194,112),1.5f);
         g.DrawEllipse(&gateOverlay,gate(60.f));
+        using Alert=LegionDefense::AlertKind;
+        const auto& alarm=run_.alert();
+        if(fighting && alarm.kind==Alert::Breach && alarm.elapsed<.80f) {
+            const float progress=alarm.elapsed/.80f;
+            Pen hit(Color(static_cast<BYTE>((1.f-progress)*230),252,91,65),4.f);
+            g.DrawArc(&hit,gate(68.f+progress*38.f),90.f*alarm.sector+8.f,74.f);
+        }
+        if(fighting && alarm.kind==Alert::Collapse && alarm.elapsed<2.f) {
+            const auto at=LegionDefense::point((alarm.sector+.5f)*LegionDefense::pi*.5f,305.f);
+            const float progress=alarm.elapsed/2.f;
+            Pen hit(Color(static_cast<BYTE>((1.f-progress)*210),252,123,92),3.f);
+            const float rr=31.f+progress*48.f;
+            g.DrawEllipse(&hit,at.x-rr,at.y-rr,rr*2,rr*2);
+        }
         fill({c-45.f,c+24.f,90.f,25.f},Color(175,25,24,21));
         label(L"수호 거점",c-42.f,c+25.f,17,light,true);
         for(int i=0;i<4;++i) {
@@ -298,6 +426,10 @@ private:
                 const float x=d->pos.x,y=d->pos.y+17.f;
                 fill({x-31,y,62,5},Color(230,26,24,30));
                 fill({x-31,y,62.f*std::clamp(d->hp/std::max(1.f,d->stats.maxHp),0.f,1.f),5},tones[i]);
+                if(deploy && selected_>=0 && run_.lineup()[static_cast<size_t>(selected_)]==ix) {
+                    const auto pos=d->pos;
+                    Pen pick(gold,2.5f);g.DrawEllipse(&pick,pos.x-44,pos.y-35,88.f,63.f);
+                }
             }
         }
         g.Restore(map);
@@ -309,9 +441,30 @@ private:
         fill({700,150,316,7},Color(255,49,54,56));
         fill({700,150,316.f*run_.integrity()/LegionDefense::maxIntegrity,7},gold);
         if(fighting) label(L"남은 시간   "+std::to_wstring(std::max(0,static_cast<int>(std::ceil(LegionDefense::timeLimit-run_.age()))))+L"초",698,168,14,soft);
-        else label(deploy?L"드래곤 표기 두 개를 눌러 배치 교환":L"이번 방어전이 종료됐어",698,168,14,soft);
-        chips_.clear();
-        for(int i=0;i<4;++i) {
+        else if(deploy && !run_.reports().empty()) {
+            const auto& last=run_.reports().back();
+            label(last.repaired>0?L"정비 완료  ·  거점 +"+std::to_wstring(last.repaired):L"드래곤 배치를 바꿀 수 있어",
+                  698,168,14,soft);
+        } else label(deploy?L"드래곤 표기 두 개를 눌러 배치 교환":L"이번 방어전이 종료됐어",698,168,14,soft);
+        chips_.clear();posts_={};
+        if(!deploy && !fighting) {
+            label(L"웨이브 기록",699,209,18,gold,true);
+            int row=0;
+            for(const auto& report:run_.reports()) {
+                const float y=248.f+58.f*row++;
+                fill({697,y,324,48},Color(255,31,39,42));
+                label(L"0"+std::to_wstring(report.reached)+L"   손실 "+std::to_wstring(report.lost)+
+                      L"  정비 "+std::to_wstring(report.repaired)+L"  전투불능 "+std::to_wstring(report.fell)+
+                      L"  ·  "+std::to_wstring(static_cast<int>(report.seconds))+L"초",
+                      709,y+13,14,light,true);
+            }
+            int worst=-1,leaks=0;
+            for(int i=0;i<4;++i) if(regions[i].leaked>leaks) {leaks=regions[i].leaked;worst=i;}
+            if(worst>=0) label(L"가장 많이 뚫린 곳   "+std::to_wstring(worst+1)+L"구역  ·  "+std::to_wstring(leaks)+L"마리",700,625,15,soft);
+            label(L"생존 드래곤   "+std::to_wstring(run_.liveDefenders())+L" / "+std::to_wstring(run_.roster().size()),
+                  700,654,14,soft);
+        }
+        for(int i=0;i<4 && (deploy || fighting);++i) {
             const float y=208.f+115.f*i;
             fill({696,y,325,102},Color(255,29,37,41));
             fill({696,y,3,102},tones[i]);
@@ -322,6 +475,13 @@ private:
                 else text+=L"   ·   수비 없음";
             } else if(!deploy) text+=L"   ·   돌파 "+std::to_wstring(regions[i].leaked);
             label(text,710,y+7,14,light,true);
+            if(deploy && !regions[i].broken) {
+                const bool hold=run_.post(i)==LegionDefense::Post::Hold;
+                const Gdiplus::RectF post(931.f,y+4.f,81.f,25.f);
+                posts_[i]=post;
+                fill(post,hold?Color(255,65,91,98):Color(255,98,69,48));
+                label(hold?L"거점 수비":L"전진 요격",post.X+7,post.Y+4,12,light,true);
+            }
             int n=0;
             for(size_t slot=0;slot<run_.lineup().size() && n<8;++slot) {
                 if(run_.slotSector(slot)!=i) continue;
@@ -337,11 +497,30 @@ private:
                 if(!dead && !deploy) fill({chip.X+3,chip.Y+21,67.f*std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f),2},tones[i]);
                 if(deploy) chips_.push_back({chip,static_cast<int>(slot)});
             }
+            const int total=deploy?run_.planned(i):regions[i].quota;
+            if(deploy) {
+                int fast=0,heavy=0,boss=0;
+                for(int order=0;order<total;++order) {
+                    const auto a=run_.arrival(i,order);
+                    fast+=a==Arrival::Runner;heavy+=a==Arrival::Heavy;boss+=a==Arrival::Boss;
+                }
+                const bool focus=run_.wave()>1 && i==run_.focusSector();
+                auto stat=(focus?std::wstring(L"주공  ·  "):std::wstring(L"진입  ·  "))+std::to_wstring(total)+L"마리";
+                if(fast) stat+=L"  속공 "+std::to_wstring(fast);
+                if(heavy) stat+=L"  중장갑 "+std::to_wstring(heavy);
+                if(boss) stat+=L"  보스 "+std::to_wstring(boss);
+                label(stat,710,y+82.f,11,focus?gold:soft);
+            } else {
+                label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),710,y+82.f,11,soft);
+            }
         }
-        const wchar_t* info=deploy?L"외곽에서 진입하는 적을 막고 중앙 거점을 지켜.":fighting?
+        std::wstring info=deploy?L"드래곤 둘을 눌러 교환 · 구역 버튼으로 전진 요격 / 거점 수비 선택":fighting?
             (paused_?L"일시정지":L"구역이 비면 양옆 드래곤이 빈 방어선을 이어받아."):
             phase==LegionDefense::Phase::Victory?L"방어 성공  ·  수호 거점을 지켰어.":L"방어 실패  ·  기존 저장에는 영향을 주지 않아.";
-        label(info,34,717,15,light,true);
+        if(fighting && !paused_ && alarm.elapsed<2.f && alarm.kind!=Alert::None)
+            info=std::to_wstring(alarm.sector+1)+(alarm.kind==Alert::Breach?
+                 L"구역에서 돌파  ·  거점 −"+std::to_wstring(alarm.loss):L"구역 수비 붕괴  ·  인접 방어선 확장");
+        label(info,34,717,15,fighting && alarm.elapsed<2.f && alarm.kind!=Alert::None?gold:light,true);
         action_={850,710,191,36};
         fill(action_,Color(255,115,81,49));
         label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865,717,14,light,true);

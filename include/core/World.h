@@ -425,6 +425,7 @@ struct Fx {
     float offsetY = 0.f;  // 100% 기준 px. 위가 음수
     float windup = 0.f, hold = 0.f, tail = 0.f;  // 세 단계 길이. 합이 duration 이다
     std::optional<FurnaceGateShadow> gateShadow;
+    std::optional<Species> casterSpecies;
     FxPhase phase() const;
     float phaseProgress() const;  // 지금 단계 안에서 0..1
 };
@@ -624,6 +625,7 @@ struct DragonActor {
     int defenseSkillCursor = 0;
     int defenseSector = -1;
     Vec2 defenseAnchor{};
+    bool defenseHold=false;
     std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;

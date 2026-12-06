@@ -12,6 +12,11 @@ namespace dt {
 class LegionDefense {
 public:
     enum class Phase { Deploy, Fighting, Victory, Defeat };
+    enum class Post { Intercept, Hold };
+    enum class Arrival { Regular, Runner, Heavy, Boss };
+    enum class AlertKind { None, Breach, Collapse };
+    struct Alert { AlertKind kind=AlertKind::None; int sector=-1; float elapsed=0.f; int loss=0; };
+    struct Report { int reached=0, lost=0, fell=0, repaired=0; float seconds=0.f; };
     struct Sector {
         std::vector<size_t> members;
         int spawned=0, quota=0, leaked=0;
@@ -32,7 +37,7 @@ public:
         lineup_.resize(roster_.size());
         for (size_t i=0;i<lineup_.size();++i) lineup_[i]=i;
         phase_=Phase::Deploy; wave_=1; integrity_=maxIntegrity; age_=0.f;
-        sectors_={};
+        sectors_={};posts_={};reports_.clear();alert_={};
         makeWorld();
     }
     Phase phase() const {return phase_;}
@@ -69,22 +74,59 @@ public:
         std::swap(lineup_[a],lineup_[b]); makeWorld(); return true;
     }
     int focusSector() const {return (wave_-1)%sectors;}
+    Post post(int sector) const {return posts_[sector];}
+    const Alert& alert() const {return alert_;}
+    const auto& reports() const {return reports_;}
+    bool setPost(int sector,Post post) {
+        if(phase_!=Phase::Deploy || sector<0 || sector>=sectors || sectors_[sector].broken || posts_[sector]==post)
+            return false;
+        posts_[sector]=post;makeWorld();return true;
+    }
+    // Forecast and spawning intentionally read the very same plan.
+    Arrival arrival(int source,int order) const {
+        if(wave_==6 && source==focusSector() && order==0) return Arrival::Boss;
+        if(wave_==2 && order%3!=0) return Arrival::Runner;
+        if(wave_==3 && (source==focusSector() || order%3!=0)) return Arrival::Heavy;
+        if(wave_>=4) {
+            if((order+source)%5==3) return Arrival::Heavy;
+            if((order+source)%4==2) return Arrival::Runner;
+        }
+        return Arrival::Regular;
+    }
+    int planned(int source) const {
+        constexpr int counts[]={0,5,7,7,9,11,8};
+        const float force=.40f+.60f*static_cast<float>(std::min<size_t>(4,active_.size()))/4.f;
+        const int bias=wave_==1?0:source==focusSector()?(wave_==6?2:4):
+                       source==(focusSector()+2)%4?-2:0;
+        return std::max(2,static_cast<int>(std::round((counts[wave_]+bias)*force)));
+    }
+    static float bearing(int source,int order) {
+        constexpr float openings[]={.20f,.71f,.43f,.82f,.32f,.59f,.13f};
+        return (source+openings[order%7])*pi*.5f;
+    }
+    float nextIn(int sector) const {return std::max(0.f,sectors_[sector].nextSpawn-age_);}
+    int liveDefenders() const {
+        int n=0;
+        for(size_t i:active_) if(const auto* d=actor(i);d && d->alive) ++n;
+        return n;
+    }
     bool start() {
         if (phase_!=Phase::Deploy || active_.empty()) return false;
         age_=0.f;
-        const int normal[]={0,7,9,8,11,15,12};
-        const float force=.42f+.58f*std::min<size_t>(4,active_.size())/4.f;
+        alert_={};
+        waveIntegrity_=integrity_;waveDefenders_=liveDefenders();
         for (int i=0;i<sectors;++i) {
             auto& s=sectors_[i];s.spawned=0;
-            s.quota=std::max(2,static_cast<int>(std::round(normal[wave_]*force)))+
-                    (wave_==4 && i==focusSector()?5:0);
-            s.nextSpawn=.9f+.22f*i;
+            s.quota=planned(i);
+            const int sweep=(4+i-focusSector())%4;
+            s.nextSpawn=wave_==6 && i==focusSector()?4.5f:.85f+1.1f*sweep;
         }
         phase_=Phase::Fighting; return true;
     }
     void tick(float dt) {
         if (phase_!=Phase::Fighting || !(dt>0.f)) return;
         dt=std::min(dt,.05f); age_+=dt;
+        if(alert_.kind!=AlertKind::None) alert_.elapsed+=dt;
         world_.setDefenseSpawnSlots(std::max(0,maxEnemies-world_.aliveEnemyCount()));
         world_.updateCombat(dt,CombatMode::Auto,{});
         world_.updateFx(dt);
@@ -92,11 +134,16 @@ public:
         for(auto& e:world_.enemiesMutable()) {
             if(!e.alive || distance(e.pos,center)>gate) continue;
             e.alive=false;
-            ++sectors_[World::defenseHalf(e.pos,center)/2].leaked;
-            integrity_=std::max(0,integrity_-leakCost(e));
+            const int entry=World::defenseHalf(e.pos,center)/2;
+            ++sectors_[entry].leaked;
+            const int loss=leakCost(e);
+            integrity_=std::max(0,integrity_-loss);
+            if(alert_.kind==AlertKind::Breach && alert_.elapsed<.35f && alert_.sector==entry)
+                alert_.loss+=loss;
+            else alert_={AlertKind::Breach,entry,0.f,loss};
         }
-        refreshCoverage();
-        if (!integrity_ || owners_[0]<0) {phase_=Phase::Defeat;return;}
+        refreshCoverage(true);
+        if (!integrity_ || owners_[0]<0) {finishDefeat();return;}
         int onBoard=world_.aliveEnemyCount();
         bool queued=world_.defenseHasQueuedSplits();
         // Round robin when nearly full so the same outer arc cannot monopolize the cap.
@@ -104,7 +151,9 @@ public:
             const int i=(firstSpawn_+step)%sectors; auto& s=sectors_[i];
             if(s.spawned<s.quota && age_>=s.nextSpawn && onBoard<maxEnemies) {
                 spawn(i,s.spawned++); ++onBoard;
-                s.nextSpawn=age_+(wave_>=5?1.40f:1.85f);
+                constexpr float cadence[]={0.f,2.65f,2.55f,2.68f,2.35f,2.08f,2.55f};
+                const float burst=(wave_==2 || wave_==5)?(s.spawned%3==0?1.05f:-.41f):0.f;
+                s.nextSpawn=age_+cadence[wave_]+burst;
             }
             queued|=s.spawned<s.quota;
         }
@@ -117,7 +166,7 @@ public:
             for(auto& s:sectors_) {s.leaked+=s.quota-s.spawned;penalty+=s.quota-s.spawned;}
             integrity_=std::max(0,integrity_-penalty);
             world_.clearEnemies(false);
-            if(!integrity_) phase_=Phase::Defeat;
+            if(!integrity_) finishDefeat();
             else finishWave();
         } else if(!queued && !onBoard) finishWave();
     }
@@ -125,6 +174,10 @@ private:
     World world_;
     std::array<Sector,sectors> sectors_{};
     std::array<int,8> owners_{};
+    std::array<Post,sectors> posts_{};
+    std::vector<Report> reports_;
+    Alert alert_{};
+    int waveIntegrity_=0,waveDefenders_=0;
     std::vector<DragonRecord> roster_;
     std::vector<size_t> lineup_,active_;
     std::vector<float> hp_;
@@ -132,10 +185,13 @@ private:
     Phase phase_=Phase::Deploy;
     float age_=0.f;
     static int leakCost(const Enemy& e) {return enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
-    void refreshCoverage() {
-        for(auto& s:sectors_) {
+    void refreshCoverage(bool notify=false) {
+        for(int sector=0;sector<sectors;++sector) {
+            auto& s=sectors_[sector];
+            const bool formerlyBroken=s.broken;
             s.broken=true;
             for(size_t i:s.members) {const auto* d=actor(i);if(d && d->alive){s.broken=false;break;}}
+            if(notify && !formerlyBroken && s.broken) alert_={AlertKind::Collapse,sector,0.f,0};
         }
         for(int half=0;half<8;++half) {
             const int sector=half/2;
@@ -162,8 +218,10 @@ private:
             if(hp_[i]==0.f) continue;
             auto& members=sectors_[sector].members;
             const size_t n=members.size();
-            const Vec2 pos=point((sector+.5f)*pi*.5f+static_cast<float>(int(n%3))*.17f,
-                                 std::max(125.f,309.f-46.f*static_cast<float>(n)));
+            const bool hold=posts_[sector]==Post::Hold;
+            const float offset=(n==0?0.f:static_cast<float>((n+1)/2)*(n%2==1?1.f:-1.f))*.16f;
+            const float radial=std::max(hold?120.f:153.f,(hold?179.f:309.f)-33.f*static_cast<float>(n));
+            const Vec2 pos=point((sector+.5f)*pi*.5f+std::clamp(offset,-.58f,.58f),radial);
             DragonActor* actor=nullptr;
             if(active_.empty()) {
                 world_.setupDragon(rec.species,rec.level,hp_[i],pos);
@@ -173,28 +231,33 @@ private:
                 actor=&world_.party().back().actor;
             }
             actor->awakened=rec.awakened;actor->defenseSector=sector;actor->defenseAnchor=pos;
+            actor->defenseHold=hold;
             actor->facing={pos.x<center.x?-1.f:1.f,0.f};
             active_.push_back(i);members.push_back(i);
         }
         if(active_.empty()) world_.dragon().alive=false;
         refreshCoverage();
     }
+    void recordWave(int repair=0) {
+        reports_.push_back({wave_,waveIntegrity_-integrity_,waveDefenders_-liveDefenders(),repair,age_});
+    }
+    void finishDefeat() {recordWave();phase_=Phase::Defeat;}
     void finishWave() {
+        const int repair=wave_<waves?std::min(2,maxIntegrity-integrity_):0;
+        recordWave(repair);integrity_+=repair;
         for(size_t i:active_) {const auto* d=actor(i); hp_[i]=d->alive?d->hp:0.f;}
         if(wave_==waves) {phase_=Phase::Victory;return;}
         ++wave_;phase_=Phase::Deploy;makeWorld();
     }
     void spawn(int source,int order) {
-        const bool boss=wave_==6 && source==focusSector() && order==0;
-        const bool fast=!boss && ((wave_==2 && order%3!=0) || (wave_>=4 && order%4==2));
-        const bool heavy=!boss && (wave_==3 || (wave_>=4 && order%5==3));
+        const Arrival type=arrival(source,order);
+        const bool boss=type==Arrival::Boss,fast=type==Arrival::Runner,heavy=type==Arrival::Heavy;
         EnemyKind kind=defaultMelee();
         enemyFromKey(boss?"slime-king":heavy?"ogre":fast?"goblin":order%3==2?"lich":"slime",kind);
         int maxLevel=1;
         for(const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
         const int lev=std::clamp(maxLevel/2+wave_-2,1,26);
-        constexpr float openings[]={.20f,.71f,.43f,.82f,.32f,.59f,.13f};
-        Enemy& e=world_.spawnEnemy(kind,lev,point((source+openings[order%7])*pi*.5f,radius-9.f),false);
+        Enemy& e=world_.spawnEnemy(kind,lev,point(bearing(source,order),radius-9.f),false);
         e.hp=e.maxHp*=boss?1.12f:heavy?.90f:.66f;
         e.atk*=boss?.68f:.57f;
         if(fast) {e.defenseRush=true;e.speed=std::max(97.f,e.speed*1.12f);}
