@@ -91,3 +91,7 @@
 | 영야의 날개 | 20 | 궁극기. 날개 예고 후 한 번 타격, 중심이 더 강함 |
 
 일반 전투에서는 해금 후 스킬을 장착하며 방어전에서는 해금한 스킬을 자동 사용한다. 궁극기의 판정은 시전 위치를 기준으로 약 0.76초 뒤 발생한다.
+
+### Biome-specific spawn gates
+
+Gate art is selected from the same original biome key as the terrain, not the current reinforcement owner. Foundry vents flash in rows and shed sparks; the abyss forks red; the bone arch releases rising turquoise wisps; the shadow slit unravels into low violet smoke. The charge and release follow the actual spawn clock. Neutral terrain keeps the old ruin. Roads, bounds, and wave schedules are unchanged.
