@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace dt::win {
@@ -118,6 +119,13 @@ public:
         for(bool captured:themeImpact) if(!captured) return 4;
         for(const auto& burst:board.entryBursts_) if(burst.order<0) return 4;
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
+        // A smaller window must rebuild caches, then retain the same click targets when restored.
+        {
+            Bitmap resized(1120,650,PixelFormat32bppPARGB);
+            {Graphics canvas(&resized);board.draw(canvas,1120,650);canvas.Flush(FlushIntentionSync);}
+            if(resized.Save((output/L"legion-resized.png").c_str(),&png,nullptr)!=Ok ||
+               !snap(L"legion-combat-restored-size.png")) return 4;
+        }
         if(board.quickNext_[0].Width<=0.f || board.chips_.empty()) return 4;
         const int front=board.quickSlot_[0];
         panelClick(board.quickNext_[0].X+6,board.quickNext_[0].Y+4);
@@ -224,6 +232,96 @@ private:
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
     std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,mapSample_,fieldPanel_;
+    // Scale the large terrain only on resize or when the region owners / biomes change.
+    std::unique_ptr<Gdiplus::Bitmap> terrainOnScreen_;
+    int terrainSurfaceW_=0,terrainSurfaceH_=0;
+    struct HudTile {
+        Gdiplus::Bitmap* source=nullptr;
+        int w=0,h=0;
+        std::unique_ptr<Gdiplus::Bitmap> bitmap;
+    };
+    std::vector<HudTile> hudTiles_;
+    std::unordered_map<std::wstring,std::unique_ptr<Gdiplus::Bitmap>> labelTiles_;
+    bool hudLabel(Gdiplus::Graphics& g,const std::wstring& content,
+                  float x,float y,float size,Gdiplus::Color ink,bool bold) {
+        using namespace Gdiplus;
+        if(content.empty()) return true;
+        Matrix t;g.GetTransform(&t);
+        REAL e[6];t.GetElements(e);
+        if(e[0]<=0.f || e[3]<=0.f || e[1]!=0.f || e[2]!=0.f) return false;
+        // Map labels and HUD use different scales. Keep capture/resize-specific rasterizations separate.
+        const int scale10000=static_cast<int>(std::lround(e[0]*10000.f));
+        auto key=std::to_wstring(scale10000)+L"/"+std::to_wstring(static_cast<int>(size)*2+bold)+L"/"+
+            std::to_wstring(ink.GetValue())+L"/"+content;
+        auto at=labelTiles_.find(key);
+        if(at==labelTiles_.end()) {
+            Font raster(fontFamily_.get(),size*e[0],bold?FontStyleBold:FontStyleRegular,UnitPixel);
+            // The target currently has a scale; measure the physical font on an identity surface.
+            Bitmap sample(1,1,PixelFormat32bppPARGB);
+            Gdiplus::RectF area;
+            { Graphics m(&sample); if(m.MeasureString(content.c_str(),static_cast<INT>(content.size()),
+                    &raster,PointF(0,0),&area)!=Ok) return false; }
+            const int w=static_cast<int>(std::ceil(area.GetRight()))+4;
+            const int h=static_cast<int>(std::ceil(area.GetBottom()))+4;
+            if(w<=0 || h<=0 || w>1536 || h>128) return false;
+            auto bitmap=std::make_unique<Bitmap>(w,h,PixelFormat32bppPARGB);
+            if(bitmap->GetLastStatus()!=Ok) return false;
+            {
+                Graphics tile(bitmap.get());
+                tile.SetTextRenderingHint(TextRenderingHintAntiAlias);
+                SolidBrush brush(ink);
+                if(tile.DrawString(content.c_str(),static_cast<INT>(content.size()),&raster,PointF(0,0),&brush)!=Ok)
+                    return false;
+                tile.Flush(FlushIntentionSync);
+            }
+            if(labelTiles_.size()>=512) labelTiles_.clear();
+            at=labelTiles_.emplace(std::move(key),std::move(bitmap)).first;
+        }
+        const int dx=static_cast<int>(std::lround(x*e[0]+e[4]));
+        const int dy=static_cast<int>(std::lround(y*e[3]+e[5]));
+        const int w=static_cast<int>(at->second->GetWidth()),h=static_cast<int>(at->second->GetHeight());
+        const auto state=g.Save();
+        g.ResetTransform();
+        g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        g.DrawImage(at->second.get(),Rect(dx,dy,w,h),0,0,w,h,UnitPixel);
+        g.Restore(state);
+        return true;
+    }
+    int hudW_=0,hudH_=0;
+    uint64_t hudSpriteGeneration_=0;
+    void hudImage(Gdiplus::Graphics& g,Gdiplus::Bitmap* image,const Gdiplus::RectF& r) {
+        using namespace Gdiplus;
+        if(!image) return;
+        Matrix t;g.GetTransform(&t);
+        REAL e[6];t.GetElements(e);
+        if(e[0]<=0.f || e[3]<=0.f || e[1]!=0.f || e[2]!=0.f) {g.DrawImage(image,r);return;}
+        const int w=std::max(1,static_cast<int>(std::lround(r.Width*e[0])));
+        const int h=std::max(1,static_cast<int>(std::lround(r.Height*e[3])));
+        const int x=static_cast<int>(std::lround(r.X*e[0]+e[4]));
+        const int y=static_cast<int>(std::lround(r.Y*e[3]+e[5]));
+        auto at=std::find_if(hudTiles_.begin(),hudTiles_.end(),[&](const HudTile& b) {
+            return b.source==image && b.w==w && b.h==h;
+        });
+        if(at==hudTiles_.end()) {
+            auto tile=std::make_unique<Bitmap>(w,h,PixelFormat32bppPARGB);
+            if(tile->GetLastStatus()!=Ok) {g.DrawImage(image,r);return;}
+            {
+                Graphics prep(tile.get());
+                prep.SetCompositingMode(CompositingModeSourceCopy);
+                prep.SetInterpolationMode(InterpolationModeBilinear);
+                if(prep.DrawImage(image,Rect(0,0,w,h))!=Ok) {g.DrawImage(image,r);return;}
+                prep.Flush(FlushIntentionSync);
+            }
+            if(hudTiles_.size()>=192) hudTiles_.clear();
+            hudTiles_.push_back({image,w,h,std::move(tile)});
+            at=hudTiles_.end()-1;
+        }
+        const auto state=g.Save();
+        g.ResetTransform();
+        g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        g.DrawImage(at->bitmap.get(),Rect(x,y,w,h),0,0,w,h,UnitPixel);
+        g.Restore(state);
+    }
     std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_,entryGate_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,3> entryFx_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,4> themedGates_;
@@ -400,7 +498,7 @@ private:
         for(int i=0;i<4;++i) if(const int id=run_.terrainIndex(i);id>=0) keys[i]=biome(run_.roster()[id]);
         const auto& owners=run_.owners();
         if(terrain_ && keys==terrainKeys_ && owners==terrainOwners_) return;
-        terrainKeys_=keys;terrainOwners_=owners;terrain_.reset();
+        terrainKeys_=keys;terrainOwners_=owners;terrain_.reset();terrainOnScreen_.reset();
         if(!artLoaded_ && sprites_) {
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
@@ -565,11 +663,16 @@ private:
             SolidBrush b(c);
             auto& font=fonts_[2*std::clamp(static_cast<int>(size),1,31)+bold];
             if(!font) font=std::make_unique<Font>(fontFamily_.get(),size,bold?FontStyleBold:FontStyleRegular,UnitPixel);
-            g.DrawString(s.c_str(),static_cast<INT>(s.size()),font.get(),PointF(x,y),&b);
+            if(!hudLabel(g,s,x,y,size,c,bold))
+                g.DrawString(s.c_str(),static_cast<INT>(s.size()),font.get(),PointF(x,y),&b);
         };
         const Color light(255,241,223,188),soft(255,168,176,183),gold(255,237,185,103);
         const std::array<Color,4> tones{Color(255,235,147,78),Color(255,215,139,108),
                                         Color(255,133,207,176),Color(255,152,168,226)};
+        const auto spriteGeneration=sprites_?sprites_->generation():0;
+        if(hudW_!=w || hudH_!=h || spriteGeneration!=hudSpriteGeneration_) {
+            hudTiles_.clear();labelTiles_.clear();hudW_=w;hudH_=h;hudSpriteGeneration_=spriteGeneration;
+        }
         g.Clear(Color(255,23,25,23));
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
@@ -595,8 +698,33 @@ private:
         g.SetClip(view,CombineModeIntersect);
         constexpr float cx=worldW*.5f,cy=worldH*.5f;
         updateTerrain();
-        if(terrain_) g.DrawImage(terrain_.get(),view);
-        else fill(view,Color(255,48,54,50));
+        if(terrain_) {
+            const float dx=offX_+viewportX_*zoom_,dy=offY_+mapY_*zoom_;
+            // Keep the original subpixel map placement inside a pixel-aligned cache.
+            const int x0=static_cast<int>(std::floor(dx)),y0=static_cast<int>(std::floor(dy));
+            const int bw=std::max(1,static_cast<int>(std::ceil(dx+view.Width*mapScale_*zoom_))-x0);
+            const int bh=std::max(1,static_cast<int>(std::ceil(dy+view.Height*mapScale_*zoom_))-y0);
+            if(!terrainOnScreen_ || terrainSurfaceW_!=w || terrainSurfaceH_!=h) {
+                auto staged=std::make_unique<Bitmap>(bw,bh,PixelFormat32bppPARGB);
+                if(staged->GetLastStatus()==Ok) {
+                    Graphics canvas(staged.get());
+                    canvas.Clear(Color(255,23,25,23));
+                    canvas.SetInterpolationMode(InterpolationModeBilinear);
+                    canvas.DrawImage(terrain_.get(),Gdiplus::RectF(dx-x0,dy-y0,view.Width*mapScale_*zoom_,
+                        view.Height*mapScale_*zoom_));
+                    canvas.Flush(FlushIntentionSync);
+                    terrainOnScreen_=std::move(staged);terrainSurfaceW_=w;terrainSurfaceH_=h;
+                }
+            }
+            if(terrainOnScreen_ && terrainSurfaceW_==w && terrainSurfaceH_==h) {
+                const auto paintState=g.Save();
+                g.ResetTransform();
+                g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+                g.SetCompositingMode(CompositingModeSourceCopy);
+                g.DrawImage(terrainOnScreen_.get(),Gdiplus::Rect(x0,y0,bw,bh),0,0,bw,bh,UnitPixel);
+                g.Restore(paintState);
+            } else g.DrawImage(terrain_.get(),view);
+        } else fill(view,Color(255,48,54,50));
         const auto& cover=run_.owners();
         const auto& regions=run_.regions();
         // Cartographic notches, not a physical wall. On collapse the live map is retinted above.
@@ -716,7 +844,7 @@ private:
         const auto gate=[&](float gr) {return Gdiplus::RectF(cx-gr,cy-gr,gr*2,gr*2);};
         if(bastion_) {
             // Artwork is a fixed landmark, not a collision mask. The gate logic keeps its exact radius.
-            g.DrawImage(bastion_.get(),Gdiplus::RectF(cx-74.f,cy-83.f,148.f,148.f));
+            hudImage(g,bastion_.get(),Gdiplus::RectF(cx-74.f,cy-83.f,148.f,148.f));
             const float integrity=run_.integrity()/static_cast<float>(LegionDefense::maxIntegrity);
             if(integrity>.0f) {
                 const float pulse=fighting?.82f+std::sin(clock_*3.4f)*.18f:1.f;
@@ -816,13 +944,13 @@ private:
         g.TranslateTransform(panelShift_,0);
 
         if(fieldPanel_) {
-            g.DrawImage(fieldPanel_.get(),Gdiplus::RectF(672,87,376,617));
+            hudImage(g,fieldPanel_.get(),Gdiplus::RectF(672,87,376,617));
             fill({688,102,343,588},Color(75,17,18,16));
         } else {
             fill({676,98,365,604},Color(255,32,31,25));
             fill({676,98,365,1},Color(255,114,89,51));
         }
-        if(crest_) g.DrawImage(crest_.get(),Gdiplus::RectF(700,108,34,34));
+        if(crest_) hudImage(g,crest_.get(),Gdiplus::RectF(700,108,34,34));
         label(L"수호 거점",crest_?742.f:702.f,113,19,light,true);
         const int integrity=run_.integrity();
         const Color gateInk=integrity*3<=LegionDefense::maxIntegrity?Color(255,246,113,75):gold;
@@ -876,7 +1004,7 @@ private:
             };
             const auto countText=[&](int count){return std::to_wstring(count)+L"마리";};
             const auto strip=[&](float y){fill({706,y,308,1},Color(130,179,147,100));};
-            if(sectorCard_) g.DrawImage(sectorCard_.get(),Gdiplus::RectF(695,205,327,43));
+            if(sectorCard_) hudImage(g,sectorCard_.get(),Gdiplus::RectF(695,205,327,43));
             label(L"0"+std::to_wstring(i+1)+L" 구역 전황",710,216,19,tones[i],true);
             button(0,{962,214,47,22},L"목록");
 
@@ -968,7 +1096,7 @@ private:
                     const float y=496.f+29.f*r;
                     fill({707,y,306,26},Color(200,38,33,27));
                     if(sprites_) if(auto* icon=sprites_->get("skillicon_"+sp.key+"_"+std::to_string(j+1))) {
-                        g.DrawImage(icon,Gdiplus::RectF(711,y+2,22,22));
+                        hudImage(g,icon,Gdiplus::RectF(711,y+2,22,22));
                         if(!unlocked) fill({711,y+2,22,22},Color(122,22,18,15));
                     }
                     label(shortName(widen(skill.name),11),740,y+4,13,unlocked?light:soft);
@@ -1001,7 +1129,7 @@ private:
             const Color ink=tones[i];
             const Gdiplus::PointF card[]={{703,y},{1015,y},{1021,y+7},{1021,y+96},{1015,y+102},
                                            {703,y+102},{696,y+96},{696,y+7}};
-            if(sectorCard_) g.DrawImage(sectorCard_.get(),Gdiplus::RectF(696,y,325,102));
+            if(sectorCard_) hudImage(g,sectorCard_.get(),Gdiplus::RectF(696,y,325,102));
             else {
                 SolidBrush recess(Color(155,20,23,20));g.FillPolygon(&recess,card,8);
                 Pen engraving(Color(125,155,130,85),1.f);g.DrawPolygon(&engraving,card,8);
@@ -1077,7 +1205,7 @@ private:
                             const float x=724.f+23.f*column++;
                             fill({x,y+56,19.f,17.f},Color(220,57,48,40));
                             if(sprites_) if(auto* icon=sprites_->get("skillicon_"+sp.key+"_"+std::to_string(k+1)))
-                                g.DrawImage(icon,Gdiplus::RectF(x,y+55,18,18));
+                                hudImage(g,icon,Gdiplus::RectF(x,y+55,18,18));
                             const float cd=k<actor->skillCd.size()?actor->skillCd[k]:0.f;
                             const bool gated=(skill.ultimateUsesSouls && actor->souls<kUltimateSoulCost) ||
                                              (skill.demonRedLaw && !actor->abyssLedger.full());
