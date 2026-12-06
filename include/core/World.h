@@ -131,6 +131,7 @@ struct Enemy {
     double moltenExposure = 0.0;
     double moltenLinger = 0.0;
     float moltenLastDamage = 0.f;
+    int defenseWingBurnOwner = -1;
     unsigned moltenLastOwner = 0;
     double curseZoneCooldown = 0.0;  // 같은 적에게 닿는 모든 저주 장판이 공유한다.
     // 분열(EnemyDef::split*). splitNext 는 다음 분열이 일어나는 체력. parentId 는 분열체의 본체.
@@ -331,6 +332,7 @@ struct Projectile {
     std::optional<ShatterburstFlight> shatterburst;
     std::optional<WingGustFlight> wingGust;
     MoltenCastRef molten{};
+    int defenseDamageOwner = -1;
 };
 
 // Standing source aligned to the standard 256px revenant cell at 126% scale.
@@ -381,6 +383,7 @@ struct DotZone {
     float flameHeight = 0.f;
     float startDelay = 0.f;  // Time before impact within the first simulation step.
     std::optional<BloodsealZone> bloodseal;
+    int defenseDamageOwner = -1;
 };
 
 struct DemonRecallAnchor {
@@ -631,6 +634,7 @@ struct DragonActor {
     int defenseSkillCursor = 0;
     int defenseSector = -1;
     Vec2 defenseAnchor{};
+    double defenseDamageDone = 0.0;
     bool defenseHold=false;
     std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
@@ -889,6 +893,14 @@ private:
     // T7: 동료를 잠깐 dragon_ 자리에 바꿔 넣어 같은 코드(AI·피격·예고)를 그대로 쓴다.
     std::vector<PartyMember> party_;
     int swappedAlly_ = -1;
+    // Account for persistent impacts after the caster has returned to its own party slot.
+    int defenseDamageOverride_=-2;
+    int defenseDamageOwner() const {return defenseDamageOverride_==-2?swappedAlly_:defenseDamageOverride_;}
+    struct DamageScope {
+        int& slot; int before;
+        DamageScope(int& where,int owner):slot(where),before(where){slot=owner;}
+        ~DamageScope(){slot=before;}
+    };
     // 분열은 damageEnemy 안에서 정하고 실제로 낳는 것은 프레임 끝에서 한다(적 목록을 도는 중에 늘리면 안 된다).
     struct PendingSplit { EnemyKind kind; int level; Vec2 at; int count; int parentId; EnemyKind parentKind; int defenseLane=-1; float defenseLaneOffset=0.f; };
     std::vector<PendingSplit> pendingSplits_;

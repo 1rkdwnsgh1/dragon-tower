@@ -34,6 +34,7 @@ public:
         roster_.clear();
         for (const auto& d:roster) if (d.alive) roster_.push_back(d);
         hp_.assign(roster_.size(),-1.f);
+        damageDone_.assign(roster_.size(),0.0);
         lineup_.resize(roster_.size());
         for (size_t i=0;i<lineup_.size();++i) lineup_[i]=i;
         phase_=Phase::Deploy; wave_=1; integrity_=maxIntegrity; age_=0.f;
@@ -49,6 +50,18 @@ public:
     const auto& roster() const {return roster_;}
     const auto& lineup() const {return lineup_;}
     float hp(size_t i) const {return hp_[i];}
+    double damageDone(size_t i) const {
+        if(i>=damageDone_.size()) return 0.0;
+        if(const auto* d=actor(i)) return d->defenseDamageDone;
+        return damageDone_[i];
+    }
+    EnemyKind arrivalKind(int source,int order) const {
+        const auto type=arrival(source,order);
+        EnemyKind kind=defaultMelee();
+        enemyFromKey(type==Arrival::Boss?"slime-king":type==Arrival::Hunter?"elite-goblin":
+            type==Arrival::Heavy?"ogre":type==Arrival::Runner?"goblin":order%3==2?"lich":"slime",kind);
+        return kind;
+    }
     World& world() {return world_;}
     const World& world() const {return world_;}
     int slotSector(size_t slot) const {
@@ -193,6 +206,7 @@ private:
     std::vector<DragonRecord> roster_;
     std::vector<size_t> lineup_,active_;
     std::vector<float> hp_;
+    std::vector<double> damageDone_;
     int wave_=1,integrity_=maxIntegrity,firstSpawn_=0;
     Phase phase_=Phase::Deploy;
     float age_=0.f;
@@ -244,7 +258,7 @@ private:
                 actor=&world_.party().back().actor;
             }
             actor->awakened=rec.awakened;actor->defenseSector=sector;actor->defenseAnchor=pos;
-            actor->defenseHold=hold;
+            actor->defenseHold=hold;actor->defenseDamageDone=damageDone_[i];
             actor->facing={pos.x<center.x?-1.f:1.f,0.f};
             active_.push_back(i);members.push_back(i);
         }
@@ -258,16 +272,17 @@ private:
     void finishWave() {
         const int repair=wave_<waves?std::min(2,maxIntegrity-integrity_):0;
         recordWave(repair);integrity_+=repair;
-        for(size_t i:active_) {const auto* d=actor(i); hp_[i]=d->alive?d->hp:0.f;}
+        for(size_t i:active_) {
+            const auto* d=actor(i); hp_[i]=d->alive?d->hp:0.f;damageDone_[i]=d->defenseDamageDone;
+        }
         if(wave_==waves) {phase_=Phase::Victory;return;}
         ++wave_;phase_=Phase::Deploy;makeWorld();
     }
     void spawn(int source,int order) {
         const Arrival type=arrival(source,order);
         const bool boss=type==Arrival::Boss,fast=type==Arrival::Runner,heavy=type==Arrival::Heavy;
-        EnemyKind kind=defaultMelee();
+        const EnemyKind kind=arrivalKind(source,order);
         const bool hunter=type==Arrival::Hunter;
-        enemyFromKey(boss?"slime-king":hunter?"elite-goblin":heavy?"ogre":fast?"goblin":order%3==2?"lich":"slime",kind);
         int maxLevel=1;
         for(const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
         const int lev=std::clamp(maxLevel/2+wave_-2,1,26);

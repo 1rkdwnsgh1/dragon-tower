@@ -6965,6 +6965,29 @@ static void testLegionDefense(Species steel) {
         CHECK(moved!=all.end() && moved->pos.x<at.x-5.f && moved->pos.y>at.y+5.f);
     }
 
+    // Delayed steel projectiles retain the ally's identity and record only HP actually removed.
+    {
+        auto pair=roster;pair.resize(2);
+        for(auto& r:pair) r.level=1;
+        LegionDefense meter;meter.reset(pair);CHECK(meter.start());
+        auto& primary=*meter.actor(0);auto& ally=*meter.actor(1);
+        for(auto* d:{&primary,&ally}) {
+            d->stats.speed=0.f;d->basicCd=999.f;
+            std::fill(d->skillCd.begin(),d->skillCd.end(),999.f);
+        }
+        ally.pos=LegionDefense::center+Vec2{-93.f,-53.f};
+        auto& victim=meter.world().spawnEnemy(defaultMelee(),1,ally.pos+Vec2{-78.f,0.f},false);
+        victim.hp=victim.maxHp=7.f;victim.def=0.f;victim.stun=10.f;
+        ally.basicCd=0.f;
+        for(int frame=0;frame<100 && meter.damageDone(1)<7.;++frame) meter.tick(1.f/60.f);
+        CHECK(meter.damageDone(0)==0. && std::abs(meter.damageDone(1)-7.)<1.e-4);
+        // A direct damage event should use the current actor, never the most recent projectile owner.
+        auto& other=meter.world().spawnEnemy(defaultMelee(),1,primary.pos+Vec2{50.f,0.f},false);
+        other.hp=9.f;other.def=0.f;
+        meter.world().debugDamageEnemy(other,999.f);
+        CHECK(std::abs(meter.damageDone(0)-9.)<1.e-4 && std::abs(meter.damageDone(1)-7.)<1.e-4);
+    }
+
     // A hunter begins inside the gate, but targets a dragon only. A nearby second dragon
     // survives the same telegraph, then becomes the target if the first is taken out.
     {
@@ -7031,6 +7054,7 @@ static void testLegionDefense(Species steel) {
             for (auto& d:mixed) d.level=scenario==2?25:20;
             LegionDefense match;match.reset(mixed);
             int ticks=0,peak=0;
+            std::array<double,4> totalDamage{};
             for(;ticks<6*60*89;++ticks) {
                 if(match.phase()==LegionDefense::Phase::Deploy) {
                     if(scenario) {
@@ -7046,6 +7070,10 @@ static void testLegionDefense(Species steel) {
                     for(int i=0;i<4;++i) for(int j=0;j<match.planned(i);++j)
                         hunters+=match.arrival(i,j)==LegionDefense::Arrival::Hunter;
                     CHECK(hunters==(match.wave()<4?0:match.wave()==4?1:2));
+                    for(size_t i=0;i<totalDamage.size();++i) {
+                        CHECK(match.damageDone(i)>=totalDamage[i]);
+                        totalDamage[i]=match.damageDone(i);
+                    }
                     match.start();
                 }
                 if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;

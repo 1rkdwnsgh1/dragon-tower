@@ -268,6 +268,7 @@ void World::receiveDefenseEnemy(const Enemy& source,Vec2 position) {
     e.stun=source.stun;e.riftboltLock=source.riftboltLock;e.breathSlowLeft=source.breathSlowLeft;
     e.breathMoveFactor=source.breathMoveFactor;e.wingBurnLeft=source.wingBurnLeft;
     e.wingBurnNext=source.wingBurnNext;e.wingBurnDamage=source.wingBurnDamage;
+    e.defenseWingBurnOwner=source.defenseWingBurnOwner;
     e.curseStacks=source.curseStacks;e.curseRemaining=source.curseRemaining;
     e.phase2=source.phase2;e.spawnedAdds=source.spawnedAdds;e.defenseRush=source.defenseRush;
     e.splitNext=source.splitNext;
@@ -565,6 +566,7 @@ void World::basicAttack(float dt) {
         return;
     }
     Projectile p;
+    p.defenseDamageOwner=defenseDamageOwner();
     p.pos = d.pos;
     p.targetId = t->id;
     p.speed = cfg::kProjectileSpeed;
@@ -647,6 +649,7 @@ void World::advanceHeatBladeStorm(float dt) {
                 aim = Vec2{aim.x, (i - 1) * .24f}.normalized();
             }
             Projectile shot;
+            shot.defenseDamageOwner=defenseDamageOwner();
             shot.pos = center;
             shot.speed = 780.f;
             shot.damage = d.attack() * skill.extra;
@@ -741,6 +744,7 @@ void World::advanceCarpetCast(float dt, Vec2 recoveryInput) {
         const Vec2 start = muzzle + drop.normalized() * clearance;
         const Vec2 aim{target.x - start.x, (target.y - start.y) * .4f};
         Projectile projectile;
+        projectile.defenseDamageOwner=defenseDamageOwner();
         projectile.pos = start;
         projectile.damage = d.attack() * skill.power;
         projectile.carpetBomb = CarpetFlight{start, target, aim, timing.flight, std::max(0.f, end - timing.launch),
@@ -843,6 +847,7 @@ void World::advanceSteelAttack(float dt) {
     const float height = cfg::kDragonRadius * 3.f * sizeScale_ *
         speciesDef(d.species).anims[static_cast<int>(AnimState::Attack)].renderScale;
     Projectile shot;
+    shot.defenseDamageOwner=defenseDamageOwner();
     shot.pos = d.pos + Vec2{d.facing.x * kSteelBasicMouthX * height,
                             cfg::kDragonRadius - kSteelBasicMouthY * height};
     shot.targetId = target->id;
@@ -917,6 +922,7 @@ void World::advanceWingBurn(Enemy& e, float dt) {
     e.wingBurnLeft -= step;
     e.wingBurnNext -= step;
     while (e.wingBurnNext <= 1e-6 && e.alive) {
+        const DamageScope credit(defenseDamageOverride_,e.defenseWingBurnOwner);
         if (damageEnemy(e, e.wingBurnDamage, true, false)) {
             e.wingBurnPulse = std::max(e.wingBurnPulse, .125f + static_cast<float>(e.wingBurnNext));
         }
@@ -950,6 +956,7 @@ void World::advanceWingGust(Projectile& shot, float dt) {
         if (e.wingBurnLeft <= 0.) e.wingBurnNext = steelWingGust::burnInterval;
         e.wingBurnLeft = steelWingGust::burnDuration;
         e.wingBurnDamage = f.attack * steelWingGust::attackFraction;
+        e.defenseWingBurnOwner=defenseDamageOwner();
     }
     shot.alive = shot.t < steelWingGust::fxLife;
 }
@@ -1332,6 +1339,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 return true;
             }
             Projectile p;
+            p.defenseDamageOwner=defenseDamageOwner();
             p.pos = d.pos;
             p.targetId = t->id;
             p.speed = cfg::kProjectileSpeed * 1.1f;
@@ -1707,6 +1715,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 if (sp.key != "demon" || !t || d.held || d.flying || d.dashTime > 0.f ||
                     (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
                 DotZone z;
+                z.defenseDamageOwner=defenseDamageOwner();
                 z.pos = furnaceFoot(*t);
                 z.radius = skillRadius(s);
                 z.duration = z.remaining = demonBloodseal::duration;
@@ -1754,6 +1763,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 return false;
             }
             DotZone z;
+            z.defenseDamageOwner=defenseDamageOwner();
             z.pos = t->pos;
             z.radius = skillRadius(s);
             z.dps = d.attack() * s.power;
@@ -2436,6 +2446,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
         if (s.steelWingGust) {
             const float dir = c.facingLeft ? -1.f : 1.f;
             Projectile gust;
+            gust.defenseDamageOwner=defenseDamageOwner();
             gust.pos = d.pos + Vec2{dir * steelWingGust::sourceX * sizeScale_, 0.f};
             gust.skill = c.skill;
             gust.damage = d.attack() * s.power;
@@ -2449,6 +2460,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             const float h = cfg::kDragonRadius * 3.f * sizeScale_ *
                 sp.anims[static_cast<int>(AnimState::Attack)].renderScale;
             Projectile shot;
+            shot.defenseDamageOwner=defenseDamageOwner();
             shot.pos = steelShatter::mouth(d.pos, dir, h, cfg::kDragonRadius);
             shot.speed = steelShatter::speed * sizeScale_;
             shot.damage = d.attack() * s.power / steelShatter::hitCount;
@@ -2462,6 +2474,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             const float direction = c.facingLeft ? -1.f : 1.f;
             const float bodyHeight = cfg::kDragonRadius * 3.f * sizeScale_;
             Projectile blade;
+            blade.defenseDamageOwner=defenseDamageOwner();
             blade.pos = d.pos + Vec2{direction * kCleaveLaunchX * bodyHeight,
                                      cfg::kDragonRadius - kCleaveCenterY * bodyHeight};
             blade.speed = skillRange(s) / kCleaveFlight;
@@ -2473,6 +2486,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
         } else if (c.boneShotOrigin) {
             d.awakened = true;
             Projectile shot;
+            shot.defenseDamageOwner=defenseDamageOwner();
             shot.pos = *c.boneShotOrigin;
             shot.targetId = c.boneShotTargetId;
             if (const Enemy* target = findEnemy(shot.targetId)) {
@@ -2549,6 +2563,7 @@ void World::advanceSoulfire(SkillCast& cast, const SkillDef& s, float previous) 
         if (!beam) continue;
         cast.hitDone = true;
         DotZone z;
+        z.defenseDamageOwner=defenseDamageOwner();
         z.pos = beam->ground;
         z.radius = skillRadius(s);
         z.dps = dragon_.attack() * s.power;
@@ -3273,6 +3288,14 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
     if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
     if (!(dmg > 0.f) || !std::isfinite(dmg)) return false;
     if (molten) addMoltenPool(molten, e);
+    if(onDefenseMap()) {
+        const int owner=defenseDamageOwner();
+        // While executing an ally, dragon_ and its party slot are physically swapped.
+        const int slot=owner<0?swappedAlly_:owner;
+        DragonActor* credited=owner==swappedAlly_?&dragon_:
+            slot>=0 && slot<static_cast<int>(party_.size())?&party_[static_cast<size_t>(slot)].actor:nullptr;
+        if(credited) credited->defenseDamageDone+=std::max(0.f,std::min(e.hp,dmg));
+    }
     e.hp -= dmg;
     // 분열: 체력이 정해진 만큼 깎일 때마다(죽는 타격이면 낳지 않는다)
     if (edef.splitEvery > 0.f && edef.splitCount > 0 && e.hp > 0.f) {
@@ -3710,6 +3733,7 @@ void World::advanceTwinShears(float dt) {
     using namespace demonTwinShear;
     if (!(dt > 0.f) || twinShears_.empty()) return;
     for (TwinShearZone& shear : twinShears_) {
+        const DamageScope credit(defenseDamageOverride_,shear.defenseOwner);
         const float age=shear.elapsed;
         shear.elapsed=std::min(age+dt,duration);
         if (age>=meetTime) continue;
@@ -3763,6 +3787,7 @@ void World::advanceTwinShears(float dt) {
 void World::advanceSkyRifts(float dt) {
     if (dt <= 0.f || skyRifts_.empty()) return;
     for (SkyRiftZone& rift : skyRifts_) {
+        const DamageScope credit(defenseDamageOverride_,rift.defenseOwner);
         const float end = std::min(rift.elapsed + dt, rift.duration);
         const float activeEnd = rift.duration - demonSkyRift::closeTime;
         // Split at the exact pulse boundaries so a slow frame never loses a pulse.
@@ -3908,7 +3933,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     for (const AttackZone& z : fire) resolveZone(z, mode);
     updateEnemyShots(dt, mode);
     advanceDemonSpire(d, dt);
-    for (auto& member : party_) advanceDemonSpire(member.actor, dt);
+    for (size_t i=0;i<party_.size();++i) {
+        const DamageScope credit(defenseDamageOverride_,static_cast<int>(i));
+        advanceDemonSpire(party_[i].actor,dt);
+    }
     advanceRiftLash(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         if (!party_[static_cast<size_t>(k)].actor.riftLash) continue;
@@ -3919,6 +3947,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
     // 투사체
     for (Projectile& p : projectiles_) {
+        const DamageScope credit(defenseDamageOverride_,p.defenseDamageOwner);
         if (p.wingGust) {
             advanceWingGust(p, dt);
             continue;
@@ -4026,6 +4055,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     // 지속 피해 장판
     std::vector<std::pair<const DotZone*, float>> trail;
     for (DotZone& z : dots_) {
+        const DamageScope credit(defenseDamageOverride_,z.defenseDamageOwner);
         if (z.bloodseal) {
             auto& seal = *z.bloodseal;
             z.remaining = std::max(0.f, z.remaining - dt);
@@ -4082,6 +4112,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
         exposure.clear();
         const Vec2 feet{e.pos.x, std::min(e.pos.y + e.radius, bounds_.bottom())};
         for (const auto& [zone, duration] : trail) {
+            const DamageScope credit(defenseDamageOverride_,zone->defenseDamageOwner);
             if (distance(feet, zone->pos) > zone->radius + e.radius * 0.5f) continue;
             auto entry = std::find_if(exposure.begin(), exposure.end(), [&](const auto& value) {
                 return value.first == zone->soulfireCastId;

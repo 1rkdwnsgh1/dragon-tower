@@ -73,9 +73,21 @@ public:
         screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
         if(board.run_.post(0)!=LegionDefense::Post::Hold || !snap(L"legion-post.png")) return 3;
         screenClick(board.posts_[0].X+12,board.posts_[0].Y+7);
-        if(board.run_.post(0)!=LegionDefense::Post::Intercept || !board.run_.start()) return 3;
+        if(board.run_.post(0)!=LegionDefense::Post::Intercept || !snap(L"legion-stance-restored.png")) return 3;
+        screenClick(board.details_[0].X+5,board.details_[0].Y+5);
+        if(board.inspecting_!=0 || !snap(L"legion-intel-deploy.png") || board.inspectCount_<2) return 3;
+        screenClick(board.inspectButtons_[2].X+6,board.inspectButtons_[2].Y+4);
+        if(board.inspectDragon_!=1) return 3;
+        screenClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
+        if(board.inspecting_!=-1 || !board.run_.start()) return 3;
         for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
+        if(board.chips_.empty()) return 4;
+        const auto chip=board.chips_.front().first;
+        screenClick(chip.X+5,chip.Y+5);
+        if(board.inspecting_!=0 || !snap(L"legion-intel-combat.png")) return 4;
+        screenClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
+        if(board.inspecting_!=-1) return 4;
         board.fullFx_=true;
         if(!snap(L"legion-full-fx.png")) return 4;
         board.fullFx_=false;
@@ -165,7 +177,17 @@ private:
     bool artLoaded_=false;
     std::vector<std::pair<Gdiplus::RectF,int>> chips_;
     Gdiplus::RectF action_{};
-    std::array<Gdiplus::RectF,4> posts_{};
+    std::array<Gdiplus::RectF,4> posts_{},details_{};
+    std::array<Gdiplus::RectF,5> inspectButtons_{};
+    int inspecting_=-1,inspectDragon_=0,inspectPage_=0;
+    size_t inspectCount_=0,inspectPages_=0;
+    void openIntel(int sector,int slot=-1) {
+        inspecting_=sector;inspectDragon_=inspectPage_=0;
+        if(slot>=0) {
+            for(int i=0;i<slot;++i) if(run_.slotSector(static_cast<size_t>(i))==sector) ++inspectDragon_;
+        }
+        if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
+    }
     float mapX_=26.f,mapY_=79.f,mapSide_=630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
@@ -203,21 +225,42 @@ private:
         const auto p=run_.phase();
         if(p==LegionDefense::Phase::Deploy) {run_.start();selected_=-1;}
         else if(p==LegionDefense::Phase::Fighting) paused_=!paused_;
-        else {run_.reset(roster_);selected_=-1;paused_=false;}
+        else {run_.reset(roster_);selected_=-1;paused_=false;inspecting_=-1;}
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
     void click(float x,float y) {
         const Gdiplus::PointF p((x-offX_)/zoom_,(y-offY_)/zoom_);
         if(action_.Contains(p)) {pressMain();return;}
-        if(run_.phase()!=LegionDefense::Phase::Deploy) return;
-        for(int i=0;i<4;++i) if(posts_[i].Contains(p)) {
+        const auto phase=run_.phase();
+        const bool deploy=phase==LegionDefense::Phase::Deploy;
+        if(!deploy && phase!=LegionDefense::Phase::Fighting) return;
+        if(inspecting_>=0) {
+            for(int i=0;i<5;++i) if(inspectButtons_[i].Contains(p)) {
+                if(i==0) inspecting_=-1;
+                if(i==1 || i==2) {
+                    inspectDragon_=std::clamp(inspectDragon_+(i==1?-1:1),0,std::max(0,static_cast<int>(inspectCount_)-1));
+                    inspectPage_=0;
+                }
+                if(i==3 || i==4) inspectPage_=std::clamp(inspectPage_+(i==3?-1:1),0,std::max(0,static_cast<int>(inspectPages_)-1));
+                if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
+                return;
+            }
+            return;
+        }
+        for(int i=0;i<4;++i) if(deploy && posts_[i].Contains(p)) {
             using P=LegionDefense::Post;
             run_.setPost(i,run_.post(i)==P::Hold?P::Intercept:P::Hold);
             selected_=-1;
             if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
             return;
         }
-        for(const auto& [rect,i]:chips_) if(rect.Contains(p)) {chooseDragon(i);return;}
+        for(const auto& [rect,i]:chips_) if(rect.Contains(p)) {
+            if(deploy) chooseDragon(i);
+            else openIntel(run_.slotSector(static_cast<size_t>(i)),i);
+            return;
+        }
+        for(int i=0;i<4;++i) if(details_[i].Contains(p)) {openIntel(i);return;}
+        if(!deploy) return;
         const Vec2 board{(p.X-mapX_)*LegionDefense::size/mapSide_,(p.Y-mapY_)*LegionDefense::size/mapSide_};
         int nearest=-1;
         float reach=46.f;
@@ -646,7 +689,8 @@ private:
             label(last.repaired>0?L"정비 완료  ·  거점 +"+std::to_wstring(last.repaired):L"드래곤 배치를 바꿀 수 있어",
                   698,168,14,soft);
         } else label(deploy?L"드래곤 표기 두 개를 눌러 배치 교환":L"이번 방어전이 종료됐어",698,168,14,soft);
-        chips_.clear();posts_={};
+        chips_.clear();posts_={};details_={};inspectButtons_={};
+        if(!deploy && !fighting) inspecting_=-1;
         if(!deploy && !fighting) {
             label(L"웨이브 기록",699,209,18,gold,true);
             int row=0;
@@ -664,7 +708,145 @@ private:
             label(L"생존 드래곤   "+std::to_wstring(run_.liveDefenders())+L" / "+std::to_wstring(run_.roster().size()),
                   700,654,14,soft);
         }
-        for(int i=0;i<4 && (deploy || fighting);++i) {
+        if(inspecting_>=0) {
+            const int i=inspecting_;
+            const auto button=[&](int id,Gdiplus::RectF rect,const wchar_t* name,bool enabled=true) {
+                if(enabled) inspectButtons_[id]=rect;
+                fill(rect,enabled?Color(255,78,61,44):Color(255,41,38,32));
+                label(name,rect.X+6,rect.Y+3,12,enabled?light:soft,true);
+            };
+            const auto available=[&](int v){return std::to_wstring(std::max(0,v));};
+            const auto stamp=[&](float value) {
+                const int t=static_cast<int>(std::ceil(std::clamp(value,0.f,9999.f)*10.f));
+                return std::to_wstring(t/10)+L"."+std::to_wstring(t%10)+L"초";
+            };
+            const auto shortName=[](std::wstring name,size_t maxChars) {
+                if(name.size()>maxChars) {name.resize(maxChars-1);name+=L"…";}
+                return name;
+            };
+            const auto countText=[&](int count){return std::to_wstring(count)+L"마리";};
+            const auto strip=[&](float y){fill({706,y,308,1},Color(130,179,147,100));};
+            if(sectorCard_) g.DrawImage(sectorCard_.get(),Gdiplus::RectF(695,205,327,43));
+            label(L"0"+std::to_wstring(i+1)+L" 구역 전황",710,216,19,tones[i],true);
+            button(0,{962,214,47,22},L"목록");
+
+            struct Mob { EnemyKind kind; bool hunter; int n; };
+            std::vector<Mob> field,queued;
+            const auto add=[](std::vector<Mob>& list,EnemyKind kind,bool hunter) {
+                auto p=std::find_if(list.begin(),list.end(),[&](const Mob& m){return m.kind==kind && m.hunter==hunter;});
+                if(p==list.end()) list.push_back({kind,hunter,1});
+                else ++p->n;
+            };
+            const auto& world=run_.world();
+            int liveCount=0;
+            if(fighting) for(const auto& e:world.enemies()) {
+                if(!e.alive || (e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,LegionDefense::center)/2)!=i) continue;
+                add(field,e.kind,e.defenseHunter);++liveCount;
+            }
+            const int order=deploy?0:regions[i].spawned;
+            const int total=deploy?run_.planned(i):regions[i].quota;
+            bool tactical=false;
+            for(int j=order;j<total;++j) {
+                const bool hunter=run_.arrival(i,j)==LegionDefense::Arrival::Hunter;
+                add(queued,run_.arrivalKind(i,j),hunter);tactical|=hunter;
+            }
+            for(const auto& m:field) tactical|=m.hunter;
+            const auto mobPriority=[](const Mob& m) {
+                return m.hunter?0:enemyDef(m.kind).role==EnemyRole::Boss?1:2;
+            };
+            const auto readMobs=[&](std::vector<Mob>& list,float x) {
+                std::stable_sort(list.begin(),list.end(),[&](const Mob& a,const Mob& b){return mobPriority(a)<mobPriority(b);});
+                if(list.empty()) label(L"없음",x,274,12,soft);
+                for(size_t j=0;j<list.size() && j<5;++j) {
+                    if(j==4 && list.size()>5) {
+                        label(L"외 "+std::to_wstring(list.size()-j)+L"종",x,274.f+15.f*j,12,soft);break;
+                    }
+                    const auto& m=list[j];
+                    const auto name=m.hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(m.kind).name);
+                    label(shortName(name,9)+L"  ×"+std::to_wstring(m.n),x,274.f+15.f*j,12,
+                          mobPriority(m)<2?gold:light);
+                }
+            };
+            label(L"전장  "+countText(liveCount),711,252,14,light,true);
+            label(L"남은 증원  "+countText(total-order),861,252,14,light,true);
+            readMobs(field,711);readMobs(queued,861);
+            if(order<total) {
+                const auto arrival=run_.arrival(i,order);
+                const auto kind=run_.arrivalKind(i,order);
+                const auto next=arrival==LegionDefense::Arrival::Hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(kind).name);
+                label(L"다음  "+shortName(next,11)+L" · "+(deploy?L"웨이브 시작 후":stamp(run_.nextIn(i))),710,350,12,light);
+            } else label(L"이 구역 증원 종료",710,350,12,soft);
+            if(tactical) label(L"사냥꾼은 거점 대신 드래곤을 추적",710,368,11,gold);
+            else if(std::any_of(queued.begin(),queued.end(),[](const Mob& m){return enemyDef(m.kind).role==EnemyRole::Boss;}) ||
+                    std::any_of(field.begin(),field.end(),[](const Mob& m){return enemyDef(m.kind).role==EnemyRole::Boss;}))
+                label(L"보스 돌파 시 거점 내구도 5 감소",710,368,11,gold);
+            else label(L"해당 진입로에서 등장한 적 기준",710,368,11,soft);
+            strip(387.f);
+
+            std::vector<size_t> defenders;
+            for(size_t slot=0;slot<run_.lineup().size();++slot)
+                if(run_.slotSector(slot)==i) defenders.push_back(run_.lineup()[slot]);
+            inspectCount_=defenders.size(); inspectPages_=0;
+            inspectDragon_=std::clamp(inspectDragon_,0,std::max(0,static_cast<int>(inspectCount_)-1));
+            if(!inspectCount_) label(L"배치된 드래곤 없음",710,408,15,soft,true);
+            else {
+                const auto index=defenders[static_cast<size_t>(inspectDragon_)];
+                const auto& rec=run_.roster()[index];
+                const auto& sp=speciesDef(rec.species);
+                const auto* d=run_.actor(index);
+                const bool alive=d && d->alive;
+                label(shortName(widen(sp.name),9)+L"  Lv."+std::to_wstring(rec.level),710,399,15,light,true);
+                button(1,{932,397,24,22},L"‹",inspectDragon_>0);
+                label(std::to_wstring(inspectDragon_+1)+L"/"+std::to_wstring(inspectCount_),958,402,11,light);
+                button(2,{986,397,24,22},L"›",inspectDragon_+1<static_cast<int>(inspectCount_));
+                const auto hp=d?available(static_cast<int>(std::ceil(d->hp)))+L" / "+available(static_cast<int>(std::ceil(d->stats.maxHp))):L"0";
+                label(alive?L"체력  "+hp:L"전투불능",710,425,13,alive?light:Color(255,240,140,111),true);
+                const double actual=std::clamp(run_.damageDone(index),0.0,9.0e15);
+                label(L"누적 피해  "+std::to_wstring(static_cast<long long>(std::llround(actual))),865,425,13,gold,true);
+                label(L"현재 방어전에서 적 체력을 실제로 깎은 양",710,445,11,soft);
+                strip(469.f);
+                label(L"스킬",710,476,12,light,true);
+                label(deploy?L"기본 재사용 시간":L"남은 재사용 시간",900,476,12,light,true);
+                constexpr size_t rows=5;
+                inspectPages_=(sp.skills.size()+rows-1)/rows;
+                inspectPage_=std::clamp(inspectPage_,0,std::max(0,static_cast<int>(inspectPages_)-1));
+                for(size_t r=0;r<rows;++r) {
+                    const size_t j=static_cast<size_t>(inspectPage_)*rows+r;
+                    if(j>=sp.skills.size()) break;
+                    const auto& skill=sp.skills[j];
+                    const bool unlocked=skillUnlockedAt(sp,static_cast<int>(j),rec.level);
+                    const float y=496.f+29.f*r;
+                    fill({707,y,306,26},Color(200,38,33,27));
+                    if(sprites_) if(auto* icon=sprites_->get("skillicon_"+sp.key+"_"+std::to_string(j+1))) {
+                        g.DrawImage(icon,Gdiplus::RectF(711,y+2,22,22));
+                        if(!unlocked) fill({711,y+2,22,22},Color(122,22,18,15));
+                    }
+                    label(shortName(widen(skill.name),11),740,y+4,13,unlocked?light:soft);
+                    std::wstring status;
+                    Color state=soft;
+                    if(!unlocked) status=L"Lv."+std::to_wstring(skill.unlockLevel)+L" 해금";
+                    else if(!alive) status=L"—";
+                    else if(skillIsPassive(skill.kind)) status=L"패시브";
+                    else if(deploy) { status=stamp(skill.cooldown);state=light; }
+                    else {
+                        const float cd=j<d->skillCd.size()?d->skillCd[j]:0.f;
+                        if(cd>0.f) {status=stamp(cd);state=light;}
+                        else if(skill.ultimateUsesSouls && d->souls<kUltimateSoulCost)
+                            status=L"영혼 "+std::to_wstring(d->souls)+L"/"+std::to_wstring(kUltimateSoulCost);
+                        else if(skill.demonRedLaw && !d->abyssLedger.full())
+                            status=L"심연 각인 부족";
+                        else {status=L"대기 없음";state=tones[i];}
+                    }
+                    label(status,916,y+4,12,state);
+                }
+                if(inspectPages_>1) {
+                    button(3,{854,646,29,22},L"‹",inspectPage_>0);
+                    button(4,{959,646,29,22},L"›",inspectPage_+1<static_cast<int>(inspectPages_));
+                    label(std::to_wstring(inspectPage_+1)+L" / "+std::to_wstring(inspectPages_),900,650,12,light);
+                }
+            }
+        }
+        for(int i=0;inspecting_<0 && i<4 && (deploy || fighting);++i) {
             const float y=208.f+115.f*i;
             const Color ink=tones[i];
             const Gdiplus::PointF card[]={{703,y},{1015,y},{1021,y+7},{1021,y+96},{1015,y+102},
@@ -713,7 +895,7 @@ private:
                     if(!dead) fill({chip.X+3,chip.Y+17,61.f*std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f),2},ink);
                     else label(L"×",chip.X+57,chip.Y+1,13,band,true);
                 }
-                if(deploy) chips_.push_back({chip,static_cast<int>(slot)});
+                chips_.push_back({chip,static_cast<int>(slot)});
             }
             const int total=deploy?run_.planned(i):regions[i].quota;
             if(deploy) {
@@ -733,6 +915,10 @@ private:
             } else {
                 label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),731,y+77.f,11,soft);
             }
+            const Gdiplus::RectF detail(966.f,y+75.f,40.f,17.f);
+            details_[i]=detail;
+            fill(detail,Color(240,68,54,40));
+            label(L"상세",detail.X+6,detail.Y,11,gold,true);
         }
         std::wstring info=deploy?L"드래곤 둘을 눌러 교환 · 구역 버튼으로 전진 요격 / 거점 수비 선택":fighting?
             (paused_?L"일시정지":L"구역이 비면 양옆 드래곤이 빈 방어선을 이어받아."):
