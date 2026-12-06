@@ -13,7 +13,7 @@ class LegionDefense {
 public:
     enum class Phase { Deploy, Fighting, Victory, Defeat };
     enum class Post { Intercept, Hold };
-    enum class Arrival { Regular, Runner, Heavy, Boss, Hunter };
+    enum class Arrival { Regular, Runner, Heavy, Boss, Hunter, Ranged, Skirmisher };
     enum class AlertKind { None, Breach, Collapse };
     struct Alert { AlertKind kind=AlertKind::None; int sector=-1; float elapsed=0.f; int loss=0; };
     struct Report { int reached=0, lost=0, fell=0, repaired=0; float seconds=0.f; };
@@ -59,9 +59,18 @@ public:
     }
     EnemyKind arrivalKind(int source,int order) const {
         const auto type=arrival(source,order);
+        const char* key="slime";
+        switch(type) {
+        case Arrival::Runner: key="goblin";break;
+        case Arrival::Heavy: key="ogre";break;
+        case Arrival::Boss: key=wave_==5?"elite-lich":"slime-king";break;
+        case Arrival::Hunter:
+        case Arrival::Ranged: key="elite-goblin";break;
+        case Arrival::Skirmisher: key="elite-slime";break;
+        case Arrival::Regular: break;
+        }
         EnemyKind kind=defaultMelee();
-        enemyFromKey(type==Arrival::Boss?"slime-king":type==Arrival::Hunter?"elite-goblin":
-            type==Arrival::Heavy?"ogre":type==Arrival::Runner?"goblin":order%3==2?"lich":"slime",kind);
+        enemyFromKey(key,kind);
         return kind;
     }
     World& world() {return world_;}
@@ -99,17 +108,30 @@ public:
     }
     // Forecast and spawning intentionally read the very same plan.
     Arrival arrival(int source,int order) const {
-        if(wave_==6 && source==focusSector() && order==0) return Arrival::Boss;
+        if(source<0 || source>=sectors || order<0) return Arrival::Regular;
+        if(wave_>=5 && source==focusSector() && order==0) return Arrival::Boss;
         if(wave_>=4 && source==focusSector() &&
            order==(wave_==4?std::max(2,planned(source)-4):2)) return Arrival::Hunter;
-        if(wave_>=5 && source==(focusSector()+2)%4 && order==2) return Arrival::Hunter;
-        if(wave_==2 && order%3!=0) return Arrival::Runner;
-        if(wave_==3 && (source==focusSector() || order%3!=0)) return Arrival::Heavy;
-        if(wave_>=4) {
-            if((order+source)%5==3) return Arrival::Heavy;
-            if((order+source)%4==2) return Arrival::Runner;
+        if(wave_>=5 && source==(focusSector()+2)%sectors && order==2) return Arrival::Hunter;
+
+        // Each column is a fixed physical route: armor, breakthrough, leaping swarm, firing cover.
+        // Alternating vanguards/support by wave keeps each route recognizable without four clones.
+        // S: slime, R: breakthrough goblin, H: ogre, A: shooter, L: leaping elite slime.
+        static constexpr char formations[waves][sectors][9]={
+            {"SSHSSSHS","RSSRSRSR","SSLSSLSL","SASSASSA"}, // Recon: readable single contrasts.
+            {"HRSHSRHS","RRLRRSRL","SLRSLSRL","ARSSARAS"}, // Pursuit: speed with light support.
+            {"HHSHRHSA","RSHRSHRL","HSLLHSLS","SHASHAAS"}, // Siegebreak: shields and deliberate gaps.
+            {"HSHAHRSR","RLRRSLRR","LLSLASLS","ASALASSA"}, // Hunters: cover for flanking threats.
+            {"AHHSHRHA","RRHLSRRL","LSLALSLR","AASLRAAS"}, // Elite-lich lead with ranged cover.
+            {"HRHSHRAS","RHSRLRRL","LHLSALLS","AHASHRAS"}, // Slime king: mixed support and splits.
+        };
+        switch(formations[wave_-1][source][order%8]) {
+        case 'R':return Arrival::Runner;
+        case 'H':return Arrival::Heavy;
+        case 'A':return Arrival::Ranged;
+        case 'L':return Arrival::Skirmisher;
+        default:return Arrival::Regular;
         }
-        return Arrival::Regular;
     }
     int planned(int source) const {
         constexpr int counts[]={0,5,7,7,9,11,8};
@@ -141,7 +163,8 @@ public:
             auto& s=sectors_[i];s.spawned=0;
             s.quota=planned(i);
             const int sweep=(4+i-focusSector())%4;
-            s.nextSpawn=wave_==6 && i==focusSector()?4.5f:.85f+1.1f*sweep;
+            const bool leadsWithBoss=arrival(i,0)==Arrival::Boss;
+            s.nextSpawn=leadsWithBoss?4.5f:.85f+1.1f*sweep;
         }
         phase_=Phase::Fighting; return true;
     }
@@ -187,8 +210,11 @@ public:
             }
             for(int i=0;i<sectors;++i) {
                 auto& s=sectors_[i];
-                for(int order=s.spawned;order<s.quota;++order) if(arrival(i,order)!=Arrival::Hunter) {
-                    ++s.leaked; ++penalty;
+                for(int order=s.spawned;order<s.quota;++order) {
+                    const auto type=arrival(i,order);
+                    if(type==Arrival::Hunter) continue;
+                    ++s.leaked;
+                    penalty+=type==Arrival::Boss?5:1;
                 }
             }
             integrity_=std::max(0,integrity_-penalty);

@@ -3,6 +3,7 @@
 #include "core/SteelReforge.h"
 #include "core/DemonAbyss.h"
 #include "core/DemonRiftbolt.h"
+#include "core/ShadowEchoDash.h"
 
 #include <array>
 #include <cstdint>
@@ -579,6 +580,9 @@ struct RiftboltCast {
 };
 
 struct SkillCast {
+    std::optional<shadowEcho::Trail> shadowEcho;
+    struct ShadowEclipse { Vec2 center; float radius, damage; };
+    std::optional<ShadowEclipse> shadowEclipse;
     int skill = -1;
     Vec2 aim;                // 시전할 때 정한 방향. 준비 중 대상이 죽어도 이 방향으로 나간다
     float elapsed = 0.f;

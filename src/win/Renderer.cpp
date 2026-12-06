@@ -2259,6 +2259,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
         [](const PartyMember& member) { return member.actor.demonSpire.has_value(); });
     if (deferHealth || hasSpire) health.reserve(w.enemies().size());
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, false);
+    drawShadowEcho(g,w,sprites,cs,false);
     drawBlackwind(g, w, sprites, cs, false);
     drawRiftLash(g, w, sprites, cs, false);
     for (const auto& zone : w.skyRifts()) {
@@ -2292,6 +2293,7 @@ void Renderer::drawWorld(Graphics& g, const Game& game, const Sprites& sprites, 
     }
     if (layeredFlames) drawSoulfire(g, w, sprites, SoulfirePass::Front);
     if (cleaveImpact) drawCleaveImpacts(g, w, sprites, true);
+    drawShadowEcho(g,w,sprites,cs,true);
     drawBlackwind(g, w, sprites, cs, true);
     if (bloodseal) {
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
@@ -2946,6 +2948,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         }
     }
     if (effects) {
+        drawShadowEcho(g,w,sprites,charScale,false);
         drawBlackwind(g, w, sprites, charScale, false);
         drawRiftLash(g, w, sprites, charScale, false);
         for (const auto& zone : w.skyRifts())
@@ -2989,6 +2992,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         if (effects) drawCleaveImpacts(g, w, sprites, true);
     }
     if (effects) {
+        drawShadowEcho(g,w,sprites,charScale,true);
         drawBlackwind(g, w, sprites, charScale, true);
         for (const auto& z : w.dots()) if (z.bloodseal) bloodsealArt::foreground(g, z);
         drawRiftLash(g, w, sprites, charScale, true);
@@ -3414,6 +3418,60 @@ bool Renderer::drawBlackwindLayer(Graphics& g, const Sprites& sprites, int atlas
     markRegion(RectF(x - width * .5f, y - height * .5f, width, height), 2.f);
     drawSheetFrame(g, sheet, frame, x, y, height, flip, flash, alpha);
     return true;
+}
+
+void Renderer::drawShadowEcho(Graphics& g,const World& w,const Sprites& sprites,float scale,bool front) {
+    const auto active=[](const DragonActor& d) {
+        return d.alive && d.skillCast && d.skillCast->shadowEcho.has_value();
+    };
+    if (!active(w.dragon()) && std::none_of(w.party().begin(),w.party().end(),
+         [&](const PartyMember& member) { return active(member.actor); })) return;
+    const Sheet smoke=sprites.fxSheet("shadow","echo_dash");
+    const Sheet snap=sprites.fxSheet("shadow","echo_snap");
+    const Sheet body=sprites.skillSheet("shadow","echo_dash");
+    const auto sat=[](float v){return std::clamp(v,0.f,1.f);};
+    const auto draw=[&](const DragonActor& d) {
+        if(!d.alive || !d.skillCast || !d.skillCast->shadowEcho)return;
+        const auto& cast=*d.skillCast;
+        const auto& route=*cast.shadowEcho;
+        const Vec2 line=route.end-route.from;
+        const Vec2 axis=line.normalized();
+        const Vec2 side{-axis.y,axis.x};
+        const float age=cast.elapsed, p=shadowEcho::progress(age);
+        const float veil=1.f-sat((age-.66f)/.26f);
+        const float baseline=cfg::kDragonRadius*3.f*scale;
+        if(!front) {
+            if(age<shadowEcho::depart && smoke.bmp) {
+                drawSheetFrame(g,smoke,animFrame(age,25.f,smoke.frames,false),route.from.x,route.from.y+15.f*scale,
+                               124.f*scale,cast.facingLeft,0.f,.82f*sat(age/.09f));
+            }
+            if(p>0.f) for(int i=0;i<4;++i) {
+                const float q=p-(i+1)*.14f;
+                if(q<0.f)continue;
+                const Vec2 at=route.from+line*q+side*((i%2==0?1.f:-1.f)*scale*(3.f+4.f*i));
+                const float local=age-(shadowEcho::depart+.045f*(3-i));
+                if(smoke.bmp) drawSheetFrame(g,smoke,animFrame(local,25.f,smoke.frames,false),
+                                              at.x,at.y+12.f*scale,(147.f-10.f*i)*scale,
+                                              cast.facingLeft,0.f,veil*(.85f-.075f*i));
+                if(body.bmp && i<2 && age<.65f) {
+                    const float a=.30f*(1.f-sat((age-.45f)/.20f))*(1.f-.35f*i);
+                    const float cy=at.y+cfg::kDragonRadius-(240.f/256.f-.5f)*baseline;
+                    drawSheetFrame(g,body,6+i*2,at.x,cy,baseline,cast.facingLeft,0.f,a);
+                }
+            }
+            return;
+        }
+        if(age<shadowEcho::hit || !cast.hitDone)return;
+        const float phase=sat((age-shadowEcho::hit)/.27f);
+        const Vec2 impact=route.end-line*phase;
+        if(snap.bmp) drawSheetFrame(g,snap,animFrame(age-shadowEcho::hit,25.f,snap.frames,false),
+                                  impact.x,impact.y,152.f*scale,!cast.facingLeft,0.f,1.f-.72f*phase);
+        const Vec2 previous=route.end-line*std::max(0.f,phase-.62f);
+        Pen flash(col(0xFFB28CDB,(1.f-phase)*.73f),std::max(1.f,2.4f*scale));
+        g.DrawLine(&flash,previous.x,previous.y,impact.x,impact.y);
+    };
+    draw(w.dragon());
+    for(const auto& member:w.party())draw(member.actor);
 }
 
 void Renderer::drawBlackwind(Graphics& g, const World& w, const Sprites& sprites, float charScale, bool front) {
@@ -3932,7 +3990,7 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         for (const auto& member : w.party()) drawCharge(member.actor);
     }
     for (const Fx& f : w.fx()) {
-        if (f.key.rfind("carpet_", 0) == 0) continue;
+        if (f.key == "shadow_echo_tactical" || f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
         if (f.inFront != inFront) continue;  // 이 층이 아니다
         if (f.key == "molten_tick") {

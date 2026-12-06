@@ -6983,6 +6983,8 @@ static void testLegionDefense(Species steel) {
                     CHECK((e.pos.x<LegionDefense::center.x)==(lane==1 || lane==2));
                     CHECK((e.pos.y<LegionDefense::center.y)==(lane==2 || lane==3));
                     CHECK(e.facing==(lane==1 || lane==2?1.f:-1.f));
+                    CHECK(e.kind==roads.arrivalKind(lane,0));
+                    CHECK(!e.defenseHunter && enemyDef(e.kind).role!=EnemyRole::Boss);
                     const auto mid=LegionDefense::route(lane,0,530.f);
                     const auto gate=LegionDefense::route(lane,0,28.f);
                     CHECK(mid.y==origin.y && distance(gate,LegionDefense::center)<LegionDefense::gate);
@@ -7098,6 +7100,7 @@ static void testLegionDefense(Species steel) {
             LegionDefense match;match.reset(mixed);
             int ticks=0,peak=0;
             std::array<double,4> totalDamage{};
+            std::array<std::array<LegionDefense::Arrival,4>,4> lastOpening{};
             for(;ticks<6*60*89;++ticks) {
                 if(match.phase()==LegionDefense::Phase::Deploy) {
                     if(scenario) {
@@ -7109,10 +7112,32 @@ static void testLegionDefense(Species steel) {
                         CHECK(match.planned(main)>match.planned(other));
                         CHECK(match.arrival(main,1)==LegionDefense::Arrival::Runner);
                     }
-                    int hunters=0;
-                    for(int i=0;i<4;++i) for(int j=0;j<match.planned(i);++j)
-                        hunters+=match.arrival(i,j)==LegionDefense::Arrival::Hunter;
+                    using Arrival=LegionDefense::Arrival;
+                    int hunters=0,bosses=0;
+                    std::array<std::array<Arrival,4>,4> currentOpening{};
+                    for(int i=0;i<4;++i) {
+                        const int quota=match.planned(i);
+                        CHECK(quota>=4);
+                        for(int j=0;j<quota;++j) {
+                            const auto role=match.arrival(i,j);
+                            const auto& actual=enemyDef(match.arrivalKind(i,j));
+                            if(j<4) currentOpening[i][j]=role;
+                            CHECK((actual.role==EnemyRole::Boss)==(role==Arrival::Boss));
+                            if(role==Arrival::Hunter) ++hunters;
+                            if(role==Arrival::Boss) {
+                                ++bosses;
+                                CHECK(i==match.focusSector() && j==0);
+                                CHECK(actual.key==(match.wave()==5?"elite-lich":"slime-king"));
+                            }
+                            if(role==Arrival::Ranged) CHECK(actual.attack.kind==EnemyAttackKind::Shot);
+                            if(role==Arrival::Skirmisher) CHECK(actual.attack.kind==EnemyAttackKind::Lunge);
+                        }
+                        if(match.wave()>1) CHECK(currentOpening[i]!=lastOpening[i]);
+                        for(int j=0;j<i;++j) CHECK(currentOpening[j]!=currentOpening[i]);
+                    }
+                    lastOpening=currentOpening;
                     CHECK(hunters==(match.wave()<4?0:match.wave()==4?1:2));
+                    CHECK(bosses==(match.wave()<5?0:1));
                     for(size_t i=0;i<totalDamage.size();++i) {
                         CHECK(match.damageDone(i)>=totalDamage[i]);
                         totalDamage[i]=match.damageDone(i);
@@ -7225,6 +7250,9 @@ static void testSteelDragon(const std::filesystem::path& assets) {
     world.updateWander(0.01f);
     CHECK(actor.anim == AnimState::Move && actor.animTime == 0.f);
 }
+
+#include "shadow_echo_dash.inl"
+#include "shadow_extended.inl"
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
@@ -7358,6 +7386,8 @@ int main(int argc, char** argv) {
         testBoneShot(assets);
         testSteelDragon(assets);
         { Species steel; if (speciesFromKey("steel_dragon",steel)) testLegionDefense(steel); }
+        testShadowEchoDash();
+        testShadowExtendedKit();
         testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");

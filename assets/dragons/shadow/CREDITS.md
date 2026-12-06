@@ -87,3 +87,22 @@ python tools/make_sheet.py --set fx_barrier=<두 원본의 칸을 순서대로 �
 - 몸은 기존 그림자룡을 참고로 **다시 그린 것**이라 대기·이동 시트와 세부 비율이 조금 다를 수 있다(제작 쪽 README).
 - 예전 `skill_claw.png`(12장)·`fx_claw.png`(9장)는 교체했다. git 이력에 남아 있다.
 - 효과 위치(`fx_anchor`·`fx_origin`·`fx_scale`)는 제작 쪽 미리보기 `claw_player.py` 의 배치를 그대로 옮겼다.
+
+### 2026-12-06: boxed body-alpha repair and 흑영 잔향
+
+The old background-plus-floor cleanup had removed many neutral-colored highlights from contiguous muzzle and
+limb scales. The archived raw cells were restored only through the original aligned 256px frame transform and
+the already accepted body's narrow internal closed mask; the new closed boundaries did not move the approved
+body's pivot, nominal size or frame count. Stand/walk/fly/attack/rest and the barrier and breath body sheets
+preserve the original RGB/alpha outside those corrections. The separately authored claw motion receives
+interior-only alpha strengthening; the wispy contours and all pre-existing FX sheets are untouched.
+
+흑영 잔향 (Lv.9, 9s) is a 0.20s stance preparation and true fast movement from 0.20–0.46s. It deals no
+contact damage as the dragon passes. At 0.63s the traversed trail cuts once; occupants are sampled then.
+No untargetable window is granted. The activation/cancel is routed through World for direct and AI combat, and
+the small matching tactical line cue is only needed in the simplified Legion view.
+
+* skill_echo_dash.png: 24 timed poses based on the repaired standing, brace, walk and attack sheets.
+* fx_echo_dash.png / fx_echo_snap.png: 14 and 8 frames of custom assembled RGBA plume/echo artwork, using a
+  newly generated transparent painterly source for Shadow. Formation, traveling trails, cut and dissipate.
+* icon_6.png: matched to the painted returning edge, not an existing skill's icon.

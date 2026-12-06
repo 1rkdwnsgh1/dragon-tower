@@ -213,3 +213,177 @@ desc=윤곽이 흐려져 회피 확률이 4%p 오른다.
 kind=PassiveStat
 stat=dodge
 power=0.04
+
+; Shadow Echo: traversal is positioning; the stored trail cuts once on the delay.
+[skill.6]
+name=흑영 잔향
+desc=검은 연기 속으로 빠르게 미끄러진다. 멈춘 뒤 지나온 연기 자국이 거꾸로 갈라져 그 자리에 남은 적을 한 번 벤다.
+kind=Dash
+level=9
+cooldown=9
+power=2.1
+range=218
+radius=33
+scale_with_size=yes
+motion=echo_dash
+motion_fps=25
+motion_frames=24
+motion_frame_w=256
+fx=echo_dash
+fx_impact=echo_snap
+fx_fps=25
+fx_frame_w=256
+
+; Six Shadow techniques use distinct angular silhouettes and shared unscaled body pivots.
+[skill.7]
+name=먹안개 덫
+desc=적의 발밑에 검은 연기를 남긴다. 범위 안에 머무는 적에게만 지속 피해를 준다.
+kind=Zone
+level=10
+power=0.72
+duration=3.3
+range=330
+radius=87
+cooldown=14
+motion=smoke_trap
+motion_fps=12
+motion_frames=12
+motion_frame_w=256
+fx=smoke_trap
+fx_fps=12
+fx_frame_w=256
+fx_alpha=0.84
+fx_front=no
+fx_windup=0.26
+fx_hold=2.78
+fx_tail=0.26
+scale_with_size=yes
+
+[skill.8]
+name=연무 질주
+desc=몸을 스치는 그늘을 타고 2.8초간 이동 속도 27%, 회피율 7%p가 증가한다.
+kind=Haste
+level=11
+power=0.27
+extra=0.07
+duration=2.8
+cooldown=16
+motion=wisp_haste
+motion_fps=16
+motion_frames=12
+motion_frame_w=256
+fx=wisp_haste
+fx_fps=14
+fx_frame_w=256
+fx_alpha=0.87
+fx_front=no
+fx_windup=0.12
+fx_hold=0.40
+fx_tail=0.30
+
+[skill.9]
+name=그늘 수확
+desc=주변의 어둠을 비늘로 거둬 최대 체력의 12%를 회복한다.
+kind=Heal
+level=12
+power=0.12
+cooldown=23
+motion=shade_mend
+motion_fps=12
+motion_frames=12
+motion_frame_w=256
+fx=shade_mend
+fx_fps=12
+fx_frame_w=256
+fx_windup=0.18
+fx_hold=0.34
+fx_tail=0.31
+
+[skill.10]
+name=월식 쐐기
+desc=고속 쐐기가 직격한 곳에서 갈라져 주변 적에게 작은 폭발 피해와 짧은 감속을 준다.
+kind=Projectile
+level=14
+power=1.65
+extra=0.45
+range=465
+radius=58
+cooldown=13
+motion=moon_spike
+motion_fps=16
+motion_frames=12
+motion_frame_w=256
+fx=moon_spike
+fx_fps=16
+fx_frame_w=256
+fx_windup=0.09
+fx_hold=0.16
+fx_tail=0.16
+scale_with_size=yes
+
+[skill.11]
+name=역영 반격
+desc=가까이 다가온 무리를 검은 날개로 밀어치듯 베고 짧게 멈춰 세운다.
+kind=Burst
+level=16
+power=1.35
+extra=0.48
+radius=110
+cooldown=14
+motion=backlash
+motion_fps=16
+motion_frames=12
+motion_frame_w=256
+fx=backlash
+fx_fps=15
+fx_frame_w=256
+fx_windup=0.11
+fx_hold=0.20
+fx_tail=0.20
+scale_with_size=yes
+
+[skill.12]
+name=삼영 관통
+desc=검은 잔상 세 줄을 좁고 긴 한 줄로 겹쳐 그 경로에 있는 적을 관통한다.
+kind=Line
+level=18
+power=2.15
+range=415
+radius=24
+cooldown=15
+motion=three_umbrae
+motion_fps=16
+motion_frames=12
+motion_frame_w=256
+hit_frame=6
+fx_frame=5
+fx=three_umbrae
+fx_fps=15
+fx_frame_w=256
+fx_windup=0.11
+fx_hold=0.24
+fx_tail=0.20
+scale_with_size=yes
+
+[skill.13]
+name=영야의 날개
+desc=거대한 두 그림자 날개가 닫힌다. 예고 뒤 중심부에는 큰 피해, 가장자리에는 낮은 피해를 준다.
+kind=Burst
+level=20
+ultimate=yes
+power=4.7
+extra=0.5
+radius=245
+cooldown=48
+motion=eclipse_wings
+motion_fps=10
+motion_frames=12
+motion_frame_w=256
+fx=eclipse_wings
+fx_fps=12
+fx_frame_w=256
+fx_windup=0.32
+fx_hold=0.58
+fx_tail=0.32
+fx_alpha=0.88
+scale_with_size=yes

@@ -62,7 +62,8 @@ public:
             {Graphics canvas(&frame);board.draw(canvas,1660,790);canvas.Flush(FlushIntentionSync);}
             return frame.Save((output/name).c_str(),&png,nullptr)==Ok;
         };
-        if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_) return 3;
+        if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_ || !board.entryGate_ ||
+            !board.entryFx_[0] || !board.entryFx_[1] || !board.entryFx_[2]) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
@@ -85,7 +86,25 @@ public:
         if(board.inspectDragon_!=1) return 3;
         panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
         if(board.inspecting_!=-1 || !board.run_.start()) return 3;
-        for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
+        bool capturedImpact=false,capturedTrailing=false;
+        for (int i=0;i<390;++i) {
+            board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
+            if(i==31 && (board.run_.regions()[0].spawned!=0 || board.run_.nextIn(0)>.65f ||
+                          !snap(L"legion-entry-charge.png"))) return 4;
+            if(!capturedImpact && board.entryBursts_[0].order==0) {
+                if(board.run_.regions()[0].spawned!=1 || !snap(L"legion-entry-spawn.png")) return 4;
+                board.fullFx_=true;
+                if(!snap(L"legion-entry-spawn-full.png")) return 4;
+                board.fullFx_=false;
+                capturedImpact=true;
+            }
+            if(!capturedTrailing && board.entryBursts_[0].order==0 && board.entryBursts_[0].elapsed>.23f) {
+                if(!snap(L"legion-entry-trail.png")) return 4;
+                capturedTrailing=true;
+            }
+        }
+        if(!capturedImpact || !capturedTrailing) return 4;
+        for(const auto& burst:board.entryBursts_) if(burst.order<0) return 4;
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
         if(board.quickNext_[0].Width<=0.f || board.chips_.empty()) return 4;
         const int front=board.quickSlot_[0];
@@ -117,7 +136,7 @@ public:
         board.fullFx_=false;
         for(size_t idx:board.run_.regions()[1].members)
             if(auto* d=board.run_.actor(idx)) {d->alive=false;d->hp=0.f;}
-        for (int i=0;i<7;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
+        for (int i=0;i<7;++i) {board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;}
         if (!board.run_.regions()[1].broken || board.run_.owners()[2]!=0 ||
             board.run_.owners()[3]!=2 || !snap(L"legion-redistribution.png")) return 4;
         const auto measure=[&](const wchar_t* file) {
@@ -128,7 +147,7 @@ public:
             int peak=0;
             for(int i=0;i<100;++i) {
                 const auto begin=Clock::now();
-                board.run_.tick(1.f/60.f);board.run_.tick(1.f/60.f);board.clock_+=2.f/60.f;
+                board.stepBattle(1.f/60.f);board.stepBattle(1.f/60.f);board.clock_+=2.f/60.f;
                 {Graphics canvas(&target);board.draw(canvas,1660,790);canvas.Flush(FlushIntentionSync);}
                 if(i>=10) ms.push_back(std::chrono::duration<double,std::milli>(Clock::now()-begin).count());
                 peak=std::max(peak,board.run_.world().aliveEnemyCount());
@@ -163,7 +182,7 @@ public:
                 if(!measure(L"legion-render-dense-qa.txt")) return 5;
                 denseTest=true;
             }
-            board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;
+            board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
             if(!hunterLive && std::any_of(board.run_.world().zones().begin(),board.run_.world().zones().end(),
                                         [](const AttackZone& z){return z.defenseHunter;})) {
                 if(!snap(L"legion-hunter-pursuit.png")) return 5;
@@ -180,7 +199,7 @@ public:
         accumulator_+=std::clamp(dt,0.f,.10f);
         int steps=0;
         while (accumulator_>=1.f/60.f && steps++<6) {
-            run_.tick(1.f/60.f); accumulator_-=1.f/60.f;
+            stepBattle(1.f/60.f); accumulator_-=1.f/60.f;
         }
         // All lanes are redrawn in one bounded pass, not four layered Windows surfaces.
         drawBudget_+=dt;
@@ -193,7 +212,27 @@ private:
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
     std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,mapSample_,fieldPanel_;
-    std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_;
+    std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_,entryGate_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,3> entryFx_;
+    struct EntryBurst { int order=-1; float elapsed=1.f; };
+    std::array<EntryBurst,LegionDefense::sectors> entryBursts_{};
+    void stepBattle(float dt) {
+        using Phase=LegionDefense::Phase;
+        const auto phase=run_.phase();
+        const auto wave=run_.wave();
+        std::array<int,LegionDefense::sectors> before{};
+        for(size_t i=0;i<before.size();++i) before[i]=run_.regions()[i].spawned;
+        run_.tick(dt);
+        if(phase!=Phase::Fighting || run_.phase()!=Phase::Fighting || run_.wave()!=wave) {
+            entryBursts_={};return;
+        }
+        for(size_t i=0;i<before.size();++i) {
+            auto& gate=entryBursts_[i];
+            gate.elapsed=std::min(1.f,gate.elapsed+dt);
+            if(run_.regions()[i].spawned>before[i])
+                gate={run_.regions()[i].spawned-1,0.f};
+        }
+    }
     std::unique_ptr<Gdiplus::FontFamily> fontFamily_;
     std::array<std::unique_ptr<Gdiplus::Font>,64> fonts_{};
     std::array<int,4> terrainKeys_{};
@@ -244,6 +283,7 @@ private:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
+                self->entryGate_.reset();self->entryFx_={};self->entryBursts_={};
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -354,6 +394,10 @@ private:
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
             bastion_=sprites_->loadLegionHud("bastion");
             incoming_=sprites_->loadLegionHud("incoming");
+            entryGate_=sprites_->loadLegionHud("entry_gate");
+            entryFx_[0]=sprites_->loadLegionHud("entry_charge");
+            entryFx_[1]=sprites_->loadLegionHud("entry_flash");
+            entryFx_[2]=sprites_->loadLegionHud("entry_embers");
             crest_=sprites_->loadLegionHud("crest");
             if(auto card=sprites_->loadLegionHud("sector_card")) {
                 sectorCard_=std::make_unique<Bitmap>(325,102,PixelFormat32bppPARGB);
@@ -574,12 +618,22 @@ private:
             const float end=right?worldW+edgeHall_*.65f:-edgeHall_*.65f;
             Pen approach(Color(51,184,151,112),12.f);approach.SetEndCap(LineCapRound);
             g.DrawLine(&approach,entry.x,entry.y,end,entry.y);
-            const float edge=right?worldW-28.f:28.f;
-            Pen lintel(Color(134,211,179,116),2.4f);lintel.SetDashStyle(DashStyleDash);
-            g.DrawLine(&lintel,edge,entry.y-34.f,edge,entry.y+34.f);
-            SolidBrush post(Color(220,168,140,94));
-            g.FillEllipse(&post,edge-4.f,entry.y-37.f,8.f,8.f);
-            g.FillEllipse(&post,edge-4.f,entry.y+29.f,8.f,8.f);
+            if(entryGate_) {
+                // The arch is scenery behind the combat line; its mouth matches the scheduled spawn.
+                const auto placed=g.Save();
+                g.TranslateTransform(entry.x,entry.y);
+                if(right) g.ScaleTransform(-1.f,1.f);
+                g.DrawImage(entryGate_.get(),Gdiplus::RectF(-73.f,-83.f,120.f,115.f));
+                g.Restore(placed);
+            } else {
+                const float edge=right?worldW-28.f:28.f;
+                Pen lintel(Color(134,211,179,116),2.4f);lintel.SetDashStyle(DashStyleDash);
+                g.DrawLine(&lintel,edge,entry.y-34.f,edge,entry.y+34.f);
+                SolidBrush post(Color(220,168,140,94));
+                g.FillEllipse(&post,edge-4.f,entry.y-37.f,8.f,8.f);
+                g.FillEllipse(&post,edge-4.f,entry.y+29.f,8.f,8.f);
+            }
+            drawEntryActivity(g,i,fighting);
         }
         // Both arrival arrows and forecast route use their scheduled road and spread.
         using Arrival=LegionDefense::Arrival;
@@ -592,7 +646,9 @@ private:
             const float x=LegionDefense::entryX-4.f;
             const auto kind=run_.arrival(i,order);
             const bool focus=run_.wave()>1 && i==run_.focusSector();
-            const Color ink=kind==Arrival::Hunter?hunterInk:kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
+            const Color ink=kind==Arrival::Hunter?hunterInk:kind==Arrival::Boss?Color(255,255,111,90):
+                kind==Arrival::Ranged?Color(255,183,171,246):kind==Arrival::Skirmisher?Color(255,140,215,192):
+                focus?Color(255,248,177,104):Color(255,214,143,113);
             const float power=deploy?(focus?.9f:.62f):.59f+(1.f-until/1.05f)*.46f;
             const int n=focus || kind==Arrival::Boss?3:2;
             for(int k=0;k<n;++k) {
@@ -1046,11 +1102,12 @@ private:
             }
             const int total=deploy?run_.planned(i):regions[i].quota;
             if(deploy) {
-                int fast=0,heavy=0,boss=0,hunters=0;
+                int fast=0,heavy=0,boss=0,hunters=0,specialists=0;
                 for(int order=0;order<total;++order) {
                     const auto a=run_.arrival(i,order);
                     fast+=a==Arrival::Runner;heavy+=a==Arrival::Heavy;boss+=a==Arrival::Boss;
                     hunters+=a==Arrival::Hunter;
+                    specialists+=a==Arrival::Ranged || a==Arrival::Skirmisher;
                 }
                 const bool focus=run_.wave()>1 && i==run_.focusSector();
                 auto stat=(focus?std::wstring(L"주공  ·  "):std::wstring(L"진입  ·  "))+std::to_wstring(total)+L"마리";
@@ -1058,6 +1115,7 @@ private:
                 if(heavy) stat+=L"  중장갑 "+std::to_wstring(heavy);
                 if(boss) stat+=L"  보스 "+std::to_wstring(boss);
                 if(hunters) stat+=L"  사냥꾼 "+std::to_wstring(hunters);
+                if(specialists && stat.size()<=22) stat+=L"  특수 "+std::to_wstring(specialists);
                 label(stat,731,y+77.f,11,(focus || hunters)?gold:soft);
             }
             const Gdiplus::RectF detail(966.f,y+75.f,40.f,17.f);
@@ -1077,6 +1135,43 @@ private:
         fill(action_,Color(255,115,81,49));
         label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865+panelShift_,717,14,light,true);
         g.Restore(page);
+    }
+    void drawEntryActivity(Gdiplus::Graphics& g,int sector,bool fighting) {
+        using namespace Gdiplus;
+        if(!fighting) return;
+        const auto& region=run_.regions()[sector];
+        const auto& burst=entryBursts_[sector];
+        const auto draw=[&](int frame,Vec2 at,float wide,float high,float alpha) {
+            auto* sprite=entryFx_[frame].get();
+            if(!sprite || alpha<=0.f) return;
+            const ColorMatrix fade{{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},
+                                    {0,0,0,alpha,0},{0,0,0,0,1}}};
+            ImageAttributes opacity;opacity.SetColorMatrix(&fade);
+            g.DrawImage(sprite,Gdiplus::RectF(at.x-wide*.5f,at.y-high*.66f,wide,high),0,0,
+                static_cast<float>(sprite->GetWidth()),static_cast<float>(sprite->GetHeight()),UnitPixel,&opacity);
+        };
+        constexpr float warning=.62f;
+        const float remaining=run_.nextIn(sector);
+        if(region.spawned<region.quota && remaining<warning) {
+            // If the global cap delays an entrance, keep the window charged without playing a false release.
+            const float charge=1.f-remaining/warning;
+            const float pulse=.88f+.12f*std::sin(static_cast<float>(run_.age())*16.f);
+            const auto at=LegionDefense::route(sector,region.spawned,LegionDefense::entryX);
+            draw(0,at,52.f+17.f*charge,66.f+22.f*charge,(.23f+.66f*charge)*pulse);
+        }
+        if(burst.order<0 || burst.elapsed>=.46f) return;
+        const auto at=LegionDefense::route(sector,burst.order,LegionDefense::entryX);
+        const auto type=run_.arrival(sector,burst.order);
+        const float scale=type==LegionDefense::Arrival::Boss?1.36f:type==LegionDefense::Arrival::Hunter?1.14f:1.f;
+        const float t=burst.elapsed;
+        if(t<.22f) {
+            const float q=t/.22f;
+            draw(1,at,(80.f+29.f*q)*scale,(102.f+18.f*q)*scale,1.f-q*q);
+        }
+        if(t>.10f) {
+            const float q=(t-.10f)/.36f;
+            draw(2,at,(90.f+39.f*q)*scale,(92.f+17.f*q)*scale,.90f*(1.f-q));
+        }
     }
     static void drawTacticalFx(Gdiplus::Graphics& g,const World& world) {
         using namespace Gdiplus;

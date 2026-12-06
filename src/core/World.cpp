@@ -1345,7 +1345,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             p.defenseDamageOwner=defenseDamageOwner();
             p.pos = d.pos;
             p.targetId = t->id;
-            p.speed = cfg::kProjectileSpeed * 1.1f;
+            p.speed = cfg::kProjectileSpeed * (sp.key=="shadow" && s.motion=="moon_spike"?1.48f:1.1f);
             p.damage = d.attack() * s.power;
             p.big = true;
             p.appliesCurse = sp.key == "revenant" && s.appliesCurse;
@@ -1355,6 +1355,20 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             break;
         }
         case SkillKind::Burst: {
+            if (sp.key=="shadow" && s.ultimate && s.motion=="eclipse_wings") {
+                if (i!=ultimateSkill() || ultimateBlockedReason(true) || skillRadius(s)<=0.f) return false;
+                const float radius=skillRadius(s);
+                if(aiChoice && std::none_of(enemies_.begin(),enemies_.end(),[&](const Enemy& e) {
+                    return !e.hopping() && inSkillCircle(e,d.pos,radius,sizeScale_);
+                })) return false;
+                SkillCast cast;
+                cast.skill=i;cast.hitTime=.76f;cast.lockTime=1.20f;
+                cast.facingLeft=d.facing.x<0.f;
+                cast.shadowEclipse=SkillCast::ShadowEclipse{d.pos,radius,d.attack()*s.power};
+                d.skillCast=cast;d.animTime=0.f;d.moving=false;
+                addSkillFx(s,FxType::Ring,d.pos,d.pos,radius,cast.lockTime,0xFFAB84DB);
+                return true;
+            }
             if (s.demonRedLaw) {
                 if (i != ultimateSkill() || ultimateBlockedReason(true) || !d.alive ||
                     (d.riftLash && !d.riftLash->hit) || skillRadius(s) <= 0.f) return false;
@@ -1634,6 +1648,25 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             break;
         }
         case SkillKind::Dash: {
+            if (s.usesShadowEcho()) {
+                if (sp.key != "shadow" || !d.alive || d.held || d.flying || d.dashTime > 0.f) return false;
+                const Enemy* t = nearestEnemy(d.pos, s.range + skillRadius(s));
+                if (aiChoice && (!t || distance(d.pos,t->pos) > s.range + skillRadius(s))) return false;
+                Vec2 aim = moveInput.length() > .01f ? moveInput.normalized()
+                                                       : (t ? (t->pos-d.pos).normalized() : facingDir.normalized());
+                if (aim.length() <= .01f) aim={1.f,0.f};
+                const Vec2 end = bounds_.clampPoint(d.pos+aim*s.range,cfg::kDragonRadius);
+                if (distance(d.pos,end) < 8.f) return false;
+                SkillCast cast;
+                cast.skill=i; cast.aim=aim; cast.facingLeft=aim.x < 0.f;
+                cast.hitTime=shadowEcho::hit; cast.lockTime=shadowEcho::duration;
+                cast.shadowEcho=shadowEcho::Trail{d.pos,end,skillRadius(s),d.attack()*s.power};
+                d.skillCast=cast;
+                d.animTime=0.f;
+                d.facing={cast.facingLeft?-1.f:1.f,0.f};
+                d.moving=false;
+                break;
+            }
             Enemy* t = nearestEnemy(d.pos, s.range + 150.f);
             if (aiChoice && !t) return false;
             Vec2 dir = t ? (t->pos - d.pos).normalized() : facingDir;
@@ -1804,6 +1837,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
         d.skillMotion = -1;
     }
     if (d.breath && d.breath->skill == i && !s.usesUmbralBreath()) hold = std::max(hold, d.breath->length());
+    if (s.usesShadowEcho() && d.skillCast) hold = shadowEcho::duration;
     if ((s.soulfire || s.spectralCleave || s.boneShot || s.demonBlackwind || s.demonRiftbolt || s.steelShatterburst || s.steelWingGust) && d.skillCast) hold = d.skillCast->lockTime;
     if (!s.usesFurnaceBreath()) setDragonAnim(AnimState::Attack, hold);
     addText(s.name, d.pos - Vec2{0.f, 78.f}, sp.color | 0xFF000000, 15.f, 0.9f);
@@ -2323,6 +2357,48 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             d.animHold = 0.f;
             d.skillCast.reset();
         }
+        return;
+    }
+    if (c.shadowEclipse) {
+        const auto& night=*c.shadowEclipse;
+        if(combatEnded) {d.skillCast.reset();return;}
+        if(!c.hitDone && c.elapsed+epsilon>=c.hitTime) {
+            c.hitDone=true;
+            for(Enemy& e:enemies_) {
+                if(e.hopping() || !inSkillCircle(e,night.center,night.radius,sizeScale_)) continue;
+                const bool inner=distance(e.pos,night.center)<=night.radius*.57f;
+                if(damageEnemy(e,night.damage*(inner?1.f:.62f)) && inner &&
+                    enemyDef(e.kind).role!=EnemyRole::Boss)
+                    e.stun=std::max(e.stun,s.extra);
+            }
+            addFx(FxType::Hit,night.center,night.center,night.radius,.28f,0xFFD1ACF6);
+        }
+        if(c.elapsed+epsilon>=c.lockTime) d.skillCast.reset();
+        return;
+    }
+    if (c.shadowEcho) {
+        const auto& trail = *c.shadowEcho;
+        if (combatEnded) {
+            d.skillCast.reset();
+            return;
+        }
+        if (previous < shadowEcho::arrive) {
+            const float t=shadowEcho::progress(c.elapsed);
+            d.pos=trail.from+(trail.end-trail.from)*t;
+        }
+        if (!c.hitDone && c.elapsed + epsilon >= c.hitTime) {
+            c.hitDone=true;
+            for (Enemy& e : enemies_) {
+                if (!e.alive || e.hopping() ||
+                    distancePointSegment(e.pos,trail.from,trail.end)>trail.radius+scaledBody(e.radius,sizeScale_))
+                    continue;
+                damageEnemy(e,trail.damage);
+            }
+            // Lightweight tactical pass (the painted assets are displayed by the full renderer).
+            addFx(FxType::LineBlast,trail.from,trail.end,trail.radius,.22f,0xFF9F77CB);
+            fx_.back().key="shadow_echo_tactical";
+        }
+        if (c.elapsed + epsilon >= c.lockTime) d.skillCast.reset();
         return;
     }
     if (c.redLaw) {
@@ -3668,11 +3744,11 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
             }
         }
     }
-    if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt && !d.skillCast->redLaw)) advanceSkillCast(dt);
+    if (!d.skillCast || (!d.skillCast->blackwind && !d.skillCast->riftbolt && !d.skillCast->redLaw && !d.skillCast->shadowEcho)) advanceSkillCast(dt);
     if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
     // 2026-11-18: 타격 전 직접 조작 회피는 시전을 끊고 회피한다(쿨타임 일부 반환).
     if (mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f && d.skillCast &&
-        !d.skillCast->redLaw && !d.skillCast->hitDone)
+        !d.skillCast->redLaw && !d.skillCast->shadowEclipse && (!d.skillCast->shadowEcho || d.skillCast->elapsed < shadowEcho::depart) && !d.skillCast->hitDone)
         cancelSkillCast(cfg::kSkillCastCancelCooldown);
     if (d.riftLash && !d.riftLash->hit && mode == CombatMode::Direct && in.dodge && d.dodgeCd <= 0.f) {
         d.riftLash.reset();
@@ -3905,10 +3981,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
     updateEnemies(dt);
     // Demon delayed strikes sample actual positions after movement.
-    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw)) advanceSkillCast(dt);
+    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw || d.skillCast->shadowEcho)) advanceSkillCast(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& member = party_[static_cast<size_t>(k)].actor;
-        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt &&
+        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt && !member.skillCast->shadowEcho &&
                                !(defenseCombat_ && member.skillCast->redLaw))) continue;
         swapAlly(k);
         advanceSkillCast(dt);
@@ -4043,6 +4119,19 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
             const SpeciesDef& psp = speciesDef(p.casterSpecies.value_or(d.species));
             const SkillDef* ps = (p.skill >= 0 && p.skill < static_cast<int>(psp.skills.size()))
                                      ? &psp.skills[static_cast<size_t>(p.skill)] : nullptr;
+            if(ps && psp.key=="shadow" && ps->motion=="moon_spike") {
+                const float reach=skillRadius(*ps);
+                for(Enemy& other:enemies_) {
+                    if(!other.alive || other.id==p.targetId || other.hopping() || distance(other.pos,t->pos)>reach) continue;
+                    if(damageEnemy(other,p.damage*ps->extra) && other.alive &&
+                       enemyDef(other.kind).role!=EnemyRole::Boss &&
+                       (other.breathSlowLeft<=0.f || other.breathMoveFactor>=.68f)) {
+                        other.breathMoveFactor=.68f;
+                        other.breathSlowLeft=std::max(other.breathSlowLeft,.8f);
+                    }
+                }
+                addFx(FxType::Ring,t->pos,t->pos,reach,.25f,psp.color|0xFF000000);
+            }
             if (ps && !ps->fxImpact.empty()) {
                 SkillDef hit = *ps;
                 hit.fx = ps->fxImpact;  // 맞는 순간용 시트로 바꿔 띄운다

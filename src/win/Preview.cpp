@@ -236,7 +236,7 @@ bool PreviewWindow::load(const fs::path& path) {
     const auto name = dir.filename().u8string();
     auto parsed = parseDragonText(contents, name.empty() ? "preview" : name, nullptr);
     const EnemyDef* targetArt = nullptr;
-    if (parsed.def.key == "demon" || std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
+    if (parsed.def.key == "demon" || parsed.def.key == "shadow" || std::any_of(parsed.def.skills.begin(), parsed.def.skills.end(),
                     [](const SkillDef& sk) { return sk.spectralCleave || sk.furnaceBurst || sk.coreOverheat || sk.heatBladeStorm || sk.carpetBombardment || sk.furnaceGate; })) {
         loadEnemyFolders(dir.parent_path().parent_path() / "enemies");
         if (!enemyFromKey("goblin", cleaveTargetKind_)) cleaveTargetKind_ = defaultMelee();
@@ -356,6 +356,21 @@ void PreviewWindow::reset() {
             enemy.stun = 10000.f;
             enemy.facing = -direction;
             if (i == 0) target_ = enemy.pos;
+        }
+    } else if (def.key=="shadow" && (sk->motion=="eclipse_wings" || sk->motion=="backlash" || sk->motion=="moon_spike")) {
+        const float lunges=sk->motion=="moon_spike"?190.f:sk->motion=="backlash"?68.f:88.f;
+        const float step=sk->motion=="eclipse_wings"?72.f:sk->motion=="backlash"?35.f:43.f;
+        for(int i=0;i<3;++i) {
+            Vec2 pt=origin+Vec2{direction*(lunges+i*step),i==1?28.f:-12.f};
+            auto& enemy=world_.spawnEnemy(cleaveTargetKind_,1,pt,false);
+            enemy.stun=10000.f;enemy.hp=enemy.maxHp=dragon.attack()*15.f;enemy.facing=-direction;
+        }
+    } else if (sk->usesShadowEcho()) {
+        for(int i=0;i<3;++i) {
+            Vec2 pt=origin+Vec2{direction*(90.f+float(i)*55.f),i==2?75.f:0.f};
+            auto& enemy=world_.spawnEnemy(cleaveTargetKind_,1,pt,false);
+            enemy.stun=10000.f; enemy.hp=enemy.maxHp=dragon.attack()*12.f;
+            enemy.facing=-direction;
         }
     } else if (sk->demonSpire) {
         // Three acquired targets plus a fourth, outside from the start. The third exits during seek().
@@ -620,6 +635,8 @@ void PreviewWindow::reset() {
     for (const Fx& effect : world_.fx()) duration_ = std::max(duration_, effect.duration - effect.t);
     for (const DotZone& zone : world_.dots()) duration_ = std::max(duration_, zone.duration);
     if (sk->demonSkyRift) duration_ = std::max(duration_, sk->duration);
+    if(sk->usesShadowEcho()) duration_=shadowEcho::duration+.18f;
+    if (def.key=="shadow" && sk->motion=="eclipse_wings") duration_=1.40f;
     if (sk->demonRiftbolt) duration_ = demonRiftbolt::duration + .18f;
     if (sk->demonRecall) duration_ = captureGateCluster_ ? demonRecall::finish+sk->duration+.3f :
                                                         3.15f+demonRecall::finish+.7f;
@@ -651,6 +668,7 @@ void PreviewWindow::reset() {
     if (sk->usesFurnaceBreath()) stepFps_ = 25.f;
     if (sk->demonBackdraft) stepFps_ = backdraft::fps;
     if (sk->furnaceGate) stepFps_ = furnaceGate::fps;
+    if(sk->usesShadowEcho())stepFps_=25.f;
     if (sk->demonBlackwind || sk->demonRiftbolt) stepFps_ = demonBlackwind::fps;
     if (sk->demonSpire) stepFps_ = 30.f;
     if (sk->steelReforge) stepFps_ = steelReforge::fps;
@@ -913,7 +931,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const auto started = Clock::now();
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
-            steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
+            steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
                 sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
             sk && sk->demonAbyssLedger,{shearCapture?pixels.data():nullptr,width,height});
@@ -1077,7 +1095,7 @@ void PreviewWindow::paint() {
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->usesShadowEcho() || sk->motion=="eclipse_wings" || sk->motion=="moon_spike" || sk->motion=="backlash" || sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
                                                false, sk && sk->demonAbyssLedger);
             }
         }
