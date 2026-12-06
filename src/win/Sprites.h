@@ -126,6 +126,8 @@ public:
     std::unique_ptr<Gdiplus::Bitmap> loadTowerBackground(int zone) const;
 
     std::unique_ptr<Gdiplus::Bitmap> loadLegionTerrain() const;
+    std::unique_ptr<Gdiplus::Bitmap> loadLegionMapPainting() const;
+    std::unique_ptr<Gdiplus::Bitmap> loadLegionFieldPanel() const;
     int loadedCount() const { return static_cast<int>(images_.size()); }
     int sheetCount() const { return static_cast<int>(sheets_.size()); }
     const std::vector<std::string>& warnings() const { return warnings_; }

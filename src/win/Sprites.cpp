@@ -1367,6 +1367,12 @@ UiPiece Sprites::ui(const std::string& skinKey, const std::string& name) const {
     return UiPiece{};
 }
 
+std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionMapPainting() const {
+    return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_frontier_map.png");
+}
+std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionFieldPanel() const {
+    return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_field_panel.png");
+}
 std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionTerrain() const {
     return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_biome_atlas.png");
 }

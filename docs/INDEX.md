@@ -22,7 +22,7 @@
 | **스프라이트 시트·스킬 이펙트** | [character-pipeline.md](character-pipeline.md) 4장 → [quality-tools.md](quality-tools.md) 5장(`check_sheets.py`) |
 | **전투 스킬 제작·비교 검수** | [skill-production.md](skill-production.md) → [Codex 스킬](../.agents/skills/dragon-tower-skill-production/SKILL.md) |
 | **브레스 규칙·FX 성능** | [공통 피격·넉백 규칙](skill-production.md#브레스-공통-피격넉백-규칙) · [FX 최적화 검수](characters/fx-performance.md) |
-| **용군단 방어전** | [원형 지도와 수비 구역 분담](legion-defense.md) |
+| **용군단 방어전** | [산악 변경 지도와 수비 구역 분담](legion-defense.md) |
 | **드래곤 4종 전투 성능** | [파티 전투 재현·비교](party-render-performance.md) |
 | **각성 화석룡 골각 사출** | [확정 규칙](game-design.md#awakened-bone-shot-rules) → [승인 에셋·검수 기록](characters/revenant-dragon-progress.md#awakened-bone-shot-2026-11-23) |
 | **탑 층 구성** | [../assets/tower/README.md](../assets/tower/README.md) → [tower-100-design.md](tower-100-design.md) |
@@ -57,7 +57,7 @@
 - [roadmap.md](roadmap.md) — 개발 단계와 체크포인트
 - [character-pipeline.md](character-pipeline.md) — 캐릭터 이미지·애니메이션·스킬 적용 규격
 - [skill-production.md](skill-production.md) — 전투 스킬 제작 표준, 명세·검수 양식, 망령익참 사례와 [Codex 스킬](../.agents/skills/dragon-tower-skill-production/SKILL.md)
-- [legion-defense.md](legion-defense.md) — 중앙 거점을 지키는 원형 전장과 구역 확장
+- [legion-defense.md](legion-defense.md) — 중앙 거점을 지키는 변경 전장과 구역 확장
 - [party-render-performance.md](party-render-performance.md) — 4종 필드 보스 부하 재현과 렌더 검수
 - [tower-100-design.md](tower-100-design.md) · [tower-100-bosses.md](tower-100-bosses.md) · [monster-boss-skills.md](monster-boss-skills.md) — 탑 100층 설계·보스·몬스터 스킬
 - [quality-tools.md](quality-tools.md) — 빌드 확인·새니타이저·퍼저·정적 분석·시트 검사
