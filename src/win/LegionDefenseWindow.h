@@ -815,7 +815,8 @@ private:
                 const BYTE* paving=nullptr;
                 float pavingOpacity=0.f;
                 // Match the width of the established approach road. Feather the edge into the existing rocks.
-                const float cross=(worldY-roadY)/49.f;
+                const float verge=36.f+2.8f*std::sin(col.worldX*.043f)+1.8f*std::sin(col.worldX*.11f);
+                const float cross=(worldY-roadY)/verge;
                 if(roadTheme>=1 && roadTheme<=2 && col.fade>0.f && std::abs(cross)<1.f) {
                     const auto& tile=joins[roadTheme-1];
                     if(tile.locked) {
@@ -824,8 +825,8 @@ private:
                         const int sx=std::clamp(static_cast<int>(u*(tile.w-1)),0,tile.w-1);
                         const int sy=std::clamp(static_cast<int>((.5f+.5f*cross)*(tile.h-1)),0,tile.h-1);
                         paving=static_cast<const BYTE*>(tile.pixels.Scan0)+sy*tile.pixels.Stride+4*sx;
-                        const float taper=1.f-std::clamp((std::abs(cross)-.50f)*2.f,0.f,1.f);
-                        pavingOpacity=(paving[3]/255.f)*col.fade*taper*.86f;
+                        const float vergeFade=1.f-std::clamp((std::abs(cross)-.34f)/.66f,0.f,1.f);
+                        pavingOpacity=(paving[3]/255.f)*col.fade*vergeFade*vergeFade*.73f;
                     }
                 }
                 for(int ch=0;ch<3;++ch) {
