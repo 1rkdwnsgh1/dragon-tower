@@ -1,4 +1,5 @@
 #include "core/Game.h"
+#include "core/LegionDefense.h"
 
 #include "core/Economy.h"
 
@@ -1310,6 +1311,41 @@ bool Game::hatchEgg() {
     const Species s = static_cast<Species>(rng_.range(0, speciesCount() - 1));
     addDragonToStable(makeDragonRecord(s));
     notify(speciesDef(s).name + "이(가) 알에서 태어났습니다.", kGood, 3.5f);
+    return true;
+}
+
+const char* Game::legionPotionBlockedReason(const LegionDefense& run,size_t rosterIndex,PotionKind k) const {
+    if(static_cast<unsigned>(k)>=static_cast<unsigned>(kPotionKinds)) return "알 수 없는 물약입니다.";
+    if(inTowerFlow() || screen_==Screen::Tower) return "탑에 있는 동안에는 쓸 수 없습니다.";
+    if(run.phase()!=LegionDefense::Phase::Fighting) return "방어전 전투 중에만 사용합니다.";
+    const auto* actor=run.actor(rosterIndex);
+    if(!actor || !actor->alive || actor->hp<=0.f) return "살아 있는 방어 드래곤을 골라 주세요.";
+    if(save_.potion(k)<=0) return "보유한 물약이 없습니다.";
+    switch(k) {
+        case PotionKind::Small:
+        case PotionKind::Large: if(actor->hp>=actor->stats.maxHp) return "이미 체력이 가득 찼습니다."; break;
+        case PotionKind::Fury: if(actor->furyTime>0.f) return "이미 분노 물약이 적용 중입니다."; break;
+        case PotionKind::Guard: if(actor->guardTime>0.f) return "이미 수호 물약이 적용 중입니다."; break;
+        case PotionKind::Swift: if(actor->swiftTime>0.f) return "이미 신속 물약이 적용 중입니다."; break;
+    }
+    return nullptr;
+}
+
+bool Game::drinkLegionPotion(LegionDefense& run,size_t rosterIndex,PotionKind k) {
+    if(legionPotionBlockedReason(run,rosterIndex,k)) return false;
+    auto& actor=*run.actor(rosterIndex);
+    --save_.potion(k);
+    switch(k) {
+        case PotionKind::Small:
+        case PotionKind::Large:
+            actor.hp=std::min(actor.stats.maxHp,actor.hp+actor.stats.maxHp*
+                (k==PotionKind::Small?cfg::kPotionSmallHeal:cfg::kPotionLargeHeal));
+            break;
+        case PotionKind::Fury: actor.furyTime=cfg::kFuryTime; break;
+        case PotionKind::Guard: actor.guardTime=cfg::kGuardTime; break;
+        case PotionKind::Swift: actor.swiftTime=cfg::kSwiftTime; break;
+    }
+    saveRequested_=true;
     return true;
 }
 

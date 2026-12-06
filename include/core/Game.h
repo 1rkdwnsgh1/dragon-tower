@@ -11,6 +11,8 @@
 
 namespace dt {
 
+class LegionDefense;
+
 enum class Screen {
     Select,        // 드래곤 선택
     Desktop,       // 바탕화면(사냥 또는 대기)
@@ -223,6 +225,8 @@ public:
     int carryLarge() const { return carried(PotionKind::Large); }
     // 탑 안에서 물약을 마신다. kPotionDrinkTime 동안 이동이 느려지고 끝나면 회복한다.
     bool drinkPotion(PotionKind k);
+    const char* legionPotionBlockedReason(const LegionDefense& run, size_t rosterIndex, PotionKind k) const;
+    bool drinkLegionPotion(LegionDefense& run, size_t rosterIndex, PotionKind k);
     // ---- 탑 100층 T7: 필드 보스 4마리 파티(2026-11-24 사용자 결정) ----
     bool fieldBossFloorSelected() const { return floorType(selectedTowerFloor_) == FloorType::FieldBoss; }
     // 진입 경고창에서 고른 출전 드래곤(DragonRecord::id). 지금 띄운 드래곤은 늘 들어 있다.

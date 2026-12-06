@@ -1,0 +1,46 @@
+static void testLegionPotionShop() {
+    SaveData save;
+    save.hasDragon=true;
+    DragonRecord a;
+    a.id=17;a.species=Species::Fire;a.level=9;a.alive=true;
+    DragonRecord b=a;b.id=18;b.species=Species::Earth;
+    save.stable={a,b};save.activeIndex=0;save.dragon=a;
+    save.credits=650;save.potionSmall=1;save.potionFury=1;save.potionGuard=1;save.potionSwift=1;
+    Game game;game.init(save,kDesk);game.consumeSaveRequest();
+    LegionDefense run;run.reset(save.stable);
+    CHECK(game.legionPotionBlockedReason(run,0,PotionKind::Small)!=nullptr);
+    CHECK(!game.drinkLegionPotion(run,0,PotionKind::Small));
+    CHECK(game.save().potionSmall==1 && !game.consumeSaveRequest());
+    CHECK(run.start());
+    auto* first=run.actor(0);auto* second=run.actor(1);
+    CHECK(first && second);
+    if(!first || !second)return;
+    CHECK(game.legionPotionBlockedReason(run,1,PotionKind::Small)!=nullptr);
+    CHECK(!game.drinkLegionPotion(run,50,PotionKind::Small));
+    CHECK(!game.drinkLegionPotion(run,1,static_cast<PotionKind>(100)));
+    const float originalMain=game.world().dragon().hp, originalFirst=first->hp;
+    second->hp=second->stats.maxHp*.5f;
+    CHECK(game.buy(ShopItem::PotionSmall));
+    CHECK(game.save().potionSmall==2 && game.save().credits==650-cfg::kPotionSmallPrice);
+    CHECK(game.consumeSaveRequest());
+    CHECK(game.drinkLegionPotion(run,1,PotionKind::Small));
+    CHECK(game.save().potionSmall==1 && game.consumeSaveRequest());
+    CHECK(std::fabs(second->hp-second->stats.maxHp*.8f)<.01f);
+    CHECK(first->hp==originalFirst && game.world().dragon().hp==originalMain);
+    CHECK(game.drinkLegionPotion(run,1,PotionKind::Small));
+    CHECK(second->hp==second->stats.maxHp && game.save().potionSmall==0);
+    CHECK(!game.drinkLegionPotion(run,1,PotionKind::Small));
+    CHECK(game.drinkLegionPotion(run,1,PotionKind::Fury)&&second->furyTime==cfg::kFuryTime);
+    CHECK(game.drinkLegionPotion(run,1,PotionKind::Guard)&&second->guardTime==cfg::kGuardTime);
+    CHECK(game.drinkLegionPotion(run,1,PotionKind::Swift)&&second->swiftTime==cfg::kSwiftTime);
+    CHECK(first->furyTime==0.f && game.world().dragon().furyTime==0.f);
+    CHECK(!game.drinkLegionPotion(run,1,PotionKind::Swift));
+    second->alive=false;second->hp=0.f;
+    CHECK(game.buy(ShopItem::PotionLarge));
+    CHECK(!game.drinkLegionPotion(run,1,PotionKind::Large));
+    CHECK(second->hp==0.f&&game.save().potionLarge==1);
+    const auto snap=game.snapshotForSave();
+    CHECK(snap.potionSmall==0 && snap.potionLarge==1 &&
+          snap.credits==650-cfg::kPotionSmallPrice-cfg::kPotionLargePrice);
+    CHECK(std::fabs(snap.dragon.hp-originalMain)<.01f);
+}

@@ -474,7 +474,11 @@ void App::setUserHidden(bool on) {
 }
 
 void App::tick(float dt) {
-    if (legionDefense_.active()) {legionDefense_.tick(dt);return;}
+    if (legionDefense_.active()) {
+        legionDefense_.tick(dt);
+        if (game_.consumeSaveRequest()) saveNow();
+        return;
+    }
     time_ += dt;
     fullscreenTimer_ += dt;
     if (fullscreenTimer_ >= 0.25f) {
@@ -582,7 +586,7 @@ void App::onClick(float lx, float ly) {
 }
 
 void App::openLegionDefense() {
-    if (game_.hasDragon() && !legionDefense_.open(inst_,overlay_,game_.stable(),game_.dragonRecord(),sprites_))
+    if (game_.hasDragon() && !legionDefense_.open(inst_,overlay_,game_.stable(),game_.dragonRecord(),sprites_,game_))
         game_.notify("용군단 방어전 창을 열 수 없습니다.",0xFFFFAA88,3.f);
 }
 

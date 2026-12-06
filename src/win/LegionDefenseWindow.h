@@ -1,5 +1,6 @@
 #pragma once
 #include "Renderer.h"
+#include "LegionPotionShop.h"
 #include "Sprites.h"
 #include "WinCommon.h"
 #include "Platform.h"
@@ -20,8 +21,12 @@ namespace dt::win {
 class LegionDefenseWindow {
 public:
     bool open(HINSTANCE instance,HWND owner,const std::vector<DragonRecord>& stable,
-              const DragonRecord& active,const Sprites& sprites) {
-        if (hwnd_) {SetForegroundWindow(hwnd_);return true;}
+              const DragonRecord& active,const Sprites& sprites,Game& game) {
+        if (hwnd_) {
+            if(IsIconic(hwnd_)) ShowWindow(hwnd_,SW_RESTORE);
+            SetForegroundWindow(hwnd_);
+            return true;
+        }
         roster_=stable;
         const auto current=std::find_if(roster_.begin(),roster_.end(),
             [&](const DragonRecord& d){return d.id==active.id;});
@@ -29,7 +34,9 @@ public:
         else if (active.alive) roster_.push_back(active);
         if (roster_.empty()) return false;
         run_.reset(roster_); selected_=-1; accumulator_=clock_=drawBudget_=0.f;paused_=false;
+        fullscreen_=sizing_=false;windowButton_={};
         sprites_=&sprites;
+        potionShop_.bind(game,sprites);
         if (!renderer_.init()) return false;
         WNDCLASSW wc{};
         wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"DragonTowerLegionDefense";
@@ -39,8 +46,10 @@ public:
         const bool work=GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE;
         const int windowWidth=work?std::min(1660L,monitor.rcWork.right-monitor.rcWork.left):1660;
         const int windowHeight=work?std::min(800L,monitor.rcWork.bottom-monitor.rcWork.top):800;
+        const int windowX=work?monitor.rcWork.left+(monitor.rcWork.right-monitor.rcWork.left-windowWidth)/2:CW_USEDEFAULT;
+        const int windowY=work?monitor.rcWork.top+(monitor.rcWork.bottom-monitor.rcWork.top-windowHeight)/2:CW_USEDEFAULT;
         HWND window=CreateWindowExW(0,wc.lpszClassName,L"Dragon Tower | 용군단 방어전",
-            WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,windowWidth,windowHeight,
+            WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,windowX,windowY,windowWidth,windowHeight,
             owner,nullptr,instance,this);
         if (!window) {renderer_.shutdown();return false;}
         ShowWindow(window,SW_SHOWNORMAL);
@@ -52,6 +61,11 @@ public:
         using namespace Gdiplus;
         LegionDefenseWindow board;
         board.run_.reset(roster); board.sprites_=&sprites;
+        SaveData shopFixture;
+        shopFixture.credits=640;shopFixture.potionSmall=2;shopFixture.potionFury=1;
+        shopFixture.potionGuard=1;shopFixture.potionSwift=1;
+        Game shopGame;shopGame.init(shopFixture,{0.f,0.f,1280.f,720.f});
+        board.potionShop_.bind(shopGame,sprites);
         if (!board.renderer_.init() || board.run_.lineup().size()<4) return 2;
         std::error_code ec;
         std::filesystem::create_directories(output,ec);
@@ -66,6 +80,7 @@ public:
         if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_ || !board.entryGate_ ||
             !board.entryFx_[0] || !board.entryFx_[1] || !board.entryFx_[2]) return 3;
         for(const auto& gate:board.themedGates_) if(!gate) return 3;
+        for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
@@ -88,6 +103,22 @@ public:
         if(board.inspectDragon_!=1) return 3;
         panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
         if(board.inspecting_!=-1 || !board.run_.start()) return 3;
+        // Interact with the actual shop click harness, scoped to a temporary inventory.
+        auto* shopper=board.run_.actor(board.run_.lineup()[0]);
+        if(!shopper) return 3;
+        const float restoreHp=shopper->hp; shopper->hp=shopper->stats.maxHp*.55f;
+        const auto shopClick=[&](Gdiplus::RectF r){screenClick(r.X+r.Width*.5f,r.Y+r.Height*.5f);};
+        shopClick(LegionPotionShop::button());
+        if(!snap(L"legion-potion-shop.png")) return 3;
+        shopClick(LegionPotionShop::buyButton(0));
+        if(shopGame.save().potionSmall!=3 || shopGame.save().credits!=640-cfg::kPotionSmallPrice ||
+           !snap(L"legion-potion-purchased.png")) return 3;
+        const auto beforeUse=shopper->hp;
+        shopClick(LegionPotionShop::useButton(0));
+        if(shopGame.save().potionSmall!=2 || shopper->hp<=beforeUse ||
+           !snap(L"legion-potion-used.png")) return 3;
+        shopper->hp=restoreHp;
+        board.potionShop_.dismiss();
         bool capturedImpact=false,capturedTrailing=false;
         std::array<bool,4> themeImpact{};
         for (int i=0;i<390;++i) {
@@ -214,7 +245,8 @@ public:
     bool active() const { return hwnd_!=nullptr; }
     void close() {if(hwnd_) DestroyWindow(hwnd_);}
     void tick(float dt) {
-        if (!hwnd_ || paused_ || IsIconic(hwnd_) || run_.phase()!=LegionDefense::Phase::Fighting) return;
+        if (!hwnd_ || paused_ || sizing_ || IsIconic(hwnd_) || !IsWindowVisible(hwnd_) ||
+            run_.phase()!=LegionDefense::Phase::Fighting) return;
         clock_+=dt;
         accumulator_+=std::clamp(dt,0.f,.10f);
         int steps=0;
@@ -228,6 +260,7 @@ public:
 private:
     HWND hwnd_=nullptr;
     const Sprites* sprites_=nullptr;
+    LegionPotionShop potionShop_;
     Renderer renderer_;
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
@@ -325,6 +358,29 @@ private:
     std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_,entryGate_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,3> entryFx_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,4> themedGates_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
+    void drawAnchorVeins(Gdiplus::Graphics& g) {
+        using namespace Gdiplus;
+        constexpr float facingX[]={1.f,-1.f,-1.f,1.f};
+        constexpr float facingY[]={1.f,1.f,-1.f,-1.f};
+        // The vein follows the living anchor of the sector. A breach leaves the dead link dark.
+        const auto& owners=run_.owners();
+        for(int i=0;i<4;++i) {
+            const bool broken=run_.regions()[i].broken;
+            const int sponsor=broken?owners[i*2]:i;
+            const int skin=sponsor>=0?terrainKeys_[sponsor]:0;
+            if(skin<0 || skin>=static_cast<int>(anchorVeins_.size()) || !anchorVeins_[skin]) continue;
+            const auto begin=LegionDefense::center+Vec2{facingX[i]*44.f,facingY[i]*24.f};
+            const auto tip=LegionDefense::center+Vec2{facingX[i]*356.f,facingY[i]*(i>=2?174.f:159.f)};
+            const auto delta=tip-begin;
+            const float len=delta.length();
+            const auto state=g.Save();
+            g.TranslateTransform(begin.x,begin.y);
+            g.RotateTransform(std::atan2(delta.y,delta.x)*180.f/LegionDefense::pi);
+            g.DrawImage(anchorVeins_[skin].get(),Gdiplus::RectF(0.f,-15.f,len*(broken?.72f:1.f),30.f));
+            g.Restore(state);
+        }
+    }
     struct EntryBurst { int order=-1; float elapsed=1.f; };
     std::array<EntryBurst,LegionDefense::sectors> entryBursts_{};
     void stepBattle(float dt) {
@@ -350,7 +406,7 @@ private:
     std::array<int,8> terrainOwners_{};
     bool artLoaded_=false;
     std::vector<std::pair<Gdiplus::RectF,int>> chips_;
-    Gdiplus::RectF action_{};
+    Gdiplus::RectF action_{},windowButton_{};
     std::array<Gdiplus::RectF,4> posts_{},details_{},quickNext_{};
     std::array<int,4> quickSlot_{{-1,-1,-1,-1}};
     std::array<Gdiplus::RectF,5> inspectButtons_{};
@@ -370,7 +426,59 @@ private:
     static constexpr float panelShift_=mapWidth_-630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
-    bool paused_=false,fullFx_=false;
+    bool paused_=false,fullFx_=false,fullscreen_=false,sizing_=false;
+    LONG_PTR windowedStyle_=0;
+    WINDOWPLACEMENT windowedPlacement_{sizeof(WINDOWPLACEMENT)};
+    void applyMinimumTrack(HWND window,MINMAXINFO& info) const {
+        if(fullscreen_) return;
+        // Use client minimums, not fixed frame sizes; a small screen can still fit the window.
+        RECT size{0,0,1140,545};
+        AdjustWindowRectEx(&size,static_cast<DWORD>(GetWindowLongPtrW(window,GWL_STYLE)),FALSE,
+                           static_cast<DWORD>(GetWindowLongPtrW(window,GWL_EXSTYLE)));
+        LONG w=size.right-size.left,h=size.bottom-size.top;
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if(GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)) {
+            w=std::min(w,monitor.rcWork.right-monitor.rcWork.left);
+            h=std::min(h,monitor.rcWork.bottom-monitor.rcWork.top);
+        }
+        info.ptMinTrackSize.x=std::max(info.ptMinTrackSize.x,w);
+        info.ptMinTrackSize.y=std::max(info.ptMinTrackSize.y,h);
+    }
+    void toggleFullscreen() {
+        if(!hwnd_) return;
+        if(!fullscreen_) {
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+            if(!GetMonitorInfoW(MonitorFromWindow(hwnd_,MONITOR_DEFAULTTONEAREST),&monitor) ||
+               !GetWindowPlacement(hwnd_,&placement)) return;
+            // Visibility is preserved by style; min/max is restored by WINDOWPLACEMENT, not style bits.
+            windowedStyle_=GetWindowLongPtrW(hwnd_,GWL_STYLE)&~static_cast<LONG_PTR>(WS_MINIMIZE|WS_MAXIMIZE);
+            windowedPlacement_=placement;
+            if(IsZoomed(hwnd_)) ShowWindow(hwnd_,SW_RESTORE);
+            fullscreen_=true;
+            const auto borderless=(windowedStyle_&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW))|
+                                  static_cast<LONG_PTR>(WS_POPUP);
+            SetWindowLongPtrW(hwnd_,GWL_STYLE,borderless);
+            const RECT screen=monitor.rcMonitor;
+            if(!SetWindowPos(hwnd_,HWND_TOP,screen.left,screen.top,screen.right-screen.left,
+                             screen.bottom-screen.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER))
+                restoreWindowMode();
+        } else restoreWindowMode();
+        InvalidateRect(hwnd_,nullptr,FALSE);
+        UpdateWindow(hwnd_);
+    }
+    void restoreWindowMode() {
+        fullscreen_=false;
+        SetWindowLongPtrW(hwnd_,GWL_STYLE,windowedStyle_);
+        SetWindowPlacement(hwnd_,&windowedPlacement_);
+        SetWindowPos(hwnd_,nullptr,0,0,0,0,
+                     SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED);
+    }
+    void pauseWhenHidden() {
+        if(run_.phase()!=LegionDefense::Phase::Fighting) return;
+        paused_=true;
+        accumulator_=drawBudget_=0.f;
+    }
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
         auto* self=reinterpret_cast<LegionDefenseWindow*>(GetWindowLongPtrW(h,GWLP_USERDATA));
         if(msg==WM_NCCREATE) {
@@ -381,21 +489,39 @@ private:
         if(!self) return DefWindowProcW(h,msg,wp,lp);
         switch(msg) {
             case WM_ERASEBKGND:return 1;
-            case WM_SIZE:InvalidateRect(h,nullptr,FALSE);return 0;
+            case WM_GETMINMAXINFO:
+                self->applyMinimumTrack(h,*reinterpret_cast<MINMAXINFO*>(lp));return 0;
+            case WM_SIZE:
+                if(wp==SIZE_MINIMIZED) self->pauseWhenHidden();
+                InvalidateRect(h,nullptr,FALSE);return 0;
+            case WM_SHOWWINDOW:
+                if(!wp) self->pauseWhenHidden();
+                break;
+            case WM_ENTERSIZEMOVE:
+                self->sizing_=true; self->accumulator_=0.f;return 0;
+            case WM_EXITSIZEMOVE:
+                self->sizing_=false; self->drawBudget_=0.f;
+                RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);return 0;
             case WM_PAINT:self->paint(h);return 0;
             case WM_LBUTTONUP:
                 self->click(static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp)));return 0;
             case WM_KEYDOWN:
-                if(wp==VK_ESCAPE) self->close();
-                else if(wp==VK_SPACE && !(lp & (1ll<<30))) self->pressMain();
-                else if(wp=='F' && !(lp & (1ll<<30))) {self->fullFx_=!self->fullFx_;InvalidateRect(h,nullptr,FALSE);}
+                if(lp & (1ll<<30)) return 0;
+                if(wp==VK_ESCAPE && self->potionShop_.dismiss()) InvalidateRect(h,nullptr,FALSE);
+                else if(wp==VK_ESCAPE) {
+                    if(self->fullscreen_) self->toggleFullscreen(); else self->close();
+                } else if(wp==VK_F11) self->toggleFullscreen();
+                else if(wp==VK_SPACE) self->pressMain();
+                else if(wp=='P' && self->potionShop_.toggle(self->run_)) InvalidateRect(h,nullptr,FALSE);
+                else if(wp=='F') {self->fullFx_=!self->fullFx_;InvalidateRect(h,nullptr,FALSE);}
                 return 0;
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
+                self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
-                for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
+                for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;self->potionShop_.reset();
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
         }
@@ -404,13 +530,17 @@ private:
     void pressMain() {
         const auto p=run_.phase();
         if(p==LegionDefense::Phase::Deploy) {run_.start();selected_=-1;}
-        else if(p==LegionDefense::Phase::Fighting) paused_=!paused_;
+        else if(p==LegionDefense::Phase::Fighting) {
+            paused_=!paused_;accumulator_=drawBudget_=0.f;
+        }
         else {run_.reset(roster_);selected_=-1;paused_=false;inspecting_=-1;quickSlot_.fill(-1);}
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
     void click(float x,float y) {
         const Gdiplus::PointF canvas((x-offX_)/zoom_,(y-offY_)/zoom_);
         const Gdiplus::PointF p(canvas.X-panelShift_,canvas.Y);
+        if(potionShop_.click(run_,canvas)) {if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);return;}
+        if(windowButton_.Contains(canvas)) {toggleFullscreen();return;}
         if(action_.Contains(canvas)) {pressMain();return;}
         const auto phase=run_.phase();
         const bool deploy=phase==LegionDefense::Phase::Deploy;
@@ -503,7 +633,22 @@ private:
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
-            bastion_=sprites_->loadLegionHud("bastion");
+            bastion_=sprites_->loadLegionHud("anchor_relic");
+            if(!bastion_) bastion_=sprites_->loadLegionHud("bastion");
+            if(auto vein=sprites_->loadLegionHud("anchor_vein")) {
+                constexpr float rgb[][3]={{.65f,.56f,.42f},{1.f,.64f,.29f},
+                    {1.f,.33f,.48f},{.33f,.90f,.74f},{.72f,.44f,1.f}};
+                for(size_t i=0;i<anchorVeins_.size();++i) {
+                    auto tile=std::make_unique<Bitmap>(256,48,PixelFormat32bppPARGB);
+                    if(tile->GetLastStatus()!=Ok) continue;
+                    Graphics painter(tile.get());
+                    const ColorMatrix tint{{{rgb[i][0],0,0,0,0},{0,rgb[i][1],0,0,0},
+                        {0,0,rgb[i][2],0,0},{0,0,0,.74f,0},{0,0,0,0,1}}};
+                    ImageAttributes attrs;attrs.SetColorMatrix(&tint);
+                    if(painter.DrawImage(vein.get(),Gdiplus::Rect(0,0,256,48),0,0,vein->GetWidth(),
+                            vein->GetHeight(),UnitPixel,&attrs)==Ok) anchorVeins_[i]=std::move(tile);
+                }
+            }
             incoming_=sprites_->loadLegionHud("incoming");
             entryGate_=sprites_->loadLegionHud("entry_gate");
             const char* gateKeys[]={"entry_foundry","entry_abyss","entry_bone","entry_shadow"};
@@ -511,7 +656,8 @@ private:
             entryFx_[0]=sprites_->loadLegionHud("entry_charge");
             entryFx_[1]=sprites_->loadLegionHud("entry_flash");
             entryFx_[2]=sprites_->loadLegionHud("entry_embers");
-            crest_=sprites_->loadLegionHud("crest");
+            crest_=sprites_->loadLegionHud("anchor_crest");
+            if(!crest_) crest_=sprites_->loadLegionHud("crest");
             if(auto card=sprites_->loadLegionHud("sector_card")) {
                 sectorCard_=std::make_unique<Bitmap>(325,102,PixelFormat32bppPARGB);
                 Graphics layer(sectorCard_.get());
@@ -685,8 +831,8 @@ private:
         const auto phase=run_.phase();
         const bool deploy=phase==LegionDefense::Phase::Deploy;
         const bool fighting=phase==LegionDefense::Phase::Fighting;
-        label(L"용군단 방어전",31,14,29,light,true);
-        label(L"변경 수호 지도   ·   "+std::to_wstring(run_.roster().size())+L"마리 출전",34,54,14,soft);
+        label(L"네 땅의 닻",31,14,29,light,true);
+        label(L"용군단 방어전   ·   "+std::to_wstring(run_.roster().size())+L"마리 출전",34,54,14,soft);
         label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524+panelShift_*.5f,28,19,gold,true);
         label(fullFx_?L"원본 연출 [F]":L"전술 표식 [F]",881+panelShift_,32,15,soft);
         fill({28,77,1024+panelShift_,1},Color(255,63,58,48));
@@ -725,6 +871,7 @@ private:
                 g.Restore(paintState);
             } else g.DrawImage(terrain_.get(),view);
         } else fill(view,Color(255,48,54,50));
+        drawAnchorVeins(g);
         const auto& cover=run_.owners();
         const auto& regions=run_.regions();
         // Cartographic notches, not a physical wall. On collapse the live map is retinted above.
@@ -844,7 +991,7 @@ private:
         const auto gate=[&](float gr) {return Gdiplus::RectF(cx-gr,cy-gr,gr*2,gr*2);};
         if(bastion_) {
             // Artwork is a fixed landmark, not a collision mask. The gate logic keeps its exact radius.
-            hudImage(g,bastion_.get(),Gdiplus::RectF(cx-74.f,cy-83.f,148.f,148.f));
+            hudImage(g,bastion_.get(),Gdiplus::RectF(cx-93.f,cy-96.f,186.f,157.f));
             const float integrity=run_.integrity()/static_cast<float>(LegionDefense::maxIntegrity);
             if(integrity>.0f) {
                 const float pulse=fighting?.82f+std::sin(clock_*3.4f)*.18f:1.f;
@@ -922,7 +1069,7 @@ private:
             g.DrawEllipse(&hit,at.x-rr,at.y-rr,rr*2,rr*2);
         }
         fill({cx-39.f,cy+62.f,78.f,24.f},Color(224,26,23,21));
-        label(L"수호 거점",cx-34.f,cy+63.f,16,light,true);
+        label(L"중앙의 닻",cx-34.f,cy+63.f,16,light,true);
         for(int i=0;i<4;++i) {
             const auto name=LegionDefense::route(i,0,535.f)+Vec2{0.f,i>=2?-69.f:69.f};
             const auto tint=regions[i].broken?Color(255,196,134,122):tones[i];
@@ -951,7 +1098,7 @@ private:
             fill({676,98,365,1},Color(255,114,89,51));
         }
         if(crest_) hudImage(g,crest_.get(),Gdiplus::RectF(700,108,34,34));
-        label(L"수호 거점",crest_?742.f:702.f,113,19,light,true);
+        label(L"중앙의 닻",crest_?742.f:702.f,113,19,light,true);
         const int integrity=run_.integrity();
         const Color gateInk=integrity*3<=LegionDefense::maxIntegrity?Color(255,246,113,75):gold;
         label(std::to_wstring(integrity)+L" / "+std::to_wstring(LegionDefense::maxIntegrity),949,116,16,gateInk,true);
@@ -1282,9 +1429,13 @@ private:
             info=std::to_wstring(alarm.sector+1)+(alarm.kind==Alert::Breach?
                  L"구역에서 돌파  ·  거점 −"+std::to_wstring(alarm.loss):L"구역 수비 붕괴  ·  인접 방어선 확장");
         label(info,34,717,15,fighting && alarm.elapsed<2.f && alarm.kind!=Alert::None?gold:light,true);
+        windowButton_={700,712,151,32};
+        fill(windowButton_,Color(235,53,48,39));
+        label(fullscreen_?L"창 모드 [F11]":L"전체 화면 [F11]",710,717,13,light,true);
         action_={850+panelShift_,710,191,36};
         fill(action_,Color(255,115,81,49));
         label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865+panelShift_,717,14,light,true);
+        potionShop_.draw(g,run_,fill,label);
         g.Restore(page);
     }
     // These accents share the entrance clock, not the geometry or motion.

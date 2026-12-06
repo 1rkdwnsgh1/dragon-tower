@@ -7254,6 +7254,8 @@ static void testSteelDragon(const std::filesystem::path& assets) {
 #include "shadow_echo_dash.inl"
 #include "shadow_extended.inl"
 
+#include "legion_potion_shop.inl"
+
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
         loadDragonFolders("assets/dragons");
@@ -7388,6 +7390,7 @@ int main(int argc, char** argv) {
         { Species steel; if (speciesFromKey("steel_dragon",steel)) testLegionDefense(steel); }
         testShadowEchoDash();
         testShadowExtendedKit();
+        testLegionPotionShop();
         testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");
