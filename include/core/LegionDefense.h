@@ -13,7 +13,7 @@ class LegionDefense {
 public:
     enum class Phase { Deploy, Fighting, Victory, Defeat };
     enum class Post { Intercept, Hold };
-    enum class Arrival { Regular, Runner, Heavy, Boss };
+    enum class Arrival { Regular, Runner, Heavy, Boss, Hunter };
     enum class AlertKind { None, Breach, Collapse };
     struct Alert { AlertKind kind=AlertKind::None; int sector=-1; float elapsed=0.f; int loss=0; };
     struct Report { int reached=0, lost=0, fell=0, repaired=0; float seconds=0.f; };
@@ -85,6 +85,9 @@ public:
     // Forecast and spawning intentionally read the very same plan.
     Arrival arrival(int source,int order) const {
         if(wave_==6 && source==focusSector() && order==0) return Arrival::Boss;
+        if(wave_>=4 && source==focusSector() &&
+           order==(wave_==4?std::max(2,planned(source)-4):2)) return Arrival::Hunter;
+        if(wave_>=5 && source==(focusSector()+2)%4 && order==2) return Arrival::Hunter;
         if(wave_==2 && order%3!=0) return Arrival::Runner;
         if(wave_==3 && (source==focusSector() || order%3!=0)) return Arrival::Heavy;
         if(wave_>=4) {
@@ -96,7 +99,7 @@ public:
     int planned(int source) const {
         constexpr int counts[]={0,5,7,7,9,11,8};
         const float force=.40f+.60f*static_cast<float>(std::min<size_t>(4,active_.size()))/4.f;
-        const int bias=wave_==1?0:source==focusSector()?(wave_==6?2:4):
+        const int bias=wave_==1?0:source==focusSector()?((wave_==4 || wave_==6)?2:4):
                        source==(focusSector()+2)%4?-2:0;
         return std::max(2,static_cast<int>(std::round((counts[wave_]+bias)*force)));
     }
@@ -132,7 +135,7 @@ public:
         world_.updateFx(dt);
         world_.takeEvents();
         for(auto& e:world_.enemiesMutable()) {
-            if(!e.alive || distance(e.pos,center)>gate) continue;
+            if(!e.alive || e.defenseHunter || distance(e.pos,center)>gate) continue;
             e.alive=false;
             const int entry=World::defenseHalf(e.pos,center)/2;
             ++sectors_[entry].leaked;
@@ -160,10 +163,15 @@ public:
         firstSpawn_=(firstSpawn_+1)%sectors;
         if(age_>=timeLimit) {
             int penalty=0;
-            for(const auto& e:world_.enemies()) if(e.alive) {
+            for(const auto& e:world_.enemies()) if(e.alive && !e.defenseHunter) {
                 penalty+=leakCost(e);++sectors_[World::defenseHalf(e.pos,center)/2].leaked;
             }
-            for(auto& s:sectors_) {s.leaked+=s.quota-s.spawned;penalty+=s.quota-s.spawned;}
+            for(int i=0;i<sectors;++i) {
+                auto& s=sectors_[i];
+                for(int order=s.spawned;order<s.quota;++order) if(arrival(i,order)!=Arrival::Hunter) {
+                    ++s.leaked; ++penalty;
+                }
+            }
             integrity_=std::max(0,integrity_-penalty);
             world_.clearEnemies(false);
             if(!integrity_) finishDefeat();
@@ -253,7 +261,8 @@ private:
         const Arrival type=arrival(source,order);
         const bool boss=type==Arrival::Boss,fast=type==Arrival::Runner,heavy=type==Arrival::Heavy;
         EnemyKind kind=defaultMelee();
-        enemyFromKey(boss?"slime-king":heavy?"ogre":fast?"goblin":order%3==2?"lich":"slime",kind);
+        const bool hunter=type==Arrival::Hunter;
+        enemyFromKey(boss?"slime-king":hunter?"elite-goblin":heavy?"ogre":fast?"goblin":order%3==2?"lich":"slime",kind);
         int maxLevel=1;
         for(const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
         const int lev=std::clamp(maxLevel/2+wave_-2,1,26);
@@ -261,6 +270,10 @@ private:
         e.hp=e.maxHp*=boss?1.12f:heavy?.90f:.66f;
         e.atk*=boss?.68f:.57f;
         if(fast) {e.defenseRush=true;e.speed=std::max(97.f,e.speed*1.12f);}
+        if(hunter) {
+            e.defenseHunter=true;e.hp=e.maxHp*=1.28f;
+            e.speed=std::clamp(e.speed*1.25f,139.f,170.f);e.attackCd=.7f;
+        }
     }
 };
 } // namespace dt

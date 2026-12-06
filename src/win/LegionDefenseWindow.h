@@ -108,13 +108,17 @@ public:
         };
         if(!measure(L"legion-render-qa.txt")) return 4;
         board.run_.reset(roster);
-        bool denseTest=false;
+        bool denseTest=false,hunterForecast=false,hunterLive=false;
         for(int step=0;step<6*60*90;++step) {
             auto phase=board.run_.phase();
             if(phase==LegionDefense::Phase::Deploy) {
                 if(board.run_.wave()==2) {
                     board.run_.setPost(board.run_.focusSector(),LegionDefense::Post::Hold);
                     if(!snap(L"legion-forecast.png")) return 5;
+                }
+                if(board.run_.wave()>=4 && !hunterForecast) {
+                    if(!snap(L"legion-hunter-forecast.png")) return 5;
+                    hunterForecast=true;
                 }
                 board.run_.start();
             } else if(phase!=LegionDefense::Phase::Fighting) {
@@ -124,6 +128,11 @@ public:
                 denseTest=true;
             }
             board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;
+            if(!hunterLive && std::any_of(board.run_.world().zones().begin(),board.run_.world().zones().end(),
+                                        [](const AttackZone& z){return z.defenseHunter;})) {
+                if(!snap(L"legion-hunter-pursuit.png")) return 5;
+                hunterLive=true;
+            }
         }
         return 5;
     }
@@ -347,6 +356,7 @@ private:
         }
         // Show the exact entry bearing from the spawn plan, not a second visual-only timetable.
         using Arrival=LegionDefense::Arrival;
+        const Color hunterInk(255,254,205,94);
         for(int i=0;i<4;++i) {
             const int order=deploy?0:regions[i].spawned;
             if((!deploy && !fighting) || order>=(deploy?run_.planned(i):regions[i].quota)) continue;
@@ -355,7 +365,7 @@ private:
             const float heading=LegionDefense::bearing(i,order);
             const auto kind=run_.arrival(i,order);
             const bool focus=run_.wave()>1 && i==run_.focusSector();
-            const Color ink=kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
+            const Color ink=kind==Arrival::Hunter?hunterInk:kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
             const float power=deploy?(focus?.9f:.54f):.53f+(1.f-until/1.05f)*.46f;
             const int n=focus || kind==Arrival::Boss?3:2;
             for(int k=0;k<n;++k) {
@@ -392,6 +402,34 @@ private:
             if(fighting && !fullFx_) drawTacticalFx(g,run_.world());
             renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,fighting && fullFx_,1.f,true,
                                           false,false,{},true);
+        }
+        if(fighting) {
+            const auto& world=run_.world();
+            for(const auto& e:world.enemies()) if(e.alive && e.defenseHunter) {
+                const float r=std::max(18.f,e.radius*.73f);
+                Pen halo(Color(212,243,174,64),2.8f);
+                g.DrawEllipse(&halo,e.pos.x-r,e.pos.y-r+8.f,2*r,2*r);
+                const float x=e.pos.x,y=e.pos.y-r-26.f;
+                PointF jewel[]={{x,y-9},{x+8,y},{x,y+9},{x-8,y}};
+                SolidBrush badge(hunterInk);
+                g.FillPolygon(&badge,jewel,4);
+                if(e.defenseVictim>=-1) {
+                    const auto& target=e.defenseVictim<0?world.dragon():world.party()[static_cast<size_t>(e.defenseVictim)].actor;
+                    if(target.alive) {
+                        Pen tether(Color(132,251,177,71),2.f);tether.SetDashStyle(DashStyleDash);
+                        g.DrawLine(&tether,e.pos.x,e.pos.y,target.pos.x,target.pos.y);
+                        g.DrawEllipse(&tether,target.pos.x-38.f,target.pos.y-32.f,76.f,58.f);
+                    }
+                }
+                label(L"사냥꾼",x-35.f,y-30.f,17,hunterInk,true);
+            }
+            for(const auto& z:world.zones()) if(z.defenseHunter) {
+                const float q=std::clamp(z.t/z.windup,0.f,1.f);
+                SolidBrush wash(Color(static_cast<BYTE>(39+64*q),232,91,43));
+                Pen border(Color(247,255,186,73),3.5f);
+                g.FillEllipse(&wash,z.a.x-z.radius,z.a.y-z.radius,2*z.radius,2*z.radius);
+                g.DrawArc(&border,z.a.x-z.radius,z.a.y-z.radius,2*z.radius,2*z.radius,-90.f,359.f*q);
+            }
         }
         Pen gateOverlay(Color(153,240,194,112),1.5f);
         g.DrawEllipse(&gateOverlay,gate(60.f));
@@ -494,17 +532,19 @@ private:
             }
             const int total=deploy?run_.planned(i):regions[i].quota;
             if(deploy) {
-                int fast=0,heavy=0,boss=0;
+                int fast=0,heavy=0,boss=0,hunters=0;
                 for(int order=0;order<total;++order) {
                     const auto a=run_.arrival(i,order);
                     fast+=a==Arrival::Runner;heavy+=a==Arrival::Heavy;boss+=a==Arrival::Boss;
+                    hunters+=a==Arrival::Hunter;
                 }
                 const bool focus=run_.wave()>1 && i==run_.focusSector();
                 auto stat=(focus?std::wstring(L"주공  ·  "):std::wstring(L"진입  ·  "))+std::to_wstring(total)+L"마리";
                 if(fast) stat+=L"  속공 "+std::to_wstring(fast);
                 if(heavy) stat+=L"  중장갑 "+std::to_wstring(heavy);
                 if(boss) stat+=L"  보스 "+std::to_wstring(boss);
-                label(stat,710,y+82.f,11,focus?gold:soft);
+                if(hunters) stat+=L"  사냥꾼 "+std::to_wstring(hunters);
+                label(stat,710,y+82.f,11,(focus || hunters)?gold:soft);
             } else {
                 label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),710,y+82.f,11,soft);
             }
@@ -553,6 +593,7 @@ private:
             ray(z.center-Vec2{0.f,108.f},z.center,17.f,Color(239,253,106,91));
         }
         for(const auto& z:world.zones()) {
+            if(z.defenseHunter) continue;
             const Color tell(171,240,119,78);
             if(z.shape==ZoneShape::Circle) ring(z.a,std::clamp(z.radius,16.f,102.f),tell);
             else ray(z.a,z.b,std::clamp(z.radius*.4f,8.f,36.f),tell);

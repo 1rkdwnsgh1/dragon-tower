@@ -3162,6 +3162,21 @@ bool World::updateEnemy(Enemy& e, float dt) {
     float attackRange = ed.attackRange * sizeScale_;
     float keepDist = attackRange * ed.keepRatio;
     if (onDefenseMap()) {
+        if(e.defenseHunter) {
+            if(!dragon_.alive) return false;
+            if(dist<=90.f && e.attackCd<=0.f) {
+                AttackZone z;
+                z.shape=ZoneShape::Circle;z.a=dragon_.pos;z.b=e.pos;z.radius=55.f;
+                z.windup=.48f;z.damage=std::max(e.atk,dragon_.stats.maxHp*.35f);
+                z.ownerId=e.id;z.defenseHunter=true;z.defenseVictim=e.defenseVictim;
+                zones_.push_back(z);
+                e.castTimer=e.castTotal=z.windup;
+                e.attackCd=1.75f+z.windup;
+            } else if(dist>43.f) {
+                e.pos=limitDefenseMap(e.pos+to.normalized()*(e.speed*moveTime));
+            }
+            return false;
+        }
         const bool boss=ed.role==EnemyRole::Boss;
         const bool passed=distance(e.pos,defenseCenter_)+e.radius<distance(dragon_.pos,defenseCenter_);
         if(dragon_.alive && (boss || (!e.defenseRush && !passed)) && dist<=attackRange && e.attackCd<=0.f) {
@@ -3194,7 +3209,14 @@ bool World::updateEnemy(Enemy& e, float dt) {
 void World::updateEnemies(float dt) {
     for (Enemy& e : enemies_) {
         // T7: 가장 가까운 살아 있는 드래곤(조작 드래곤 또는 동료)을 노린다
-        const int target = e.alive ? nearestDragonFor(e.pos) : -1;
+        int target=e.alive?nearestDragonFor(e.pos):-1;
+        if(e.alive && onDefenseMap() && e.defenseHunter) {
+            const int locked=e.defenseVictim;
+            const bool valid=(locked==-1 && dragon_.alive) ||
+                (locked>=0 && locked<static_cast<int>(party_.size()) && party_[locked].actor.alive);
+            if(valid) target=locked;
+            else e.defenseVictim=target;
+        }
         if (target >= 0) swapAlly(target);
         const bool stop = updateEnemy(e, dt);
         if (target >= 0) swapAlly(target);
@@ -3206,6 +3228,8 @@ void World::updateEnemies(float dt) {
             Enemy& a = enemies_[i];
             Enemy& b = enemies_[j];
             if (!a.alive || !b.alive) continue;
+            // A hunter threads through the main wave instead of pushing its lane open.
+            if(onDefenseMap() && a.defenseHunter!=b.defenseHunter) continue;
             Vec2 d = b.pos - a.pos;
             float len = d.length();
             float minD = a.radius + b.radius;
@@ -3353,6 +3377,23 @@ bool attackZoneContains(const AttackZone& z, Vec2 p, float reach) {
 }
 
 void World::resolveZone(const AttackZone& z, CombatMode mode) {
+    if(z.defenseHunter) {
+        const int victim=z.defenseVictim;
+        if(!onDefenseMap() || victim<-1 || victim>=static_cast<int>(party_.size())) return;
+        if(victim>=0) swapAlly(victim);
+        const auto& d=dragon_;
+        if(d.alive && attackZoneContains(z,d.pos,cfg::kDragonRadius*.4f*sizeScale_)) {
+            const bool dodged=d.invuln>0.f || (mode!=CombatMode::Direct && rng_.chance(dragonDodgeChance()));
+            if(dodged) {
+                ++statDodges;addFx(FxType::Dodge,d.pos,d.pos,43.f,.25f,0xFFFFD79B);
+            } else {
+                addFx(FxType::Ring,z.a,z.a,59.f,.26f,0xFFFFAE59);
+                damageDragon(z.damage);
+            }
+        }
+        if(victim>=0) swapAlly(victim);
+        return;
+    }
     if (z.shotSpeed > 0.f) {
         // T8 shot: 예고가 끝나면 줄을 따라 투사체가 날아간다(판정은 투사체가 한다)
         EnemyShot shot;

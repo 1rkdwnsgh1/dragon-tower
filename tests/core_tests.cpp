@@ -6920,6 +6920,34 @@ static void testLegionDefense(Species steel) {
     campaign.actor(campaign.regions()[0].members[0])->alive=false;
     campaign.tick(.016f);CHECK(!campaign.regions()[0].broken);
 
+    // A hunter begins inside the gate, but targets a dragon only. A nearby second dragon
+    // survives the same telegraph, then becomes the target if the first is taken out.
+    {
+        LegionDefense hunt;auto pair=roster;pair.resize(2);hunt.reset(pair);
+        CHECK(hunt.start());
+        auto& w=hunt.world();
+        auto& target=w.dragon();auto& nearby=w.party()[0].actor;
+        target.pos=LegionDefense::center+Vec2{78.f,7.f};
+        nearby.pos=LegionDefense::center+Vec2{96.f,15.f};
+        target.stats.speed=nearby.stats.speed=0.f;
+        target.stats.regen=nearby.stats.regen=0.f;
+        target.basicCd=nearby.basicCd=999.f;
+        for(auto* actor:{&target,&nearby}) std::fill(actor->skillCd.begin(),actor->skillCd.end(),999.f);
+        target.hp=1.f;
+        const float nearbyHp=nearby.hp;
+        auto& hunter=w.spawnEnemy(defaultMelee(),1,LegionDefense::center,false);
+        const int id=hunter.id;hunter.defenseHunter=true;hunter.attackCd=0.f;hunter.speed=151.f;hunter.hp=hunter.maxHp=1.e7f;
+        hunt.tick(.02f);
+        CHECK(hunt.integrity()==LegionDefense::maxIntegrity && w.enemies()[0].defenseVictim==-1);
+        CHECK(!w.zones().empty() && w.zones()[0].defenseHunter && w.zones()[0].defenseVictim==-1);
+        for(int cycle=0;cycle<430 && target.alive;++cycle) hunt.tick(1.f/60.f);
+        CHECK(!target.alive && nearby.alive && nearby.hp==nearbyHp);
+        CHECK(hunt.regions()[0].broken && hunt.owners()[0]==2 && hunt.owners()[1]==2);
+        hunt.tick(.016f);
+        const auto retarget=std::find_if(w.enemies().begin(),w.enemies().end(),[&](const Enemy& e){return e.id==id;});
+        CHECK(retarget!=w.enemies().end() && retarget->defenseVictim==0);
+    }
+
     // Start with zero equipped skills, but the AI must still find a high-index unlocked heal.
     auto testHeal=[&](int level) {
         World w;w.setBounds({0,0,LegionDefense::size,LegionDefense::size});w.setDefenseCombat(true);
@@ -6969,6 +6997,10 @@ static void testLegionDefense(Species steel) {
                         CHECK(match.planned(main)>match.planned(other));
                         CHECK(match.arrival(main,1)==LegionDefense::Arrival::Runner);
                     }
+                    int hunters=0;
+                    for(int i=0;i<4;++i) for(int j=0;j<match.planned(i);++j)
+                        hunters+=match.arrival(i,j)==LegionDefense::Arrival::Hunter;
+                    CHECK(hunters==(match.wave()<4?0:match.wave()==4?1:2));
                     match.start();
                 }
                 if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;

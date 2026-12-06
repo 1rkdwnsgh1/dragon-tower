@@ -94,6 +94,8 @@ struct SoulfireHit {
 
 struct Enemy {
     bool defenseRush = false;
+    bool defenseHunter = false;
+    int defenseVictim = -2; // -2 none; -1 primary; otherwise stable party index within this wave
     int id = 0;
     EnemyKind kind{};
     int level = 1;
@@ -161,6 +163,8 @@ struct AttackZone {
     int ownerId = 0;
     float arc = 0.f;        // Fan 전용
     float shotSpeed = 0.f;  // 0 보다 크면 판정 대신 a → b 로 투사체를 날린다(T8 shot)
+    bool defenseHunter = false;
+    int defenseVictim = -2;
 };
 
 // p(닿는 여유 reach 포함)가 예고 범위 안인가. 판정과 시뮬레이션 봇이 같은 규칙을 쓴다.
