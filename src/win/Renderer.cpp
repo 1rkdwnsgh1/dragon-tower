@@ -1199,7 +1199,9 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
         }
         const auto& layer=front?reforgeArt::front:reforgeArt::rear;
         const int frame=std::min(layer.frames-1,static_cast<int>(f.age*steelReforge::fps));
-        const float opacity=(front?.48f:.66f)*(.62f+.38f*heat)*(1.f-tail*tail);
+        // Make hotter vapor denser without scaling the approved silhouette or adding passes.
+        const float opacity=((front?.48f:.66f)*(.62f+.38f*heat) +
+                             (front?.10f:.16f)*heat*heat)*(1.f-tail*tail);
         // Hue changes on the current cropped vapor cel only. The ring, model and weld stay intact.
         // Reuse the two existing smoke draws; do not bake seven copies of the atlas.
         const auto* track=sprites.fxTrack(layer.key);
@@ -1213,7 +1215,8 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
         // Luma-preserving hue shift for the existing warm smoke. Each output is a convex
         // RGB combination, so channels cannot clip and produce artificially brighter lobes.
         // Level 0 is the original frame. Cooling restores its original painted tones.
-        constexpr float shiftByHeat[]={0.f,.085f,.18f,.29f,.41f,.55f,.70f};
+        // Limit the hue rotation so the hottest smoke stays warm amber, not olive.
+        constexpr float shiftByHeat[]={0.f,.085f,.18f,.25f,.29f,.325f,.36f};
         static_assert(sizeof(shiftByHeat)/sizeof(shiftByHeat[0])==steelReforge::maxHeat+1);
         const float toGold=shiftByHeat[std::clamp(f.heat,0,steelReforge::maxHeat)]*(1.f-tail*tail);
         constexpr float redToGreen=.2126f/.7152f;
