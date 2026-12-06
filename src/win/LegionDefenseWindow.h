@@ -58,7 +58,7 @@ public:
             {Graphics canvas(&frame);board.draw(canvas,1120,790);canvas.Flush(FlushIntentionSync);}
             return frame.Save((output/name).c_str(),&png,nullptr)==Ok;
         };
-        if (!snap(L"legion-deploy.png")) return 3;
+        if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         const auto* dragon=board.run_.actor(board.run_.lineup()[0]);
@@ -157,6 +157,7 @@ private:
     LegionDefense run_;
     std::vector<DragonRecord> roster_;
     std::unique_ptr<Gdiplus::Bitmap> back_,atlas_,terrain_,mapSample_,fieldPanel_;
+    std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_;
     std::unique_ptr<Gdiplus::FontFamily> fontFamily_;
     std::array<std::unique_ptr<Gdiplus::Font>,64> fonts_{};
     std::array<int,4> terrainKeys_{};
@@ -191,6 +192,7 @@ private:
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
+                self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -264,6 +266,15 @@ private:
         if(!artLoaded_ && sprites_) {
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
+            bastion_=sprites_->loadLegionHud("bastion");
+            incoming_=sprites_->loadLegionHud("incoming");
+            crest_=sprites_->loadLegionHud("crest");
+            if(auto card=sprites_->loadLegionHud("sector_card")) {
+                sectorCard_=std::make_unique<Bitmap>(325,102,PixelFormat32bppPARGB);
+                Graphics layer(sectorCard_.get());
+                layer.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                layer.DrawImage(card.get(),0,0,325,102);
+            }
             if(auto panel=sprites_->loadLegionFieldPanel()) {
                 fieldPanel_=std::make_unique<Bitmap>(376,617,PixelFormat32bppPARGB);
                 Graphics layer(fieldPanel_.get());
@@ -402,7 +413,7 @@ private:
             const auto kind=run_.arrival(i,order);
             const bool focus=run_.wave()>1 && i==run_.focusSector();
             const Color ink=kind==Arrival::Hunter?hunterInk:kind==Arrival::Boss?Color(255,255,111,90):focus?Color(255,248,177,104):Color(255,214,143,113);
-            const float power=deploy?(focus?.9f:.54f):.53f+(1.f-until/1.05f)*.46f;
+            const float power=deploy?(focus?.9f:.62f):.59f+(1.f-until/1.05f)*.46f;
             const int n=focus || kind==Arrival::Boss?3:2;
             for(int k=0;k<n;++k) {
                 const float base=r-7.f-22.f*k;
@@ -410,8 +421,28 @@ private:
                 const auto a=LegionDefense::point(heading-.024f,base);
                 const auto b=LegionDefense::point(heading+.024f,base);
                 PointF chevron[]={{a.x,a.y},{tip.x,tip.y},{b.x,b.y}};
-                Pen arrival(toneWithAlpha(ink,static_cast<BYTE>(255.f*power-36.f*k)),3.4f);
-                g.DrawLines(&arrival,chevron,3);
+                if(incoming_) {
+                    // Engraved road signs point at the actual planned spawn-to-bastion bearing.
+                    const float fromX=(a.x+b.x)*.5f,fromY=(a.y+b.y)*.5f;
+                    const auto turn=g.Save();
+                    g.TranslateTransform((tip.x+fromX)*.5f,(tip.y+fromY)*.5f);
+                    g.RotateTransform(std::atan2(tip.y-fromY,tip.x-fromX)*180.f/LegionDefense::pi+135.f);
+                    const ColorMatrix tint{{
+                        {.60f+ink.GetR()/650.f,0,0,0,0},
+                        {0,.40f+ink.GetG()/520.f,0,0,0},
+                        {0,0,.45f+ink.GetB()/480.f,0,0},
+                        {0,0,0,std::clamp(power+.24f-.10f*k,0.f,1.f),0},
+                        {0,0,0,0,1}}};
+                    ImageAttributes sign;
+                    sign.SetColorMatrix(&tint);
+                    const float width=(kind==Arrival::Boss || kind==Arrival::Hunter)?25.f:21.f;
+                    g.DrawImage(incoming_.get(),Gdiplus::RectF(-width*.5f,-width*.5f,width,width),0,0,
+                        static_cast<float>(incoming_->GetWidth()),static_cast<float>(incoming_->GetHeight()),UnitPixel,&sign);
+                    g.Restore(turn);
+                } else {
+                    Pen arrival(toneWithAlpha(ink,static_cast<BYTE>(255.f*power-36.f*k)),3.4f);
+                    g.DrawLines(&arrival,chevron,3);
+                }
             }
             const auto a=LegionDefense::point(heading,r-n*22.f-5.f);
             const auto b=LegionDefense::point(heading,deploy?106.f:r-116.f);
@@ -420,19 +451,31 @@ private:
             g.DrawLine(&route,a.x,a.y,b.x,b.y);
         }
         const auto gate=[&](float gr) {return Gdiplus::RectF(c-gr,c-gr,gr*2,gr*2);};
-        SolidBrush moat(Color(185,31,29,24));g.FillEllipse(&moat,gate(78.f));
-        SolidBrush stone(Color(242,125,110,78));g.FillEllipse(&stone,gate(64.f));
-        SolidBrush inner(Color(255,37,42,38));g.FillEllipse(&inner,gate(52.f));
-        Pen gateLine(Color(255,236,182,93),2.5f);g.DrawEllipse(&gateLine,gate(60.f));
-        for(int i=0;i<12;++i) {
-            const auto pt=LegionDefense::point(i*LegionDefense::pi/6.f,60.f);
-            SolidBrush node(Color(255,219,184,114));g.FillEllipse(&node,pt.x-2.f,pt.y-2.f,4.f,4.f);
+        if(bastion_) {
+            // Artwork is a fixed landmark, not a collision mask. The gate logic keeps its exact radius.
+            g.DrawImage(bastion_.get(),Gdiplus::RectF(c-74.f,c-83.f,148.f,148.f));
+            const float integrity=run_.integrity()/static_cast<float>(LegionDefense::maxIntegrity);
+            if(integrity>.0f) {
+                const float pulse=fighting?.82f+std::sin(clock_*3.4f)*.18f:1.f;
+                const float a=(17.f+42.f*integrity)*pulse;
+                SolidBrush lightHalo(Color(static_cast<BYTE>(a),255,161,47));
+                g.FillEllipse(&lightHalo,c-16.f,c-43.f,32.f,38.f);
+            }
+        } else {
+            SolidBrush moat(Color(185,31,29,24));g.FillEllipse(&moat,gate(78.f));
+            SolidBrush stone(Color(242,125,110,78));g.FillEllipse(&stone,gate(64.f));
+            SolidBrush inner(Color(255,37,42,38));g.FillEllipse(&inner,gate(52.f));
+            Pen gateLine(Color(255,236,182,93),2.5f);g.DrawEllipse(&gateLine,gate(60.f));
+            for(int i=0;i<12;++i) {
+                const auto pt=LegionDefense::point(i*LegionDefense::pi/6.f,60.f);
+                SolidBrush node(Color(255,219,184,114));g.FillEllipse(&node,pt.x-2.f,pt.y-2.f,4.f,4.f);
+            }
+            const float pulse=fighting?std::sin(clock_*3.4f)*.15f+.85f:1.f;
+            SolidBrush glow(Color(static_cast<BYTE>(120*pulse),218,136,61));
+            g.FillEllipse(&glow,gate(26.f));
+            PointF crystal[]={{c,c-29},{c+17,c-1},{c,c+15},{c-17,c-1}};
+            SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
         }
-        const float pulse=fighting?std::sin(clock_*3.4f)*.15f+.85f:1.f;
-        SolidBrush glow(Color(static_cast<BYTE>(120*pulse),218,136,61));
-        g.FillEllipse(&glow,gate(26.f));
-        PointF crystal[]={{c,c-29},{c+17,c-1},{c,c+15},{c-17,c-1}};
-        SolidBrush beacon(Color(255,255,198,92));g.FillPolygon(&beacon,crystal,4);
 
         if(sprites_ && (deploy || fighting)) {
             if(fighting && !fullFx_) drawTacticalFx(g,run_.world());
@@ -467,8 +510,10 @@ private:
                 g.DrawArc(&border,z.a.x-z.radius,z.a.y-z.radius,2*z.radius,2*z.radius,-90.f,359.f*q);
             }
         }
-        Pen gateOverlay(Color(153,240,194,112),1.5f);
-        g.DrawEllipse(&gateOverlay,gate(60.f));
+        if(!bastion_) {
+            Pen gateOverlay(Color(153,240,194,112),1.5f);
+            g.DrawEllipse(&gateOverlay,gate(60.f));
+        }
         using Alert=LegionDefense::AlertKind;
         const auto& alarm=run_.alert();
         if(fighting && alarm.kind==Alert::Breach && alarm.elapsed<.80f) {
@@ -483,8 +528,8 @@ private:
             const float rr=31.f+progress*48.f;
             g.DrawEllipse(&hit,at.x-rr,at.y-rr,rr*2,rr*2);
         }
-        fill({c-45.f,c+24.f,90.f,25.f},Color(175,25,24,21));
-        label(L"수호 거점",c-42.f,c+25.f,17,light,true);
+        fill({c-39.f,c+62.f,78.f,24.f},Color(224,26,23,21));
+        label(L"수호 거점",c-34.f,c+63.f,16,light,true);
         for(int i=0;i<4;++i) {
             const auto name=LegionDefense::point((i+.5f)*LegionDefense::pi*.5f,408.f);
             const auto tint=regions[i].broken?Color(255,196,134,122):tones[i];
@@ -510,10 +555,17 @@ private:
             fill({676,98,365,604},Color(255,32,31,25));
             fill({676,98,365,1},Color(255,114,89,51));
         }
-        label(L"수호 거점",698,114,19,light,true);
-        label(std::to_wstring(run_.integrity())+L" / "+std::to_wstring(LegionDefense::maxIntegrity),950,115,16,gold,true);
-        fill({700,150,316,7},Color(255,49,54,56));
-        fill({700,150,316.f*run_.integrity()/LegionDefense::maxIntegrity,7},gold);
+        if(crest_) g.DrawImage(crest_.get(),Gdiplus::RectF(700,108,34,34));
+        label(L"수호 거점",crest_?742.f:702.f,113,19,light,true);
+        const int integrity=run_.integrity();
+        const Color gateInk=integrity*3<=LegionDefense::maxIntegrity?Color(255,246,113,75):gold;
+        label(std::to_wstring(integrity)+L" / "+std::to_wstring(LegionDefense::maxIntegrity),949,116,16,gateInk,true);
+        constexpr float cell=316.f/LegionDefense::maxIntegrity;
+        for(int segment=0;segment<LegionDefense::maxIntegrity;++segment) {
+            const float x=700.f+segment*cell;
+            fill({x,150,cell-1.2f,8},segment<integrity?gateInk:Color(255,62,49,43));
+            if(segment<integrity) fill({x,150,cell-1.2f,1},Color(166,255,222,164));
+        }
         if(fighting) label(L"남은 시간   "+std::to_wstring(std::max(0,static_cast<int>(std::ceil(LegionDefense::timeLimit-run_.age()))))+L"초",698,168,14,soft);
         else if(deploy && !run_.reports().empty()) {
             const auto& last=run_.reports().back();
@@ -543,20 +595,26 @@ private:
             const Color ink=tones[i];
             const Gdiplus::PointF card[]={{703,y},{1015,y},{1021,y+7},{1021,y+96},{1015,y+102},
                                            {703,y+102},{696,y+96},{696,y+7}};
-            SolidBrush recess(Color(155,20,23,20));g.FillPolygon(&recess,card,8);
-            Pen engraving(Color(125,155,130,85),1.f);g.DrawPolygon(&engraving,card,8);
-            fill({706,y+77,302,1},Color(77,ink.GetR(),ink.GetG(),ink.GetB()));
-            fill({697,y+12,2,62},Color(217,ink.GetR(),ink.GetG(),ink.GetB()));
-            auto text=L"0"+std::to_wstring(i+1)+L" 구역";
+            if(sectorCard_) g.DrawImage(sectorCard_.get(),Gdiplus::RectF(696,y,325,102));
+            else {
+                SolidBrush recess(Color(155,20,23,20));g.FillPolygon(&recess,card,8);
+                Pen engraving(Color(125,155,130,85),1.f);g.DrawPolygon(&engraving,card,8);
+            }
+            const Color band=regions[i].broken?Color(255,204,120,104):ink;
+            fill({716,y+36,2,36},toneWithAlpha(band,194));
+            fill({721,y+74,282,1},toneWithAlpha(band,111));
+            fill({724,y+13,24,17},toneWithAlpha(band,216));
+            label(L"0"+std::to_wstring(i+1),727,y+12,12,Color(255,33,25,25),true);
+            auto text=std::wstring(L"구역");
             if(regions[i].broken) {
                 const int a=cover[i*2],b=cover[i*2+1];
                 if(a>=0) text+=L"   ·   "+std::to_wstring(a+1)+(b>=0 && b!=a?L" / "+std::to_wstring(b+1):L"")+L"구역 분담";
                 else text+=L"   ·   수비 없음";
             } else if(!deploy) text+=L"   ·   돌파 "+std::to_wstring(regions[i].leaked);
-            label(text,710,y+7,14,light,true);
+            label(text,754,y+10,14,light,true);
             if(deploy && !regions[i].broken) {
                 const bool hold=run_.post(i)==LegionDefense::Post::Hold;
-                const Gdiplus::RectF post(931.f,y+4.f,81.f,25.f);
+                const Gdiplus::RectF post(925.f,y+9.f,80.f,23.f);
                 posts_[i]=post;
                 fill(post,hold?Color(255,65,91,98):Color(255,98,69,48));
                 label(hold?L"거점 수비":L"전진 요격",post.X+7,post.Y+4,12,light,true);
@@ -566,17 +624,21 @@ private:
                 if(run_.slotSector(slot)!=i) continue;
                 const size_t index=run_.lineup()[slot];
                 const auto& rec=run_.roster()[index];const auto* actor=run_.actor(index);
-                const Gdiplus::RectF chip(708.f+76.f*(n%4),y+33.f+29.f*(n/4),73,24);
+                const Gdiplus::RectF chip(722.f+71.f*(n%4),y+33.f+20.f*(n/4),67,19);
                 ++n;
                 const bool pick=static_cast<int>(slot)==selected_;
-                fill(chip,pick?Color(240,108,75,42):Color(188,51,47,37));
-                Pen filigree(pick?gold:Color(148,133,109,68),1.f);
-                g.DrawRectangle(&filigree,chip);
                 const bool dead=!actor || !actor->alive;
+                fill(chip,pick?Color(240,108,75,42):dead?Color(218,48,35,31):Color(209,49,44,38));
+                Pen filigree(pick?gold:dead?Color(162,153,99,82):Color(168,151,123,81),1.f);
+                g.DrawRectangle(&filigree,chip);
                 auto name=widen(speciesDef(rec.species).name);
                 if(name.size()>5) name.resize(5);
-                label(name,chip.X+5,chip.Y+3,12,dead?soft:light);
-                if(!dead && !deploy) fill({chip.X+3,chip.Y+21,67.f*std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f),2},tones[i]);
+                label(name,chip.X+7,chip.Y+1,12,dead?soft:light);
+                if(!deploy) {
+                    fill({chip.X+3,chip.Y+17,61.f,2},Color(255,65,48,41));
+                    if(!dead) fill({chip.X+3,chip.Y+17,61.f*std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f),2},ink);
+                    else label(L"×",chip.X+57,chip.Y+1,13,band,true);
+                }
                 if(deploy) chips_.push_back({chip,static_cast<int>(slot)});
             }
             const int total=deploy?run_.planned(i):regions[i].quota;
@@ -593,9 +655,9 @@ private:
                 if(heavy) stat+=L"  중장갑 "+std::to_wstring(heavy);
                 if(boss) stat+=L"  보스 "+std::to_wstring(boss);
                 if(hunters) stat+=L"  사냥꾼 "+std::to_wstring(hunters);
-                label(stat,710,y+82.f,11,(focus || hunters)?gold:soft);
+                label(stat,731,y+77.f,11,(focus || hunters)?gold:soft);
             } else {
-                label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),710,y+82.f,11,soft);
+                label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),731,y+77.f,11,soft);
             }
         }
         std::wstring info=deploy?L"드래곤 둘을 눌러 교환 · 구역 버튼으로 전진 요격 / 거점 수비 선택":fighting?

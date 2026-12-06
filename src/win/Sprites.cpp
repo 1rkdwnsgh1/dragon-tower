@@ -1373,6 +1373,9 @@ std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionMapPainting() const {
 std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionFieldPanel() const {
     return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_field_panel.png");
 }
+std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionHud(std::string_view key) const {
+    return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / ("legion_"+std::string(key)+".png"));
+}
 std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionTerrain() const {
     return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_biome_atlas.png");
 }
