@@ -125,6 +125,7 @@ public:
     // 부를 때마다 새로 읽어 돌려준다. 그리는 쪽이 화면 크기로 한 번 줄여 두고 원본은 버린다. 없으면 nullptr.
     std::unique_ptr<Gdiplus::Bitmap> loadTowerBackground(int zone) const;
 
+    std::unique_ptr<Gdiplus::Bitmap> loadLegionTerrain() const;
     int loadedCount() const { return static_cast<int>(images_.size()); }
     int sheetCount() const { return static_cast<int>(sheets_.size()); }
     const std::vector<std::string>& warnings() const { return warnings_; }

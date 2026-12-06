@@ -304,6 +304,7 @@ struct WingGustFlight {
 };
 
 struct Projectile {
+    std::optional<Species> casterSpecies;
     Vec2 pos;
     int targetId = 0;
     float speed = 500.f;
@@ -358,6 +359,7 @@ struct BloodsealZone {
     // Player cast index; delayed ally damage cannot feed the player gauge.
     int abyssSkill = -1;
     bool abyssCredited = false;
+    int defenseOwner=-1;
 };
 
 struct DotZone {
@@ -521,6 +523,7 @@ struct TwinShearZone {
     bool credited = false;
     bool playerOrigin = false;
     std::vector<TwinShearCarry> carried;
+    int defenseOwner=-1;
 };
 
 // A released sky rift lives independently of the caster's recovery animation.
@@ -542,6 +545,7 @@ struct SkyRiftZone {
     Vec2 velocity{};
     struct TargetSample { float time; Vec2 foot; };
     std::deque<TargetSample> targetHistory{};
+    int defenseOwner=-1;
 };
 
 struct BlackwindCast {
@@ -618,6 +622,8 @@ struct RiftLashCast {
 
 struct DragonActor {
     int defenseSkillCursor = 0;
+    int defenseSector = -1;
+    Vec2 defenseAnchor{};
     std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
@@ -708,6 +714,10 @@ class World {
 public:
     World();
     void setDefenseCombat(bool on) { defenseCombat_=on; }
+    static int defenseHalf(Vec2 pos, Vec2 center);
+    void setDefenseArena(Vec2 center,float radius,float gate,const std::array<int,8>& owners) {
+        defenseCenter_=center; defenseRadius_=radius; defenseGate_=gate; defenseOwners_=owners;
+    }
     void setDefenseSpawnSlots(int slots) { defenseSpawnSlots_=slots; }
     bool defenseHasQueuedSplits() const {return !pendingSplits_.empty();}
     void receiveDefenseEnemy(const Enemy& source, Vec2 position);
@@ -933,6 +943,7 @@ private:
     void resolveFurnaceGate(float dt);
     void advanceEmberSweep(float dt);
     void recordAbyssSkillHit(int skillIndex, bool& credited);
+    void recordDelayedAbyssHit(int skillIndex,bool& credited,int defenseOwner);
     void recordAbyssBasicHit();
     void announceAbyssMark(int before);
     bool damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
@@ -963,6 +974,11 @@ private:
     std::vector<FloatText> texts_;
     std::vector<WorldEvent> events_;
     bool defenseCombat_ = false;
+    Vec2 defenseCenter_{};
+    float defenseRadius_=0.f, defenseGate_=0.f;
+    std::array<int,8> defenseOwners_{};
+    bool onDefenseMap() const { return defenseCombat_ && defenseRadius_>0.f; }
+    Vec2 limitDefenseMap(Vec2 pos,float margin=0.f) const;
     int defenseSpawnSlots_ = 0;
     int nextEnemyId_ = 1;
     CombatMode currentMode_ = CombatMode::SkillManual;

@@ -2763,9 +2763,10 @@ void Renderer::drawProcession(Graphics& g, const DragonActor& dragon, const Spri
 
 void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprites,
                                const SpeciesDef& dragonSp, float cs) {
-    const uint32_t spColor = dragonSp.color;
     // 투사체
     for (const Projectile& p : w.projectiles()) {
+        const auto& projectileSp=p.casterSpecies?speciesDef(*p.casterSpecies):dragonSp;
+        const uint32_t spColor=projectileSp.color;
         if (p.wingGust) {
             const auto& f=*p.wingGust;
             const float x=p.pos.x+f.direction*f.length*std::clamp(p.t/steelWingGust::travel,0.f,1.f);
@@ -2828,7 +2829,7 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
             continue;
         }
         if (p.steelBasic) {
-            const Sheet sheet = sprites.fxSheet(dragonSp.key, "basic_projectile");
+            const Sheet sheet = sprites.fxSheet(projectileSp.key, "basic_projectile");
             if (sheet.frames == 8) {
                 const Vec2 aim = p.steelBasic->aim;
                 const bool left = aim.x < 0.f;
@@ -2848,10 +2849,10 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
         // 2026-11-17: fx= 를 적은 스킬이 쏜 발사체는 그 시트를 **현재 위치에** 그린다.
         // Fx 를 쓰지 않는 이유는 Fx 의 시작점·끝점이 고정이라 날아가는 것을 못 따라가서다.
         // 시트가 없거나 스킬을 못 찾으면 전과 똑같이 동그라미로 그린다.
-        const SkillDef* ps = (p.skill >= 0 && p.skill < static_cast<int>(dragonSp.skills.size()))
-                                 ? &dragonSp.skills[static_cast<size_t>(p.skill)] : nullptr;
+        const SkillDef* ps = (p.skill >= 0 && p.skill < static_cast<int>(projectileSp.skills.size()))
+                                 ? &projectileSp.skills[static_cast<size_t>(p.skill)] : nullptr;
         if (p.boneShot && ps) {
-            const Sheet sheet = sprites.fxSheet(dragonSp.key, ps->fx);
+            const Sheet sheet = sprites.fxSheet(projectileSp.key, ps->fx);
             if (sheet.bmp) {
                 const Vec2 aim = p.boneShot->aim;
                 const bool left = aim.x < 0.f;
@@ -2874,7 +2875,7 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
             for (const char* layer : {"fragments", "membrane", "edge"}) {
                 const bool fragments = std::string_view(layer) == "fragments";
                 if (!fragments && p.t >= kCleaveFlight) continue;
-                const Sheet sheet = sprites.fxSheet(dragonSp.key, ps->fx + "_" + layer);
+                const Sheet sheet = sprites.fxSheet(projectileSp.key, ps->fx + "_" + layer);
                 if (!sheet.bmp) continue;
                 drawSheetFrame(g, sheet, animFrame(p.t, ps->fxAnim.fps, sheet.frames, false),
                                p.pos.x, p.pos.y, height, p.cleave->direction < 0.f, 0.f, 1.f);
@@ -2882,7 +2883,7 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
             continue;
         }
         if (ps && !ps->fx.empty()) {
-            Sheet sh = sprites.fxSheet(dragonSp.key, ps->fx);
+            Sheet sh = sprites.fxSheet(projectileSp.key, ps->fx);
             if (sh.bmp && sh.frames > 0 && sh.frameH > 0) {
                 float h = cfg::kDragonRadius * 3.f * cs * ps->fxScale * ps->fxAnim.renderScale;
                 if (h > 0.5f) {

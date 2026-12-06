@@ -115,7 +115,7 @@ bool World::abyssLedgerUnlocked() const {
 }
 
 void World::recordAbyssSkillHit(int skillIndex, bool& credited) {
-    if (credited || swappedAlly_ >= 0 || skillIndex < 0 || !abyssLedgerUnlocked()) return;
+    if (credited || (swappedAlly_ >= 0 && !onDefenseMap()) || skillIndex < 0 || !abyssLedgerUnlocked()) return;
     const auto& skills = speciesDef(dragon_.species).skills;
     if (skillIndex >= static_cast<int>(skills.size()) || skills[static_cast<size_t>(skillIndex)].ultimate ||
         skillIsPassive(skills[static_cast<size_t>(skillIndex)].kind)) return;
@@ -125,8 +125,17 @@ void World::recordAbyssSkillHit(int skillIndex, bool& credited) {
     announceAbyssMark(before);
 }
 
+void World::recordDelayedAbyssHit(int skillIndex,bool& credited,int defenseOwner) {
+    if(credited || skillIndex<0) return;
+    if(onDefenseMap() && defenseOwner>=0 && defenseOwner<static_cast<int>(party_.size())) {
+        swapAlly(defenseOwner);
+        recordAbyssSkillHit(skillIndex,credited);
+        swapAlly(defenseOwner);
+    } else recordAbyssSkillHit(skillIndex,credited);
+}
+
 void World::recordAbyssBasicHit() {
-    if (swappedAlly_ >= 0 || !abyssLedgerUnlocked()) return;
+    if ((swappedAlly_ >= 0 && !onDefenseMap()) || !abyssLedgerUnlocked()) return;
     const int before = dragon_.abyssLedger.marks;
     dragon_.abyssLedger.basic();
     announceAbyssMark(before);
@@ -352,13 +361,30 @@ int World::aliveEnemyCount() const {
     return n;
 }
 
+int World::defenseHalf(Vec2 pos,Vec2 center) {
+    const Vec2 d=pos-center;
+    float a=std::atan2(d.y,d.x);
+    if(a<0.f) a+=6.28318530718f;
+    return std::clamp(static_cast<int>(a*1.27323954474f),0,7);
+}
+
+Vec2 World::limitDefenseMap(Vec2 pos,float margin) const {
+    const Vec2 d=pos-defenseCenter_;
+    const float r=defenseRadius_-margin;
+    return d.length()>r?defenseCenter_+d.normalized()*r:pos;
+}
+
 Enemy* World::nearestEnemy(Vec2 from, float maxDist) {
     Enemy* best = nullptr;
     float bestD = maxDist;
     for (Enemy& e : enemies_) {
         if (!e.alive || e.hopping()) continue;  // 분열해 날아가는 중에는 노리지 않는다
         float d = distance(from, e.pos) - e.radius;
-        if (defenseCombat_) {
+        if (onDefenseMap()) {
+            if (dragon_.defenseSector>=0 && defenseOwners_[defenseHalf(e.pos,defenseCenter_)]!=dragon_.defenseSector) continue;
+            const float gateDistance=distance(e.pos,defenseCenter_);
+            if(d<=maxDist && gateDistance<bestD) {best=&e;bestD=gateDistance;}
+        } else if (defenseCombat_) {
             if (d<=maxDist && (!best || e.pos.x<best->pos.x)) best=&e;
         } else if (d <= bestD) {
             bestD = d;
@@ -474,6 +500,7 @@ float World::dragonDodgeChance() const {
 
 void World::moveDragon(float dt, Vec2 dir, float speedMul) {
     DragonActor& d = dragon_;
+    const Vec2 before=d.pos;
     d.moving = false;
     if (d.dashTime > 0.f) {
         d.pos += d.dashVel * dt;
@@ -485,6 +512,15 @@ void World::moveDragon(float dt, Vec2 dir, float speedMul) {
     }
     if (std::fabs(dir.x) > 0.01f) d.facing = Vec2{dir.x > 0.f ? 1.f : -1.f, 0.f};
     d.pos = bounds_.clampPoint(d.pos, cfg::kDragonRadius);
+    if(onDefenseMap()) {
+        d.pos=limitDefenseMap(d.pos,18.f);
+        if(distance(d.pos,defenseCenter_)<defenseGate_+13.f)
+            d.pos=defenseCenter_+(before-defenseCenter_).normalized()*(defenseGate_+13.f);
+        if(d.defenseSector>=0 && defenseOwners_[defenseHalf(d.pos,defenseCenter_)]!=d.defenseSector &&
+           defenseOwners_[defenseHalf(before,defenseCenter_)]==d.defenseSector && d.dashTime<=0.f) {
+            d.pos=before;d.moving=false;
+        }
+    }
 }
 
 void World::basicAttack(float dt) {
@@ -533,6 +569,7 @@ void World::basicAttack(float dt) {
     p.targetId = t->id;
     p.speed = cfg::kProjectileSpeed;
     p.damage = d.attack() * cfg::kBasicAttackPower;
+    p.casterSpecies=dragon_.species;
     projectiles_.push_back(p);
     d.basicCd = cfg::kBasicAttackCooldown;
     if (std::fabs(t->pos.x - d.pos.x) > 4.f) d.facing = Vec2{t->pos.x > d.pos.x ? 1.f : -1.f, 0.f};
@@ -615,6 +652,7 @@ void World::advanceHeatBladeStorm(float dt) {
             shot.damage = d.attack() * skill.extra;
             shot.heatBlade = HeatBladeFlight{aim, skill.range, std::max(0.f, cast.time + dt - launch), sizeScale_, {}};
             shot.molten = cast.molten;
+            shot.casterSpecies=dragon_.species;
             projectiles_.push_back(std::move(shot));
         }
         addFx(FxType::Hit, center, center, 51.2f * sizeScale_, .4f, 0);
@@ -708,6 +746,7 @@ void World::advanceCarpetCast(float dt, Vec2 recoveryInput) {
         projectile.carpetBomb = CarpetFlight{start, target, aim, timing.flight, std::max(0.f, end - timing.launch),
                                              scale, timing.impactScale, skillRadius(skill)};
         projectile.molten = cast.molten;
+        projectile.casterSpecies=dragon_.species;
         projectiles_.push_back(std::move(projectile));
     }
     const float autoTime = std::min(end, carpet::lastDrop) - cursor;
@@ -815,6 +854,7 @@ void World::advanceSteelAttack(float dt) {
         shot.damage = d.attack() * skill.power;
         shot.furnace = FurnaceFlight{travelStep, skill.range, d.species};
         shot.molten = cast.molten;
+        shot.casterSpecies=dragon_.species;
         projectiles_.push_back(shot);
         return;
     }
@@ -824,6 +864,7 @@ void World::advanceSteelAttack(float dt) {
     Vec2 aim = to.normalized();
     if (aim.length() == 0.f) aim = d.facing;
     shot.steelBasic = SteelBasicFlight{aim, sizeScale_, travelStep};
+    shot.casterSpecies=dragon_.species;
     projectiles_.push_back(shot);
 }
 
@@ -1297,6 +1338,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             p.big = true;
             p.appliesCurse = sp.key == "revenant" && s.appliesCurse;
             p.skill = i;  // 날아가는 동안 쓸 효과 그림을 그리는 쪽에서 찾는다(2026-11-17)
+            p.casterSpecies=dragon_.species;
             projectiles_.push_back(p);
             break;
         }
@@ -1639,7 +1681,8 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 const bool left = enemy->pos.x == d.pos.x ? d.facing.x < 0.f : enemy->pos.x < d.pos.x;
                 d.facing = {left ? -1.f : 1.f, 0.f};
                 twinShears_.push_back({furnaceFoot(*enemy), skillRadius(s), d.attack() * s.power,
-                    0.f, left, {}, d.pos, i, false, swappedAlly_ < 0, {}});
+                    0.f, left, {}, d.pos, i, false, swappedAlly_ < 0 || onDefenseMap(), {}});
+                twinShears_.back().defenseOwner=swappedAlly_;
                 break;
             }
             if (s.demonSkyRift) {
@@ -1654,7 +1697,8 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 })) return false;
                 skyRifts_.push_back({front, skillRadius(s), s.range * sizeScale_, d.attack() * s.power,
                     sizeScale_, 0.f, s.duration, demonSkyRift::firstPulse, 0, d.pos, facingDir.x < 0.f});
-                if (swappedAlly_ < 0) skyRifts_.back().abyssSkill = i;
+                if (swappedAlly_ < 0 || onDefenseMap()) skyRifts_.back().abyssSkill = i;
+                skyRifts_.back().defenseOwner=swappedAlly_;
                 break;
             }
             Enemy* t = nearestEnemy(d.pos, skillRange(s));
@@ -1667,7 +1711,8 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 z.duration = z.remaining = demonBloodseal::duration;
                 z.bloodseal = BloodsealZone{d.attack() * s.power, 0, {},
                     d.pos + Vec2{0.f, cfg::kDragonRadius}};
-                if (swappedAlly_ < 0) z.bloodseal->abyssSkill = i;
+                if (swappedAlly_ < 0 || onDefenseMap()) z.bloodseal->abyssSkill = i;
+                z.bloodseal->defenseOwner=swappedAlly_;
                 dots_.push_back(std::move(z));
                 if (t->pos.x != d.pos.x) d.facing = {t->pos.x < d.pos.x ? -1.f : 1.f, 0.f};
                 d.animTime = 0.f;
@@ -2396,6 +2441,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             gust.molten = newMoltenCast(s);
             gust.wingGust = WingGustFlight{dir, s.range * sizeScale_, s.radius * sizeScale_, sizeScale_,
                 d.attack(), std::max(0.f, c.elapsed - c.hitTime), {}};
+            gust.casterSpecies=dragon_.species;
             projectiles_.push_back(std::move(gust));
         } else if (s.steelShatterburst) {
             const float dir = c.facingLeft ? -1.f : 1.f;
@@ -2409,6 +2455,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             shot.molten = newMoltenCast(s);
             shot.shatterburst = ShatterburstFlight{dir, s.range * sizeScale_, sizeScale_,
                 s.extra * sizeScale_, s.radius * sizeScale_, std::max(0.f, c.elapsed - c.hitTime)};
+            shot.casterSpecies=dragon_.species;
             projectiles_.push_back(std::move(shot));
         } else if (s.spectralCleave) {
             const float direction = c.facingLeft ? -1.f : 1.f;
@@ -2420,6 +2467,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             blade.damage = d.attack() * s.power;
             blade.skill = c.skill;
             blade.cleave = CleaveFlight{direction, skillRadius(s), std::max(0.f, c.elapsed - c.hitTime), sizeScale_, {}};
+            blade.casterSpecies=dragon_.species;
             projectiles_.push_back(std::move(blade));
         } else if (c.boneShotOrigin) {
             d.awakened = true;
@@ -2437,6 +2485,7 @@ void World::advanceSkillCast(float dt, bool combatEnded) {
             shot.skill = c.skill;
             const float range = c.boneShotBasic ? std::numeric_limits<float>::infinity() : s.range;
             shot.boneShot = BoneShotFlight{c.aim, range, std::max(0.f, c.elapsed - c.hitTime), sizeScale_, {}};
+            shot.casterSpecies=dragon_.species;
             projectiles_.push_back(std::move(shot));
         } else {
             hitLine(d.pos, d.pos + c.aim * s.range, skillRadius(s), d.attack() * s.power, s.detonatesCurse);
@@ -2632,8 +2681,21 @@ float World::desiredRange() const {
 void World::dragonAi(float dt, bool castSkills, const PlayerInput& in, bool allowManual) {
     DragonActor& d = dragon_;
     Enemy* t = nearestEnemy(d.pos, 1e9f);
-    if (defenseCombat_) {
-        // Prefer a reachable intruder closest to the gate. Remain inside the lane.
+    if (onDefenseMap()) {
+        if(!t) {
+            if(distance(d.pos,d.defenseAnchor)>6.f) moveDragon(dt,(d.defenseAnchor-d.pos).normalized(),.7f);
+            else d.moving=false;
+            // Healing stays useful in the lull; other skills still require a target.
+            if(castSkills && d.hp<d.stats.maxHp*.55f) {
+                const auto& skills=speciesDef(d.species).skills;
+                for(size_t i=0;i<skills.size();++i)
+                    if(skills[i].kind==SkillKind::Heal && !skills[i].ultimate &&
+                       skillReady(static_cast<int>(i)) && castSkill(static_cast<int>(i),true)) break;
+            }
+            return;
+        }
+    } else if (defenseCombat_) {
+        // Legacy single-axis defense sandbox, not used by the map.
         const float reach=std::max(270.f,desiredRange()+110.f);
         for (auto& e:enemies_) if (e.alive && !e.hopping() && distance(e.pos,d.pos)<reach &&
                                       (!t || t->pos.x>e.pos.x || distance(t->pos,d.pos)>=reach)) t=&e;
@@ -3044,12 +3106,12 @@ bool World::updateEnemy(Enemy& e, float dt) {
         }
         return false;
     }
-    if (defenseCombat_ && (e.defenseRush || !dragon_.alive || e.pos.x<dragon_.pos.x-e.radius)) {
+    if (defenseCombat_ && !onDefenseMap() && (e.defenseRush || !dragon_.alive || e.pos.x<dragon_.pos.x-e.radius)) {
         e.pos.x-=e.speed*moveTime;
         e.facing=-1.f;
         return false;
     }
-    if (!dragon_.alive) return false;
+    if (!dragon_.alive && !onDefenseMap()) return false;
 
     const EnemyDef& ed = enemyDef(e.kind);
     if (ed.phase2 && !e.phase2 && e.hp < e.maxHp * 0.5f) {
@@ -3086,6 +3148,22 @@ bool World::updateEnemy(Enemy& e, float dt) {
     // 몬스터도 몸집이 커지면 닿는 거리가 늘어난다(2026-11-17 사람 결정).
     float attackRange = ed.attackRange * sizeScale_;
     float keepDist = attackRange * ed.keepRatio;
+    if (onDefenseMap()) {
+        const bool boss=ed.role==EnemyRole::Boss;
+        const bool passed=distance(e.pos,defenseCenter_)+e.radius<distance(dragon_.pos,defenseCenter_);
+        if(dragon_.alive && (boss || (!e.defenseRush && !passed)) && dist<=attackRange && e.attackCd<=0.f) {
+            enemyAttack(e);
+            return false;
+        }
+        const float gateDist=distance(e.pos,defenseCenter_);
+        const float guardRange=boss?170.f:std::max(105.f,attackRange*1.12f);
+        const bool engaged=dragon_.alive && !passed && !e.defenseRush && dist<guardRange && gateDist>125.f;
+        const Vec2 advance=(engaged?dragon_.pos:defenseCenter_)-e.pos;
+        const float inner=gateDist<158.f?.68f:1.f;
+        if(!engaged || dist>keepDist) e.pos=limitDefenseMap(e.pos+advance.normalized()*(e.speed*moveTime*inner));
+        if(std::fabs(advance.x)>2.f) e.facing=advance.x>0.f?1.f:-1.f;
+        return false;
+    }
     if (dist <= attackRange && e.attackCd <= 0.f) {
         enemyAttack(e);
         return false;
@@ -3171,7 +3249,7 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
         e.curseZoneCooldown = 0.0;
         events_.push_back({WorldEventType::EnemyKilled, e.kind, e.expReward, e.level});
         addFx(FxType::Death, e.pos, e.pos, e.radius * 1.6f, 0.5f, 0xFFFFFFFF);
-        addText("+" + std::to_string(e.expReward) + " EXP", e.pos - Vec2{0.f, e.radius + 34.f}, 0xFFB6E3FF, 14.f, 1.1f);
+        if (!defenseCombat_) addText("+" + std::to_string(e.expReward) + " EXP", e.pos - Vec2{0.f, e.radius + 34.f}, 0xFFB6E3FF, 14.f, 1.1f);
         onEnemyKilled(e.pos);  // v1.4 처치 패시브
     }
     return true;
@@ -3581,7 +3659,7 @@ void World::advanceTwinShears(float dt) {
             if (!hitSide) continue;
             shear.struck.push_back(enemy.id);
             if (!damageEnemy(enemy,shear.damage)) continue;
-            if (shear.playerOrigin) recordAbyssSkillHit(shear.skillIndex,shear.credited);
+            if (shear.playerOrigin) recordDelayedAbyssHit(shear.skillIndex,shear.credited,shear.defenseOwner);
             // A second cast can hit once of its own but cannot take over an existing pull.
             if (enemy.alive && !twinShearCarries(enemy.id)) {
                 enemy.lungeDash=0.f;
@@ -3685,7 +3763,7 @@ void World::advanceSkyRifts(float dt) {
                 if (!enemy.alive || enemy.hopping()) continue;
                 const Vec2 delta = furnaceFoot(enemy) - rift.center;
                 if (demonSkyRift::inside(delta.x, delta.y, rift.radius) && damageEnemy(enemy, rift.damage, false))
-                    recordAbyssSkillHit(rift.abyssSkill, rift.abyssCredited);
+                    recordDelayedAbyssHit(rift.abyssSkill, rift.abyssCredited,rift.defenseOwner);
             }
             rift.nextPulse += demonSkyRift::interval;
         }
@@ -3801,7 +3879,9 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                         blade.radius + scaledBody(e.radius, sizeScale_) ||
                     std::find(blade.hitIds.begin(), blade.hitIds.end(), e.id) != blade.hitIds.end()) continue;
                 blade.hitIds.push_back(e.id);
-                const SkillDef& skill = speciesDef(d.species).skills[p.skill];
+                const auto& skills=speciesDef(p.casterSpecies.value_or(d.species)).skills;
+                if(p.skill<0 || p.skill>=static_cast<int>(skills.size())) continue;
+                const SkillDef& skill=skills[p.skill];
                 const float targetHeight = e.radius * 2.6f * sizeScale_;
                 const Vec2 contact{e.pos.x, e.pos.y + e.radius - (240.f / 256.f - 0.5f) * targetHeight};
                 addFx(FxType::CleaveImpact, contact, contact + Vec2{blade.direction, 0.f},
@@ -3841,11 +3921,11 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                 continue;
             }
             if (p.appliesCurse) applyCurse(*t);
-            if (p.skill < 0 && t->curseStacks > 0 && speciesDef(d.species).key == "revenant")
+            if (p.skill < 0 && t->curseStacks > 0 && speciesDef(p.casterSpecies.value_or(d.species)).key == "revenant")
                 t->curseRemaining = kCurseDuration;
             damageEnemy(*t, p.damage);
             // 2026-11-17: fx_impact 를 적은 스킬이면 그 시트를, 아니면 전처럼 도형을 띄운다.
-            const SpeciesDef& psp = speciesDef(d.species);
+            const SpeciesDef& psp = speciesDef(p.casterSpecies.value_or(d.species));
             const SkillDef* ps = (p.skill >= 0 && p.skill < static_cast<int>(psp.skills.size()))
                                      ? &psp.skills[static_cast<size_t>(p.skill)] : nullptr;
             if (ps && !ps->fxImpact.empty()) {
@@ -3886,7 +3966,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                     const Vec2 foot = furnaceFoot(e);
                     if (!demonBloodseal::inside(foot.x - z.pos.x, foot.y - z.pos.y, z.radius)) continue;
                     seal.hits.push_back(foot);
-                    if (damageEnemy(e, seal.pulseDamage)) recordAbyssSkillHit(seal.abyssSkill, seal.abyssCredited);
+                    if (damageEnemy(e, seal.pulseDamage)) recordDelayedAbyssHit(seal.abyssSkill, seal.abyssCredited,seal.defenseOwner);
                 }
             }
             continue;

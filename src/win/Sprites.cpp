@@ -1367,6 +1367,10 @@ UiPiece Sprites::ui(const std::string& skinKey, const std::string& name) const {
     return UiPiece{};
 }
 
+std::unique_ptr<Gdiplus::Bitmap> Sprites::loadLegionTerrain() const {
+    return assetDir_.empty()?nullptr:loadPng(assetDir_ / "ui" / "legion_biome_atlas.png");
+}
+
 std::unique_ptr<Gdiplus::Bitmap> Sprites::loadTowerBackground(int zone) const {
     if (assetDir_.empty() || zone < 1) return nullptr;
     char name[32];

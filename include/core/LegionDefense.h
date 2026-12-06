@@ -2,213 +2,202 @@
 #include "core/World.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
+#include <utility>
 
 namespace dt {
 
-// An isolated battle per lane. There is no route from this run to Game or its save writer.
+// One continuous combat world. Sector assignment changes AI responsibility, never entity coordinates.
 class LegionDefense {
 public:
     enum class Phase { Deploy, Fighting, Victory, Defeat };
-    struct Lane {
-        World world;
+    struct Sector {
         std::vector<size_t> members;
         int spawned=0, quota=0, leaked=0;
         float nextSpawn=0.f;
-        bool broken=false, evacuated=false;
-        int left=-1,right=-1,received=0,sent=0;
-        bool takeRight=false;
+        bool broken=true;
     };
-    static constexpr int waves=6, maxIntegrity=22, maxEnemies=24;
-    static constexpr float width=1040.f, height=143.f, ground=108.f, gateX=52.f;
-    static constexpr float timeLimit=85.f;
+    static constexpr int waves=6, maxIntegrity=22, maxEnemies=24, sectors=4;
+    static constexpr float size=1040.f, radius=492.f, gate=61.f, timeLimit=85.f;
+    inline static const Vec2 center{size*.5f,size*.5f};
+    static constexpr float pi=3.1415926536f;
+    static Vec2 point(float angle,float radius) {
+        return center+Vec2{std::cos(angle),std::sin(angle)}*radius;
+    }
     void reset(const std::vector<DragonRecord>& roster) {
         roster_.clear();
         for (const auto& d:roster) if (d.alive) roster_.push_back(d);
         hp_.assign(roster_.size(),-1.f);
         lineup_.resize(roster_.size());
         for (size_t i=0;i<lineup_.size();++i) lineup_[i]=i;
-        laneCount_=std::min(4,static_cast<int>(roster_.size()));
         phase_=Phase::Deploy; wave_=1; integrity_=maxIntegrity; age_=0.f;
-        lanes_={};
-        for (auto& l:lanes_) l.leaked=0;
-        makeLanes();
+        sectors_={};
+        makeWorld();
     }
-    Phase phase() const { return phase_; }
-    int laneCount() const { return laneCount_; }
-    int wave() const { return wave_; }
-    int integrity() const { return integrity_; }
-    float age() const { return age_; }
-    const auto& lanes() const { return lanes_; }
-    auto& lanes() { return lanes_; }
-    const auto& roster() const { return roster_; }
-    const auto& lineup() const { return lineup_; }
-    float hp(size_t i) const { return hp_[i]; }
+    Phase phase() const {return phase_;}
+    int wave() const {return wave_;}
+    int integrity() const {return integrity_;}
+    float age() const {return age_;}
+    const auto& regions() const {return sectors_;}
+    const auto& owners() const {return owners_;}
+    const auto& roster() const {return roster_;}
+    const auto& lineup() const {return lineup_;}
+    float hp(size_t i) const {return hp_[i];}
+    World& world() {return world_;}
+    const World& world() const {return world_;}
+    int slotSector(size_t slot) const {
+        // With two defenders their starts are opposite; with four, use clockwise roster order.
+        if (lineup_.size()<4 && slot>0) return slot==1?2:1;
+        return static_cast<int>(slot%sectors);
+    }
+    int terrainIndex(int sector) const {
+        for (size_t slot=0;slot<lineup_.size();++slot)
+            if (slotSector(slot)==sector) return static_cast<int>(lineup_[slot]);
+        return -1;
+    }
+    const DragonActor* actor(size_t index) const {
+        for(size_t j=0;j<active_.size();++j)
+            if(active_[j]==index) return j==0?&world_.dragon():&world_.party()[j-1].actor;
+        return nullptr;
+    }
+    DragonActor* actor(size_t index) {
+        return const_cast<DragonActor*>(std::as_const(*this).actor(index));
+    }
     bool swapSlots(size_t a,size_t b) {
         if (phase_!=Phase::Deploy || a>=lineup_.size() || b>=lineup_.size()) return false;
-        std::swap(lineup_[a],lineup_[b]); makeLanes(); return true;
+        std::swap(lineup_[a],lineup_[b]); makeWorld(); return true;
     }
-    int focusLane() const { return (wave_-1)%std::max(1,laneCount_); }
-    const wchar_t* threat(int lane) const {
-        if (wave_==6) return lane==focusLane()?L"보스 + 잔몹":L"잔몹 증원";
-        if (wave_==2) return L"빠른 돌파병";
-        if (wave_==3) return L"중장갑";
-        if (wave_==4) return lane==focusLane()?L"집중 돌파":L"혼합 병력";
-        if (wave_==5) return L"전 구역 압박";
-        return L"잔몹 떼";
-    }
+    int focusSector() const {return (wave_-1)%sectors;}
     bool start() {
-        if (phase_!=Phase::Deploy || laneCount_==0) return false;
+        if (phase_!=Phase::Deploy || active_.empty()) return false;
         age_=0.f;
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i]; l.spawned=0; l.quota=quota(i); l.nextSpawn=.9f+.22f*i;
+        const int normal[]={0,7,9,8,11,15,12};
+        const float force=.42f+.58f*std::min<size_t>(4,active_.size())/4.f;
+        for (int i=0;i<sectors;++i) {
+            auto& s=sectors_[i];s.spawned=0;
+            s.quota=std::max(2,static_cast<int>(std::round(normal[wave_]*force)))+
+                    (wave_==4 && i==focusSector()?5:0);
+            s.nextSpawn=.9f+.22f*i;
         }
         phase_=Phase::Fighting; return true;
     }
     void tick(float dt) {
-        if (phase_!=Phase::Fighting || dt<=0.f) return;
-        dt=std::min(dt,.05f);
-        age_+=dt;
-        int alive=0, inField=0;
-        for (int i=0;i<laneCount_;++i) inField+=lanes_[i].world.aliveEnemyCount();
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i]; auto& w=l.world;
-            if (!l.broken) {
-                const int before=w.aliveEnemyCount();
-                w.setDefenseSpawnSlots(std::max(0,maxEnemies-inField));
-                w.updateCombat(dt,CombatMode::Auto,{});
-                w.updateFx(dt);
-                w.takeEvents(); // no permanent HP, XP, rewards or grave entries
-                for (auto& e:w.enemiesMutable()) {
-                    if (!e.alive || e.pos.x>gateX) continue;
-                    e.alive=false; ++l.leaked;
-                    integrity_=std::max(0,integrity_-(enemyDef(e.kind).role==EnemyRole::Boss?5:1));
-                }
-                inField+=w.aliveEnemyCount()-before;
-                if (!hasDefender(l)) l.broken=true;
-            }
-            alive+=!l.broken;
+        if (phase_!=Phase::Fighting || !(dt>0.f)) return;
+        dt=std::min(dt,.05f); age_+=dt;
+        world_.setDefenseSpawnSlots(std::max(0,maxEnemies-world_.aliveEnemyCount()));
+        world_.updateCombat(dt,CombatMode::Auto,{});
+        world_.updateFx(dt);
+        world_.takeEvents();
+        for(auto& e:world_.enemiesMutable()) {
+            if(!e.alive || distance(e.pos,center)>gate) continue;
+            e.alive=false;
+            ++sectors_[World::defenseHalf(e.pos,center)/2].leaked;
+            integrity_=std::max(0,integrity_-leakCost(e));
         }
-        if (!alive || !integrity_) {phase_=Phase::Defeat;return;}
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i];
-            if (!l.broken) continue;
-            l.left=l.right=-1;
-            for (int j=i-1;j>=0;--j) if (!lanes_[j].broken) {l.left=j;break;}
-            for (int j=i+1;j<laneCount_;++j) if (!lanes_[j].broken) {l.right=j;break;}
-            if (!l.evacuated) for (auto& e:l.world.enemiesMutable()) if (e.alive) {
-                const int dest=route(i);
-                lanes_[dest].world.receiveDefenseEnemy(e,{std::clamp(e.pos.x,115.f,width-38.f),ground});
-                ++lanes_[dest].received; ++l.sent; e.alive=false;
+        refreshCoverage();
+        if (!integrity_ || owners_[0]<0) {phase_=Phase::Defeat;return;}
+        int onBoard=world_.aliveEnemyCount();
+        bool queued=world_.defenseHasQueuedSplits();
+        // Round robin when nearly full so the same outer arc cannot monopolize the cap.
+        for(int step=0;step<sectors;++step) {
+            const int i=(firstSpawn_+step)%sectors; auto& s=sectors_[i];
+            if(s.spawned<s.quota && age_>=s.nextSpawn && onBoard<maxEnemies) {
+                spawn(i,s.spawned++); ++onBoard;
+                s.nextSpawn=age_+(wave_>=5?1.40f:1.85f);
             }
-            if (!l.evacuated) {l.world.clearEnemies(false);l.evacuated=true;}
+            queued|=s.spawned<s.quota;
         }
-        int onBoard=0; bool queued=false;
-        for (int i=0;i<laneCount_;++i) onBoard+=lanes_[i].world.aliveEnemyCount();
-        // A failed lane uses its original queue cadence, alternating its two nearest survivors.
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i];
-            if (l.spawned<l.quota && age_>=l.nextSpawn && onBoard<maxEnemies) {
-                int dest=l.broken?route(i):i;
-                if (lanes_[dest].world.aliveEnemyCount()<13) {
-                    spawn(lanes_[dest].world,i,l.spawned);
-                    if (dest!=i) {++lanes_[dest].received;++l.sent;}
-                    ++l.spawned;++onBoard;
-                    l.nextSpawn=age_+(wave_>=5?1.40f:1.85f);
-                } else if (l.broken && l.left>=0 && l.right>=0) {
-                    l.takeRight=!l.takeRight;
-                }
+        firstSpawn_=(firstSpawn_+1)%sectors;
+        if(age_>=timeLimit) {
+            int penalty=0;
+            for(const auto& e:world_.enemies()) if(e.alive) {
+                penalty+=leakCost(e);++sectors_[World::defenseHalf(e.pos,center)/2].leaked;
             }
-            queued|=l.spawned<l.quota || l.world.defenseHasQueuedSplits();
-        }
-        if (age_>=timeLimit) {
-            // A stuck/heavily shielded enemy cannot hold the game open forever.
-            for (int i=0;i<laneCount_;++i) {
-                auto& l=lanes_[i];
-                l.leaked+=l.world.aliveEnemyCount()+l.quota-l.spawned;
-                integrity_-=l.world.aliveEnemyCount()+l.quota-l.spawned;
-                l.world.clearEnemies(false); l.spawned=l.quota;
-            }
-            integrity_=std::max(0,integrity_);
-            if (!integrity_) phase_=Phase::Defeat;
+            for(auto& s:sectors_) {s.leaked+=s.quota-s.spawned;penalty+=s.quota-s.spawned;}
+            integrity_=std::max(0,integrity_-penalty);
+            world_.clearEnemies(false);
+            if(!integrity_) phase_=Phase::Defeat;
             else finishWave();
-        } else if (!queued && !onBoard) finishWave();
+        } else if(!queued && !onBoard) finishWave();
     }
 private:
-    std::array<Lane,4> lanes_{};
+    World world_;
+    std::array<Sector,sectors> sectors_{};
+    std::array<int,8> owners_{};
     std::vector<DragonRecord> roster_;
-    std::vector<size_t> lineup_;
+    std::vector<size_t> lineup_,active_;
     std::vector<float> hp_;
-    int laneCount_=0,wave_=1,integrity_=maxIntegrity;
+    int wave_=1,integrity_=maxIntegrity,firstSpawn_=0;
     Phase phase_=Phase::Deploy;
     float age_=0.f;
-    static bool hasDefender(const Lane& l) {
-        return l.world.dragon().alive || l.world.aliveAllyCount()>0;
-    }
-    int route(int lane) {
-        auto& l=lanes_[lane];
-        if (l.left<0) return l.right;
-        if (l.right<0) return l.left;
-        const int to=l.takeRight?l.right:l.left;
-        l.takeRight=!l.takeRight;
-        return to;
-    }
-    int quota(int lane) const {
-        const int normal[]={0,7,9,8,11,15,12};
-        return normal[wave_]+(wave_==4 && lane==focusLane()?5:0);
-    }
-    void makeLanes() {
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i]; const int leaks=l.leaked;
-            l=Lane{};l.leaked=leaks;
-            auto& w=l.world;
-            w.setBounds({0.f,0.f,width,height});
-            w.setProjectileViewport({0.f,0.f,width,height});
-            w.setDefenseCombat(true); w.seed(970213u+static_cast<unsigned>(wave_*51+i));
-            // Draw members in their assigned order; 5+ dragons have rear positions.
-            for (size_t slot=static_cast<size_t>(i);slot<lineup_.size();slot+=static_cast<size_t>(laneCount_)) {
-                size_t idx=lineup_[slot]; const auto& rec=roster_[idx];
-                if (hp_[idx]==0.f) continue;
-                const float x=310.f-51.f*static_cast<float>(l.members.size());
-                if (l.members.empty()) {
-                    w.setupDragon(rec.species,rec.level,hp_[idx],{x,ground});
-                    w.dragon().awakened=rec.awakened;
-                    w.setSlots({-1,-1,-1,-1});
-                } else {
-                    w.addAlly(rec.species,rec.level,hp_[idx],{x,ground},{-1,-1,-1,-1},rec.id);
-                    w.party().back().actor.awakened=rec.awakened;
-                }
-                l.members.push_back(idx);
-            }
-            if (l.members.empty()) w.dragon().alive=false;
-            l.broken=l.members.empty();
+    static int leakCost(const Enemy& e) {return enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
+    void refreshCoverage() {
+        for(auto& s:sectors_) {
+            s.broken=true;
+            for(size_t i:s.members) {const auto* d=actor(i);if(d && d->alive){s.broken=false;break;}}
         }
+        for(int half=0;half<8;++half) {
+            const int sector=half/2;
+            if(!sectors_[sector].broken) {owners_[half]=sector;continue;}
+            int best=-1, delta=9;
+            // Measure circular distance from half-sector center to each living quadrant center.
+            for(int i=0;i<sectors;++i) if(!sectors_[i].broken) {
+                int d=std::abs((half*2+1)-(i*4+2));d=std::min(d,16-d);
+                if(d<delta) {delta=d;best=i;}
+            }
+            owners_[half]=best;
+        }
+        world_.setDefenseArena(center,radius,gate,owners_);
+    }
+    void makeWorld() {
+        world_=World{};active_.clear();firstSpawn_=0;
+        world_.setBounds({0,0,size,size});
+        world_.setProjectileViewport({0,0,size,size});
+        world_.setDefenseCombat(true);
+        world_.seed(970213u+static_cast<unsigned>(wave_*51));
+        for(auto& s:sectors_) s.members.clear();
+        for(size_t slot=0;slot<lineup_.size();++slot) {
+            const auto i=lineup_[slot];const auto& rec=roster_[i];const int sector=slotSector(slot);
+            if(hp_[i]==0.f) continue;
+            auto& members=sectors_[sector].members;
+            const size_t n=members.size();
+            const Vec2 pos=point((sector+.5f)*pi*.5f+static_cast<float>(int(n%3))*.17f,
+                                 std::max(125.f,309.f-46.f*static_cast<float>(n)));
+            DragonActor* actor=nullptr;
+            if(active_.empty()) {
+                world_.setupDragon(rec.species,rec.level,hp_[i],pos);
+                world_.setSlots({-1,-1,-1,-1});actor=&world_.dragon();
+            } else {
+                world_.addAlly(rec.species,rec.level,hp_[i],pos,{-1,-1,-1,-1},rec.id);
+                actor=&world_.party().back().actor;
+            }
+            actor->awakened=rec.awakened;actor->defenseSector=sector;actor->defenseAnchor=pos;
+            actor->facing={pos.x<center.x?-1.f:1.f,0.f};
+            active_.push_back(i);members.push_back(i);
+        }
+        if(active_.empty()) world_.dragon().alive=false;
+        refreshCoverage();
     }
     void finishWave() {
-        for (int i=0;i<laneCount_;++i) {
-            auto& l=lanes_[i]; const auto& w=l.world;
-            for (size_t j=0;j<l.members.size();++j) {
-                const auto& d=j==0?w.dragon():w.party()[j-1].actor;
-                hp_[l.members[j]]=d.alive?d.hp:0.f;
-            }
-        }
-        if (wave_==waves) {phase_=Phase::Victory;return;}
-        ++wave_; phase_=Phase::Deploy; makeLanes();
+        for(size_t i:active_) {const auto* d=actor(i); hp_[i]=d->alive?d->hp:0.f;}
+        if(wave_==waves) {phase_=Phase::Victory;return;}
+        ++wave_;phase_=Phase::Deploy;makeWorld();
     }
-    void spawn(World& w,int source,int order) {
-        const bool boss=wave_==6 && source==focusLane() && order==0;
-        const bool fast=!boss && (wave_==2 || (wave_>=4 && order%4==2));
+    void spawn(int source,int order) {
+        const bool boss=wave_==6 && source==focusSector() && order==0;
+        const bool fast=!boss && ((wave_==2 && order%3!=0) || (wave_>=4 && order%4==2));
         const bool heavy=!boss && (wave_==3 || (wave_>=4 && order%5==3));
         EnemyKind kind=defaultMelee();
         enemyFromKey(boss?"slime-king":heavy?"ogre":fast?"goblin":order%3==2?"lich":"slime",kind);
         int maxLevel=1;
-        for (const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
+        for(const auto& d:roster_) maxLevel=std::max(maxLevel,d.level);
         const int lev=std::clamp(maxLevel/2+wave_-2,1,26);
-        Enemy& e=w.spawnEnemy(kind,lev,{width-34.f,ground+9.f*static_cast<float>(order%3-1)},true);
-        const float mh=boss?1.12f:heavy?.90f:.66f;
-        e.hp=e.maxHp*=mh;
+        constexpr float openings[]={.20f,.71f,.43f,.82f,.32f,.59f,.13f};
+        Enemy& e=world_.spawnEnemy(kind,lev,point((source+openings[order%7])*pi*.5f,radius-9.f),false);
+        e.hp=e.maxHp*=boss?1.12f:heavy?.90f:.66f;
         e.atk*=boss?.68f:.57f;
-        if (fast) {e.defenseRush=true;e.speed=std::max(115.f,e.speed*1.26f);}
+        if(fast) {e.defenseRush=true;e.speed=std::max(97.f,e.speed*1.12f);}
     }
 };
 } // namespace dt

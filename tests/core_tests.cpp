@@ -6862,45 +6862,59 @@ static void testSteelReforge(Species steel) {
 }
 
 static void testLegionDefense(Species steel) {
-    std::printf("[legion defense isolated lanes]\n");
+    std::printf("[legion defense shared radial battlefield]\n");
     std::vector<DragonRecord> roster(5);
     for (size_t i=0;i<roster.size();++i) {
         roster[i].id=static_cast<int>(i+1);roster[i].species=steel;roster[i].level=22;
     }
     LegionDefense campaign; campaign.reset(roster);
-    CHECK(campaign.laneCount()==4 && campaign.lanes()[0].world.party().size()==1);
-    CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0);
+    CHECK(campaign.world().party().size()==4 && campaign.regions()[0].members.size()==2);
+    CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0 && campaign.terrainIndex(2)==0);
     CHECK(campaign.start() && !campaign.swapSlots(0,2));
-    auto& middle=campaign.lanes()[1].world;
-    auto& a=middle.spawnEnemy(defaultMelee(),1,{826.f,LegionDefense::ground},false);
-    a.hp=17.f;a.defenseRush=true;
-    auto& b=middle.spawnEnemy(defaultMelee(),1,{916.f,LegionDefense::ground},false);
-    b.hp=21.f;
-    middle.dragon().alive=false;
+    auto& world=campaign.world();
+    const auto find=[&](int id)->const Enemy* {
+        for(const auto& e:world.enemies()) if(e.alive && e.id==id) return &e;
+        return nullptr;
+    };
+    const Vec2 left=LegionDefense::point(2.f,452.f),right=LegionDefense::point(2.7f,438.f);
+    auto& a=world.spawnEnemy(defaultMelee(),1,left,false);
+    const int idA=a.id;a.hp=17.f;a.stun=1.f;
+    auto& b=world.spawnEnemy(defaultMelee(),1,right,false);
+    const int idB=b.id;b.hp=21.f;b.stun=1.f;
+    const int originalTerrain=campaign.terrainIndex(1);
+    campaign.actor(campaign.regions()[1].members[0])->alive=false;
+    // Freeze survivor attacks while asserting that collapse cannot move or replace enemies.
     campaign.tick(1.f/60.f);
-    CHECK(campaign.lanes()[1].broken && campaign.lanes()[1].sent==2);
-    CHECK(campaign.lanes()[1].left==0 && campaign.lanes()[1].right==2);
-    CHECK(campaign.lanes()[0].received==1 && campaign.lanes()[2].received==1);
-    CHECK(campaign.lanes()[1].world.aliveEnemyCount()==0);
-    CHECK(!campaign.lanes()[0].world.enemies().empty() && campaign.lanes()[0].world.enemies()[0].hp==17.f);
-    CHECK(!campaign.lanes()[2].world.enemies().empty() && campaign.lanes()[2].world.enemies()[0].hp==21.f);
-    CHECK(campaign.integrity()==LegionDefense::maxIntegrity); // falling lane not a direct leak
-    auto& edge=campaign.lanes()[3].world;
-    edge.dragon().alive=false;
-    edge.spawnEnemy(defaultMelee(),1,{845.f,LegionDefense::ground},false);
+    CHECK(campaign.regions()[1].broken && campaign.owners()[2]==0 && campaign.owners()[3]==2);
+    CHECK(campaign.terrainIndex(1)==originalTerrain && world.aliveEnemyCount()==2);
+    CHECK(find(idA) && distance(find(idA)->pos,left)<.01f && find(idA)->hp==17.f);
+    CHECK(find(idB) && distance(find(idB)->pos,right)<.01f && find(idB)->hp==21.f);
+    CHECK(campaign.integrity()==LegionDefense::maxIntegrity);
+    campaign.actor(campaign.regions()[3].members[0])->alive=false;
     campaign.tick(1.f/60.f);
-    CHECK(campaign.lanes()[3].left==2 && campaign.lanes()[3].right==-1);
-    CHECK(campaign.lanes()[2].received==2);
-    auto& leak=campaign.lanes()[2].world.spawnEnemy(defaultMelee(),1,{LegionDefense::gateX-2.f,LegionDefense::ground},false);
+    CHECK(campaign.owners()[6]==2 && campaign.owners()[7]==0); // neighbors wrap around the circle
+    const auto p=LegionDefense::point(3.3f,LegionDefense::gate-2.f);
+    auto& leak=world.spawnEnemy(defaultMelee(),1,p,false);
     leak.defenseRush=true;
     campaign.tick(1.f/60.f);
-    CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1 && campaign.lanes()[2].leaked==1);
+    CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1 && campaign.regions()[2].leaked==1);
     campaign.tick(1.f/60.f);CHECK(campaign.integrity()==LegionDefense::maxIntegrity-1);
+    const Vec2 rim=LegionDefense::point(-1.3f,450.f);
+    auto& runner=world.spawnEnemy(defaultMelee(),1,rim,false);
+    const int runnerID=runner.id;runner.defenseRush=true;
+    campaign.tick(.05f);
+    CHECK(find(runnerID) && distance(find(runnerID)->pos,LegionDefense::center)<449.f);
+    campaign.actor(campaign.regions()[2].members[0])->alive=false;
+    campaign.tick(.016f);
+    for(int owner:campaign.owners()) CHECK(owner==0);
+    // The same-side rear defender prevents its quadrant from collapsing.
+    campaign.actor(campaign.regions()[0].members[0])->alive=false;
+    campaign.tick(.016f);CHECK(!campaign.regions()[0].broken);
 
     // Start with zero equipped skills, but the AI must still find a high-index unlocked heal.
     auto testHeal=[&](int level) {
-        World w;w.setBounds({0,0,LegionDefense::width,LegionDefense::height});w.setDefenseCombat(true);
-        w.setupDragon(steel,level,-1.f,{300.f,LegionDefense::ground});
+        World w;w.setBounds({0,0,LegionDefense::size,LegionDefense::size});w.setDefenseCombat(true);
+        w.setupDragon(steel,level,-1.f,{300.f,520.f});
         w.setSlots({-1,-1,-1,-1});
         auto& d=w.dragon();d.hp*=.48f;
         d.basicCd=10.f;
@@ -6909,14 +6923,14 @@ static void testLegionDefense(Species steel) {
         if(it==skills.end()) return false;
         const auto idx=static_cast<int>(it-skills.begin());
         std::fill(d.skillCd.begin(),d.skillCd.end(),99.f);d.skillCd[idx]=0.f;
-        auto& e=w.spawnEnemy(defaultMelee(),1,{450.f,LegionDefense::ground},false);e.stun=999.f;
+        auto& e=w.spawnEnemy(defaultMelee(),1,{450.f,520.f},false);e.stun=999.f;
         w.updateCombat(.03f,CombatMode::Auto,{});
         return d.reforge.has_value();
     };
     CHECK(testHeal(22) && !testHeal(16));
     LegionDefense one;roster.resize(1);one.reset(roster);
-    CHECK(one.laneCount()==1 && one.start());
-    one.lanes()[0].world.dragon().alive=false;
+    CHECK(one.start());
+    one.world().dragon().alive=false;
     one.tick(.02f);CHECK(one.phase()==LegionDefense::Phase::Defeat);
     for(const auto& rec:roster) CHECK(rec.alive && rec.hp==-1.f);
 
@@ -6935,8 +6949,7 @@ static void testLegionDefense(Species steel) {
             if(match.phase()==LegionDefense::Phase::Deploy) match.start();
             if(match.phase()==LegionDefense::Phase::Victory || match.phase()==LegionDefense::Phase::Defeat) break;
             match.tick(1.f/60.f);
-            int total=0;
-            for(const auto& lane:match.lanes()) total+=lane.world.aliveEnemyCount();
+            const int total=match.world().aliveEnemyCount();
             peak=std::max(peak,total);
         }
         std::printf("  mixed roster: wave %d, integrity %d, peak enemies %d, %d simulated seconds\n",
