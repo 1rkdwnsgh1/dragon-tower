@@ -1,5 +1,6 @@
 // 전투 시뮬레이션. 바탕화면 사냥과 탑이 같은 규칙(체력·피해·스킬)을 쓴다.
 #pragma once
+#include "core/SteelReforge.h"
 #include "core/DemonAbyss.h"
 #include "core/DemonRiftbolt.h"
 
@@ -18,6 +19,7 @@
 #include "core/MathUtil.h"
 #include "core/SaveData.h"
 #include "core/Species.h"
+#include "core/SteelEmberSweep.h"
 
 namespace dt {
 
@@ -105,6 +107,9 @@ struct Enemy {
     float hitFlash = 0.f;
     float riftboltFlash = 0.f;
     float riftboltLock = 0.f;
+    double wingBurnLeft = 0., wingBurnNext = 0.;
+    float wingBurnDamage = 0.f, wingBurnPulse = 0.f;
+    float wingPushLeft = 0.f, wingPushDistance = 0.f;
     float facing = 1.f;      // 1 오른쪽, -1 왼쪽
     bool alive = true;
     // 화면 밖에서 들어오는 중이면 경계에 가두지 않는다(디펜스 전투의 등장 연출)
@@ -285,6 +290,18 @@ struct CarpetCast {
     MoltenCastRef molten{};
 };
 
+struct ShatterburstFlight {
+    float direction, remaining, scale, span, halfHeight;
+    float firstStep, age = 0.f;
+    int hits = 0;
+    bool impacted = false;
+};
+
+struct WingGustFlight {
+    float direction, length, halfHeight, scale, attack, firstStep;
+    std::vector<int> hit;
+};
+
 struct Projectile {
     Vec2 pos;
     int targetId = 0;
@@ -303,6 +320,8 @@ struct Projectile {
     std::optional<FurnaceFlight> furnace;
     std::optional<HeatBladeFlight> heatBlade;
     std::optional<CarpetFlight> carpetBomb;
+    std::optional<ShatterburstFlight> shatterburst;
+    std::optional<WingGustFlight> wingGust;
     MoltenCastRef molten{};
 };
 
@@ -597,6 +616,7 @@ struct RiftLashCast {
 };
 
 struct DragonActor {
+    std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
     unsigned moltenOwner = 0;
@@ -617,6 +637,8 @@ struct DragonActor {
     std::optional<RiftLashCast> riftLash;
     abyss::Ledger abyssLedger;
     std::optional<FurnaceGateCast> furnaceGate;
+    std::optional<EmberSweepCast> emberSweep;
+    MoltenCastRef emberMolten;
     std::optional<demonSpire::Spire> demonSpire;
     float overheatWindup = 0.f;
     float overheatResidual = 0.f;
@@ -846,6 +868,9 @@ private:
     bool ultimateRequested_ = false;
     void autoFillSlots();  // 빈 칸을 해제된 액티브로 채운다(이미 든 칸은 그대로)
     bool castSkill(int i, bool aiChoice, Vec2 moveInput = {});  // i = 스킬 목록 번호
+    bool castSkillImpl(int i, bool aiChoice, Vec2 moveInput);
+    void addReforgeHeat(int amount);
+    void advanceReforge(float dt);
     MoltenCastRef newMoltenCast(const SkillDef& skill);
     void addMoltenPool(const MoltenCastRef& cast, const Enemy& target);
     unsigned nextMoltenOwner_ = 1;
@@ -888,6 +913,9 @@ private:
     void advanceCarpetFlight(Projectile& shot, float dt);
     void clearCarpetBombardment();
     void advanceSteelBasicFlight(Projectile& shot, float dt);
+    void advanceShatterburst(Projectile& shot, float dt);
+    void advanceWingGust(Projectile& shot, float dt);
+    void advanceWingBurn(Enemy& e, float dt);
     void beginBoneShot(int skillIndex, const Enemy& target, bool basic);
     void updateEnemies(float dt);
     void enemyAttack(Enemy& e);
@@ -897,6 +925,7 @@ private:
     int hitDragons(const std::function<bool(Vec2, float)>& inside, float damage, CombatMode mode, int maxHits = 99);
     void updateEnemyShots(float dt, CombatMode mode);
     void resolveFurnaceGate(float dt);
+    void advanceEmberSweep(float dt);
     void recordAbyssSkillHit(int skillIndex, bool& credited);
     void recordAbyssBasicHit();
     void announceAbyssMark(int before);

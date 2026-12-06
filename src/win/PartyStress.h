@@ -52,10 +52,10 @@ inline int capturePartyStress(const std::filesystem::path& assets, const std::fi
         const auto it = std::find_if(skills.begin(),skills.end(),test);
         return it == skills.end() ? -1 : static_cast<int>(it-skills.begin());
     };
-    const int steelBreath = findSkill(species[0],[](const SkillDef& s){return s.usesFurnaceBreath();});
-    const int heatBlade = findSkill(species[0],[](const SkillDef& s){return s.heatBladeStorm;});
-    const int barrage = findSkill(species[0],[](const SkillDef& s){return s.carpetBombardment;});
-    const int furnaceShot = findSkill(species[0],[](const SkillDef& s){return s.furnaceBurst;});
+    const int sweep = findSkill(species[0],[](const SkillDef& s){return s.emberSweep;});
+    const int gust = findSkill(species[0],[](const SkillDef& s){return s.steelWingGust;});
+    const int heal = findSkill(species[0],[](const SkillDef& s){return s.steelReforge;});
+    const int blast = findSkill(species[0],[](const SkillDef& s){return s.steelShatterburst;});
     const int curse = findSkill(species[1],[](const SkillDef& s){
         return s.kind == SkillKind::Zone && !s.soulfire && s.appliesCurse;});
     const int revenantBreath = findSkill(species[1],[](const SkillDef& s){return s.layeredBreath == "bonestorm";});
@@ -64,8 +64,8 @@ inline int capturePartyStress(const std::filesystem::path& assets, const std::fi
     const int demonBreath = findSkill(species[2],[](const SkillDef& s){return s.demonBackdraft;});
     const int spire = findSkill(species[2],[](const SkillDef& s){return s.demonSpire;});
     const int shadowBreath = findSkill(species[3],[](const SkillDef& s){return s.usesUmbralBreath();});
-    if (std::min({steelBreath,heatBlade,barrage,furnaceShot,curse,revenantBreath,demonBreath,soulfire,rift,spire,shadowBreath}) < 0) return 2;
-    w.setSlots({steelBreath,heatBlade,barrage,furnaceShot});
+    if (std::min({sweep,gust,heal,blast,curse,revenantBreath,demonBreath,soulfire,rift,spire,shadowBreath}) < 0) return 2;
+    w.setSlots({sweep,gust,heal,blast});
     w.addAlly(species[1],level,-1.f,starts[1],{revenantBreath,soulfire,curse,-1},2);
     w.addAlly(species[2],level,-1.f,starts[2],{rift,demonBreath,spire,-1},3);
     w.addAlly(species[3],level,-1.f,starts[3],{shadowBreath,2,0,-1},4);
@@ -140,8 +140,8 @@ inline int capturePartyStress(const std::filesystem::path& assets, const std::fi
 
             if (f>=0) {
                 const auto special = [](const DragonActor& a) {
-                    return a.alive && (a.breath || a.skillCast || a.furnaceGate ||
-                                      a.demonSpire || a.heatBladeStorm || a.procession);
+                    return a.alive && (a.breath || a.skillCast || a.furnaceGate || a.emberSweep ||
+                                      a.demonSpire || a.heatBladeStorm || a.reforge || a.procession);
                 };
                 int dragons=w.dragon().alive?1:0, specials=special(w.dragon())?1:0;
                 int links=w.dragon().demonSpire ? static_cast<int>(w.dragon().demonSpire->links.size()) : 0;

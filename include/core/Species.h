@@ -138,6 +138,10 @@ struct SkillDef {
     AnimDef fxAnim{12.f, false, 0, 1.f};
     bool furnaceBurst = false;
     bool furnaceGate = false;
+    bool emberSweep = false;
+    bool steelShatterburst = false;
+    bool steelWingGust = false;
+    bool steelReforge = false;
     bool demonBlackwind = false;
     bool demonRiftbolt = false;
     bool demonBloodseal = false;

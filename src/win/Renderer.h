@@ -1,5 +1,6 @@
 // GDI+로 게임 화면을 그린다. 이미지가 없으면 임시 도형으로 대신한다.
 #pragma once
+#include "core/SteelWingGust.h"
 
 #include <array>
 #include <map>
@@ -186,11 +187,20 @@ private:
     unsigned riftboltOutlineGeneration_ = 0;
     using OutlineKey = std::tuple<std::uintptr_t, int, int, int, int>;
     std::map<OutlineKey, std::vector<Vec2>> riftboltOutlines_;
+    unsigned wingBurnGeneration_ = 0;
+    using WingBurnKey = std::tuple<OutlineKey, int, int>;
+    std::map<WingBurnKey, std::unique_ptr<Gdiplus::Bitmap>> wingBurnCells_;
     // 숨결 미리 만들기: 크기를 끄는 동안 매번 맡기지 않게 같은 배율이 몇 프레임 이어진 뒤에 맡긴다.
     float breathWarmScale_ = 0.f;
     int breathWarmFrames_ = 0;
     void drawProcession(Gdiplus::Graphics& g, const DragonActor& dragon, const Sprites& sprites,
                         float scale, bool inFront);
+    void drawReforgeZones(Gdiplus::Graphics& g,const World& w,const Sprites& sprites,bool front);
+    void drawReforgeWeld(Gdiplus::Graphics& g,const DragonActor& d,const Sprites& sprites,float scale);
+    void drawReforgeHeat(Gdiplus::Graphics& g,const DragonActor& d,float above);
+    void drawWingAtlas(Gdiplus::Graphics& g,const Sprites& sprites,const steelWingGust::Atlas& a,int frame,
+                       float x,float y,float sx,float sy,bool flip,float opacity=1.f);
+    void drawWingWake(Gdiplus::Graphics& g,const World& w,const Sprites& sprites);
     void drawProjectiles(Gdiplus::Graphics& g, const World& w, const Sprites& sprites,
                          const SpeciesDef& dragonSp, float cs);
     struct EnemyHealthLabel {

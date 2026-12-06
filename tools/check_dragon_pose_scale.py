@@ -67,6 +67,8 @@ for k, section, name, prone in (
 ):
     scale = settings[k].getfloat(section, "motion_render_scale")
     check_pair(k+" "+name, scaled(measure(ASSETS/k/("skill_"+name+".png")),BODY_H*scale/256),base[k],posture=prone)
+check_pair("steel Wing Gust first", scaled(measure(ASSETS/"steel_dragon/wing_gust/wingcast.png",
+           288,240,1), BODY_H*settings["steel_dragon"].getfloat("anim.idle","render_scale")/225), base["steel_dragon"])
 check_pair("demon Blackwind first", scaled(measure(ASSETS/"demon/blackwind/body.png",400,272,1), .40*.90),
            base["demon"], posture=True)
 check_pair("demon Recall first", scaled(measure(ASSETS/"demon/recall_v6/entry.png",424,288,1), .40*1.26),

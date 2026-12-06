@@ -1,3 +1,5 @@
+#include "ReforgeArt.h"
+#include "core/SteelEmberSweep.h"
 #include "core/DemonRiftLash.h"
 #include "core/DemonBlackwind.h"
 #include <cstdio>
@@ -14,6 +16,8 @@
 #include "DemonBloodsealArt.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/SteelShatterburst.h"
+#include "core/SteelWingGust.h"
 #include "core/MoltenDepositArt.h"
 
 #include "core/World.h"
@@ -896,6 +900,143 @@ void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& d
         }
     }
     if (def.key == "steel_dragon") {
+        if (std::any_of(def.skills.begin(), def.skills.end(), [](const SkillDef& sk) { return sk.steelReforge; })) {
+            for (const auto& a : {reforgeArt::ring,reforgeArt::rear,reforgeArt::front,reforgeArt::weld}) {
+                auto bitmap = loadPng(dir / "reforge" / (std::string(a.key)+".png"), true);
+                if (!bitmap || bitmap->GetWidth()!=static_cast<unsigned>(a.w*a.cols) ||
+                    bitmap->GetHeight()!=static_cast<unsigned>(a.h*((a.frames+a.cols-1)/a.cols))) {
+                    warnings_.push_back(label + "/reforge/" + a.key + ": malformed atlas");
+                    continue;
+                }
+                const Sheet source{bitmap.get(),a.frames,a.w,a.h,a.cols};
+                PreparedFxTrack track;
+                track.reserve(a.frames);
+                for (int i=0;i<a.frames;++i) {
+                    const FxPass pass{source,i,0,0};
+                    auto tile=prepareFxFrame(a.w,a.h,&pass,1);
+                    if (!tile) break;
+                    track.push_back(std::move(*tile));
+                }
+                if (track.size()==static_cast<size_t>(a.frames)) preparedFx_[a.key]=std::move(track);
+            }
+        }
+        if (std::any_of(def.skills.begin(), def.skills.end(), [](const SkillDef& sk) { return sk.steelWingGust; })) {
+            for (const auto& a : {steelWingGust::cast, steelWingGust::front, steelWingGust::wake,
+                                  steelWingGust::flames, steelWingGust::icon}) {
+                auto bitmap = loadPng(dir / "wing_gust" / (std::string(a.key)+".png"), true);
+                if (!bitmap || bitmap->GetWidth() != static_cast<unsigned>(a.w*a.cols) ||
+                    bitmap->GetHeight() != static_cast<unsigned>(a.h*((a.frames+a.cols-1)/a.cols))) {
+                    warnings_.push_back(label + "/wing_gust/" + a.key + ": malformed atlas");
+                    continue;
+                }
+                SheetData data;
+                data.bmp=std::move(bitmap); data.frames=a.frames; data.columns=a.cols;
+                data.frameW=a.w; data.frameH=a.h;
+                const Sheet source{data.bmp.get(),a.frames,a.w,a.h,a.cols};
+                PreparedFxTrack track;
+                for (int i=0;i<a.frames;++i) {
+                    const FxPass pass{source,i,0,0};
+                    auto tile=prepareFxFrame(a.w,a.h,&pass,1);
+                    if (!tile) break;
+                    track.push_back(std::move(*tile));
+                }
+                if (track.size()==static_cast<size_t>(a.frames)) preparedFx_[a.key]=std::move(track);
+                sheets_[def.key+"/fx_"+a.key]=std::move(data);
+            }
+        }
+        if (std::any_of(def.skills.begin(), def.skills.end(),
+                        [](const SkillDef& sk) { return sk.steelShatterburst; })) {
+            const auto loadShatter = [&](const char* key, int w, int h, int cols, int frames) {
+                auto bitmap = loadPng(dir / "shatterburst" / (std::string(key) + ".png"), true);
+                const int rows = (frames + cols - 1) / cols;
+                if (!bitmap || bitmap->GetWidth() != static_cast<unsigned>(w * cols) ||
+                    bitmap->GetHeight() != static_cast<unsigned>(h * rows)) {
+                    warnings_.push_back(label + "/shatterburst/" + key + ": atlas missing or malformed");
+                    return;
+                }
+                SheetData data;
+                data.bmp = std::move(bitmap);
+                data.frames = frames;
+                data.columns = cols;
+                data.frameW = w;
+                data.frameH = h;
+                sheets_[def.key + "/fx_" + key] = std::move(data);
+            };
+            loadShatter(steelShatter::orbKey, steelShatter::orbCell, steelShatter::orbCell, 1, 1);
+            loadShatter(steelShatter::blastKey, steelShatter::cw, steelShatter::ch,
+                        steelShatter::cols, steelShatter::frames);
+        }
+        if (std::any_of(def.skills.begin(), def.skills.end(),
+                        [](const SkillDef& sk) { return sk.emberSweep; })) {
+            using namespace emberSweep;
+            for (const auto& atlas : atlases) {
+                const auto file=dir/"ember_sweep"/(std::string(atlas.key+6)+".png");
+                auto bitmap=loadPng(file,true);
+                const int rows=(atlas.frames+cols-1)/cols;
+                if (!bitmap || bitmap->GetWidth()!=static_cast<unsigned>(cellW*cols) ||
+                    bitmap->GetHeight()!=static_cast<unsigned>(cellH*rows)) {
+                    warnings_.push_back(label+"/ember_sweep/"+std::string(atlas.key)+": atlas missing or malformed");
+                    continue;
+                }
+                SheetData data;
+                data.bmp=std::move(bitmap);
+                data.frames=atlas.frames;
+                data.columns=cols;
+                data.frameW=cellW;
+                data.frameH=cellH;
+                const Sheet source{data.bmp.get(),data.frames,data.frameW,data.frameH,data.columns};
+                PreparedFxTrack track;
+                track.reserve(atlas.frames);
+                for (int frame=0;frame<atlas.frames;++frame) {
+                    const FxPass pass{source,frame,0,0};
+                    auto cropped=prepareFxFrame(cellW,cellH,&pass,1);
+                    if (!cropped) break;
+                    track.push_back(std::move(*cropped));
+                }
+                if (track.size()==static_cast<size_t>(atlas.frames))
+                    preparedFx_[atlas.key]=std::move(track);
+                sheets_[def.key+"/fx_"+atlas.key]=std::move(data);
+            }
+            // Energy and shock keep their authored layers. Bake their matching playback cells
+            // together at load time because their pivot, size, mirror and frame clock are identical.
+            const auto energy=fxSheet(def.key,atlases[1].key);
+            const auto shock=fxSheet(def.key,atlases[2].key);
+            if (energy.bmp && shock.bmp && energy.frames==shock.frames) {
+                PreparedFxTrack track;
+                track.reserve(energy.frames);
+                for (int frame=0;frame<energy.frames;++frame) {
+                    const FxPass pass[]{{energy,frame,0,0},{shock,frame,0,0}};
+                    auto combined=prepareFxFrame(cellW,cellH,pass,2);
+                    if (!combined) break;
+                    track.push_back(std::move(*combined));
+                }
+                if (track.size()==static_cast<size_t>(energy.frames))
+                    preparedFx_["ember_burst_composed"]=std::move(track);
+            }
+            // One repeatable ground-glow texture, clipped to the swept distance when drawn.
+            // 120 is a multiple of each colour, height and thickness pattern period.
+            constexpr int traceW=traceMarks*tracePixelsPerMark;
+            constexpr float px=tracePixelsPerMark/traceStep;
+            auto bitmap=std::make_unique<Gdiplus::Bitmap>(traceW,traceHeight,PixelFormat32bppPARGB);
+            if (bitmap->GetLastStatus()==Gdiplus::Ok) {
+                {
+                    Gdiplus::Graphics g(bitmap.get());
+                    g.Clear(Gdiplus::Color(0,0,0,0));
+                    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    for (int j=0;j<traceMarks;++j) {
+                        const float x=j*static_cast<float>(tracePixelsPerMark);
+                        const float y=traceHeight*.5f+(j%3-1)*.27f*px;
+                        Gdiplus::Pen pen(Gdiplus::Color(67+(j*17)%68,239,78+(j%4)*11,14),
+                                         (j%6==0?1.3f:1.f)*px);
+                        g.DrawLine(&pen,x,y,x+.86f*tracePixelsPerMark,y+.35f*px);
+                    }
+                }
+                PreparedFxTrack track;
+                track.push_back(PreparedFxFrame{std::move(bitmap),0,0,traceW,traceHeight});
+                preparedFx_["ember_trace_strip"]=std::move(track);
+            }
+        }
+
         const auto load = [&](const char* layer, int cell, float fps = 12.f) {
             const std::string name = std::string("fx_") + layer;
             loadSheetFile(dir / (name + ".png"), AnimDef{fps, false, cell, 1.f},

@@ -1,0 +1,65 @@
+{
+  "version": "A-48fps",
+  "smokeSourcePoses": 12,
+  "timelineFps": 48,
+  "atlases": {
+    "reforge_rear": {
+      "cell": [
+        256,
+        92
+      ],
+      "columns": 16,
+      "frames": 308,
+      "pivot": [
+        128,
+        83
+      ]
+    },
+    "reforge_front": {
+      "cell": [
+        256,
+        34
+      ],
+      "columns": 16,
+      "frames": 308,
+      "pivot": [
+        128,
+        26
+      ]
+    },
+    "reforge_ring": {
+      "cell": [
+        320,
+        84
+      ],
+      "columns": 1,
+      "frames": 1,
+      "pivot": [
+        160,
+        42
+      ]
+    },
+    "reforge_weld": {
+      "cell": [
+        104,
+        73
+      ],
+      "columns": 8,
+      "frames": 32,
+      "pivot": [
+        32,
+        49
+      ]
+    }
+  },
+  "weld": {
+    "idleSeamFrames": [
+      0,
+      7
+    ],
+    "pulseFrames": [
+      8,
+      31
+    ]
+  }
+}

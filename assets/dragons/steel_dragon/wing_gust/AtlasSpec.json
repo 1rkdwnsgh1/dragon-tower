@@ -1,0 +1,78 @@
+{
+  "caster_coordinate_system": "Reference scale 1.0, pivot (148,264) on original preview ground; the caster release frame 16 corresponds to t=0.6667s. Wing animation length 28/24s. No floor plane; post-landing dust only.",
+  "front_coordinate_system": "t=0 when projectile released; pivot represents leading gameplay edge at ground G=264 (not sprite middle). Scale X only if intended range/speed visualization requires relative front thickness adjustment. Mirror around pivot, not tile center. Renderer moves the full image with the projectile; clamped visual end at 0.73s reproduces the preview; includes trailing crescent images.",
+  "wake_coordinate_system": "t=0 when projectile released. Pivot is release x and ground y. Placed once at release origin and stays there. Atlas is 60 frames at 24 fps with native 545 px front travel (rescale x to gameplay front travel distance). Fade has independent timing and includes cool smoke at tail end.",
+  "status": "burnflames frames 0\u20132 normal, 3\u20135 pulse. Up in world/screen coordinates. Never tilt flames with monster, sample anchor from facing pose. Burn icon normal then pulse, no tilt. Both are static atlas timing controlled by gameplay.",
+  "assets": [
+    {
+      "file": "wingcast.png",
+      "frames": 28,
+      "cell": [
+        288,
+        240
+      ],
+      "pivot_px": [
+        148,
+        224
+      ],
+      "cols": 7,
+      "fps": 24
+    },
+    {
+      "file": "gustfront.png",
+      "frames": 24,
+      "cell": [
+        304,
+        189
+      ],
+      "pivot_px": [
+        256,
+        183
+      ],
+      "cols": 6,
+      "fps": 24
+    },
+    {
+      "file": "gustwake.png",
+      "frames": 60,
+      "cell": [
+        600,
+        168
+      ],
+      "pivot_px": [
+        15,
+        158
+      ],
+      "cols": 6,
+      "fps": 24
+    },
+    {
+      "file": "burnflames.png",
+      "frames": 6,
+      "cell": [
+        24,
+        28
+      ],
+      "pivot_px": [
+        12,
+        25
+      ],
+      "cols": 6,
+      "fps": 24
+    },
+    {
+      "file": "burnicon.png",
+      "frames": 2,
+      "cell": [
+        22,
+        22
+      ],
+      "pivot_px": [
+        11,
+        11
+      ],
+      "cols": 2,
+      "fps": 24
+    }
+  ]
+}

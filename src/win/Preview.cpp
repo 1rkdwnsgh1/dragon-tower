@@ -11,6 +11,8 @@
 #include "core/TowerData.h"
 #include "core/CarpetBombardment.h"
 #include "core/FurnaceGate.h"
+#include "core/SteelShatterburst.h"
+#include "core/SteelWingGust.h"
 #include "core/Config.h"
 #include "core/DragonData.h"
 #include "core/EnemyData.h"
@@ -443,6 +445,42 @@ void PreviewWindow::reset() {
         marker.stun = 10000.f;
         marker.hp = marker.maxHp = dragon.attack() * 20.f;
         marker.facing = -direction;
+    } else if (sk->steelReforge) {
+        dragon.hp = dragon.stats.maxHp*.5f;
+        dragon.basicCd = 1.10f;
+        auto& target = world_.spawnEnemy(cleaveTargetKind_,1,origin+Vec2{direction*159.f,0.f},false);
+        target.stun=10000.f; target.hp=target.maxHp=dragon.attack()*100.f;
+        target.facing=-direction;
+    } else if (sk->steelWingGust) {
+        world_.setBounds({-450.f, 0.f, kWorldWidth+900.f, kWorldHeight});
+        constexpr float distances[]{143.f,266.f,381.f,530.f};
+        for(float dist:distances) {
+            auto& e=world_.spawnEnemy(cleaveTargetKind_,1,{origin.x+direction*dist*captureScale_,origin.y},false);
+            e.hp=e.maxHp=dragon.attack()*5.f;e.stun=10000.f;e.def=0.f;e.facing=-direction;
+        }
+    } else if (sk->steelShatterburst) {
+        world_.setBounds({-450.f, 0.f, kWorldWidth+900.f, kWorldHeight});
+        const auto kind = cleaveTargetKind_;
+        constexpr float distances[]{205.f, 348.f, 504.f, 674.f};
+        const float h = cfg::kDragonRadius * 3.f * captureScale_ *
+            def.anims[static_cast<int>(AnimState::Attack)].renderScale;
+        const auto mouth = steelShatter::mouth(origin, direction, h, cfg::kDragonRadius);
+        for (float dist : distances) {
+            auto& e = world_.spawnEnemy(kind, 1, {origin.x + direction * dist * captureScale_, mouth.y}, false);
+            e.hp = e.maxHp = dragon.attack() * 14.f;
+            e.stun = 10000.f;
+            e.facing = -direction;
+        }
+    } else if (sk->emberSweep) {
+        constexpr float xs[]{124.f,250.f,390.f,493.f};
+        const auto kind=cleaveTargetKind_;
+        for (int i=0;i<4;++i) {
+            const Vec2 foot{origin.x+direction*xs[i]*captureScale_,kFloorY};
+            auto& enemy=world_.spawnEnemy(kind,1,{foot.x,foot.y-enemyDef(kind).radius},false);
+            enemy.hp=enemy.maxHp=dragon.attack()*16.f;
+            enemy.stun=10000.f;
+            enemy.facing=-direction;
+        }
     } else if (sk->furnaceGate) {
         // 실제 게임처럼 적의 발밑에 세 기둥을 세운다. 화면에는 세 위치가 모두 들어온다.
         const bool stress = captureGateCluster_ && captureTimings_.is_open();
@@ -524,10 +562,22 @@ void PreviewWindow::reset() {
             world_.setSlots({-1, -1, -1, -1});
             input.ultimate = true;
         } else {
-            world_.setSlots({selected(Motion) - kAnimStateCount, -1, -1, -1});
+            int extra=-1;
+            if (sk->steelReforge) {
+                const auto it=std::find_if(def.skills.begin(),def.skills.end(),[](const SkillDef& x){return x.steelWingGust;});
+                if (it!=def.skills.end()) extra=static_cast<int>(it-def.skills.begin());
+            }
+            world_.setSlots({selected(Motion) - kAnimStateCount,extra,-1,-1});
             input.skill[0] = true;
         }
         world_.updateCombat(0.f, CombatMode::Direct, input);
+        // Capture-only palette check: optional cluster flag, with the job's angle supplying the rank.
+        if (captureGateCluster_ && sk->steelReforge && dragon.reforge) {
+            dragon.reforge->heat=std::clamp(static_cast<int>(std::lround(captureAim_)),0,steelReforge::maxHeat);
+            dragon.basicCd=10000.f;
+        }
+        // A/B capture can isolate the approved FX from the pre-existing molten passive.
+        if (sk->emberSweep && captureGateCluster_) world_.dragon().emberMolten.reset();
         if (sk->demonTwinShear && !world_.twinShears().empty()) {
             const auto center = world_.twinShears().front().center;
             const float span = world_.skillRadius(*sk);
@@ -589,6 +639,10 @@ void PreviewWindow::reset() {
         duration_ = std::max(duration_, kCoreOverheatWindup + kMoltenLifetime + kMoltenLinger);
     if (sk->heatBladeStorm) duration_ = 4.15f;
     if (sk->carpetBombardment) duration_ = carpet::flightEnd;
+    if (sk->emberSweep) duration_=emberSweep::life;
+    if (sk->steelWingGust) duration_=4.55f;
+    if (sk->steelReforge) duration_=sk->duration+steelReforge::cooling;
+    if (sk->steelShatterburst) duration_ = steelShatter::launch + sk->range / steelShatter::speed + steelShatter::fxLife;
     if (sk->furnaceGate) duration_ = furnaceGate::seconds(furnaceGate::frameCount);
     duration_ += 0.15f;
     if (selected(Layer) == 2 || !body.bmp || skillIsPassive(sk->kind)) stepFps_ = std::max(1.f, sk->fxAnim.fps);
@@ -598,6 +652,7 @@ void PreviewWindow::reset() {
     if (sk->furnaceGate) stepFps_ = furnaceGate::fps;
     if (sk->demonBlackwind || sk->demonRiftbolt) stepFps_ = demonBlackwind::fps;
     if (sk->demonSpire) stepFps_ = 30.f;
+    if (sk->steelReforge) stepFps_ = steelReforge::fps;
 }
 
 void PreviewWindow::seek(float time) {
@@ -641,9 +696,11 @@ void PreviewWindow::seek(float time) {
             }
             if (steelBasicPreview_ || demonBasicPreview_ || (skill() && (skill()->furnaceBurst || skill()->coreOverheat ||
                                                     skill()->heatBladeStorm || skill()->carpetBombardment ||
-                                                    skill()->furnaceGate))) {
+                                                    skill()->furnaceGate || skill()->emberSweep || skill()->steelShatterburst || skill()->steelWingGust || skill()->steelReforge))) {
                 PlayerInput input;
                 const float stepTime = time - remaining;
+                if (!captureGateCluster_ && skill() && skill()->steelReforge && stepTime>=2.27f && stepTime<2.29f)
+                    input.skill[1]=true;
                 if (captureGateCluster_ && skill() && skill()->coreOverheat &&
                     speciesDef(species_).moltenDeposit && stepTime > .52f && stepTime < 1.28f)
                     input.moveX = checked(Flip) ? 1.f : -1.f;
@@ -657,6 +714,8 @@ void PreviewWindow::seek(float time) {
                     cast && cast->time > carpet::lastDrop + .3f && cast->time < carpet::lastDrop + 1.f)
                     input.moveX = -cast->direction;
                 world_.updateCombat(dt, CombatMode::Direct, input);
+                if (captureGateCluster_ && skill() && skill()->steelWingGust)
+                    world_.dragon().moltenPools.clear(); // capture-only isolation of the burn silhouette
                 world_.updateFx(dt);
             } else {
                 world_.updateFx(dt);
@@ -837,6 +896,7 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         const bool longBreath = sk && (sk->layeredBreath == "bonestorm" || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->usesFurnaceBreath());
         const bool breathParity = sk && (sk->demonBackdraft || sk->usesFurnaceBreath());
         const float camera = breathParity ? .48f / std::max(1.f, scale) :
+            sk && (sk->steelShatterburst || sk->steelWingGust) ? .82f / std::max(1.f, scale) :
             sk && sk->demonRedLaw ? .63f / std::max(1.f, scale) :
             sk && (sk->demonSkyRift || sk->demonTwinShear) ? .90f / std::max(1.f, scale) :
             sk && (sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSpire) ? .94f / std::max(1.f, scale)
@@ -845,14 +905,15 @@ bool PreviewWindow::saveCapture(const fs::path& file, const Enemy* enemy, AnimSt
         canvas.TranslateTransform(width * 0.5f, height * (sk && sk->demonSkyRift ? .72f :
                                   (longBreath || breathParity) ? .5f : .65f - .10f * extraRoom));
         if (!benchmark) canvas.ScaleTransform(camera, camera);
-        const float breathRoom = sk && (sk->demonBackdraft || sk->demonRiftbolt)
+        const float breathRoom = sk && (sk->steelShatterburst || sk->steelWingGust) ? (checked(Flip) ? -160.f : 160.f) * scale :
+            sk && (sk->demonBackdraft || sk->demonRiftbolt)
             ? (checked(Flip) ? -155.f : 155.f) * (sk->demonRiftbolt ? .72f : 1.f) : 0.f;
         canvas.TranslateTransform(-kWorldWidth * 0.5f - breathRoom, -kFloorY);
         const auto started = Clock::now();
         if (enemy) renderer_.drawEnemyPreview(canvas, *enemy, sprites_, state, time, scale);
         else renderer_.drawAnimationPreview(canvas, world_, sprites_, time, layer != 2, layer != 1, scale,
             steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst ||
-                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+                sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
             captureGateCluster_ && sk && sk->coreOverheat && speciesDef(species_).moltenDeposit,
             sk && sk->demonAbyssLedger,{shearCapture?pixels.data():nullptr,width,height});
         if (benchmark) {
@@ -1008,14 +1069,14 @@ void PreviewWindow::paint() {
                     ground.SetDashStyle(DashStyleDash);
                     canvas.DrawLine(&ground, -kWorldWidth, kFloorY, 2.f * kWorldWidth, kFloorY);
                 }
-                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear && !sk->demonBackdraft && !sk->demonRecall && !sk->demonSpire && !sk->demonRedLaw) {
+                if (sk && !sk->spectralCleave && !sk->boneShot && !sk->furnaceBurst && !sk->coreOverheat && !sk->carpetBombardment && !sk->furnaceGate && !sk->steelShatterburst && !sk->steelWingGust && !sk->steelReforge && !sk->demonBlackwind && !sk->demonRiftbolt && !sk->demonBloodseal && !sk->demonSkyRift && !sk->demonTwinShear && !sk->demonBackdraft && !sk->demonRecall && !sk->demonSpire && !sk->demonRedLaw) {
                     Pen target(dark ? Color(216, 225, 239) : Color(70, 80, 99), 1.4f / scale);
                     canvas.DrawEllipse(&target, target_.x - 8.f, target_.y - 8.f, 16.f, 16.f);
                     canvas.DrawLine(&target, target_.x - 13.f, target_.y, target_.x + 13.f, target_.y);
                     canvas.DrawLine(&target, target_.x, target_.y - 13.f, target_.x, target_.y + 13.f);
                 }
                 renderer_.drawAnimationPreview(canvas, world_, sprites_, time_, selected(Layer) != 2,
-                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
+                                               selected(Layer) != 1, 1.f, steelBasicPreview_ || demonBasicPreview_ || (sk && (sk->demonSpire || sk->spectralCleave || sk->boneShot || sk->furnaceBurst || sk->coreOverheat || sk->heatBladeStorm || sk->carpetBombardment || sk->furnaceGate || sk->emberSweep || sk->steelShatterburst || sk->steelWingGust || sk->steelReforge || sk->demonBlackwind || sk->demonRiftbolt || sk->demonBloodseal || sk->demonSkyRift || sk->demonTwinShear || sk->demonBackdraft || sk->demonRecall || sk->demonRedLaw || sk->demonAbyssLedger || sk->usesFurnaceBreath())),
                                                false, sk && sk->demonAbyssLedger);
             }
         }
