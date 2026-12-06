@@ -95,6 +95,7 @@ struct SoulfireHit {
 
 struct Enemy {
     bool defenseRush = false;
+    bool defenseHurricaneCarried = false;
     bool defenseHunter = false;
     int defenseLane = -1;
     float defenseLaneOffset = 0.f;
@@ -644,6 +645,7 @@ struct DragonActor {
     Vec2 defenseAnchor{};
     double defenseDamageDone = 0.0;
     bool defenseHold=false;
+    bool defenseHurricane=false;
     std::optional<steelReforge::Field> reforge;
     std::vector<MoltenPool> moltenPools;
     int nextMoltenPattern = 0;
@@ -755,6 +757,8 @@ public:
     bool defenseTerrainGuard(int sector) const { return sector>=0 && sector<4 && defenseTerrainGuard_[sector]; }
     bool strikeDefenseTerrain(Enemy& e,float raw) { return onDefenseMap() && !e.defenseHunter && damageEnemy(e,raw,false,false,{},true); }
     bool defenseHasQueuedSplits() const {return !pendingSplits_.empty();}
+    bool strikeDefenseHurricane(Enemy& e,float raw,DragonActor& owner);
+    void interruptDefenseHurricaneTarget(Enemy& e);
     void receiveDefenseEnemy(const Enemy& source, Vec2 position);
 
     void setBounds(const RectF& r) { bounds_ = r; }

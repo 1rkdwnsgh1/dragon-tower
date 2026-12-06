@@ -199,6 +199,7 @@ void World::setDragonAnim(AnimState s, float hold) {
 void World::updateDragonAnim(float dt, bool allowForcedMotion) {
     DragonActor& d = dragon_;
     d.animTime += dt;
+    if(onDefenseMap() && d.defenseHurricane && d.alive) {setDragonAnim(AnimState::Move,0.f);return;}
     d.animHold = std::max(0.f, d.animHold - dt);
     if (d.skillCast && d.skillCast->soulfireCastId)
         d.animHold = std::max(0.f, d.skillCast->lockTime - d.skillCast->elapsed);
@@ -3181,6 +3182,7 @@ bool World::updateEnemy(Enemy& e, float dt) {
     if (!e.alive) return false;
     e.hitFlash = std::max(0.f, e.hitFlash - dt);
     e.riftboltFlash = std::max(0.f, e.riftboltFlash - dt);
+    if(onDefenseMap() && e.defenseHurricaneCarried) return false;
     const float locked = std::min(dt, e.riftboltLock);
     e.riftboltLock = std::max(0.f, e.riftboltLock - dt);
     const float slowed = std::min(dt, e.breathSlowLeft);
@@ -3371,6 +3373,21 @@ void World::updateEnemies(float dt) {
     confineDefenseEnemies(); // Hops, lunges and separation may otherwise cross the playable edge.
 }
 
+bool World::strikeDefenseHurricane(Enemy& e,float raw,DragonActor& owner) {
+    if (!onDefenseMap()) return false;
+    const float before=e.hp;
+    if(!damageEnemy(e,raw,false,false,{},true)) return false;
+    owner.defenseDamageDone+=std::max(0.f,before-std::max(0.f,e.hp));
+    return true;
+}
+void World::interruptDefenseHurricaneTarget(Enemy& e) {
+    if(!onDefenseMap()) return;
+    e.castTimer=e.castTotal=e.lungeDash=0.f;
+    e.terrainShift=0.f;
+    zones_.erase(std::remove_if(zones_.begin(),zones_.end(),[&](const auto& z) {
+        return z.ownerId==e.id;
+    }),zones_.end());
+}
 bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten,bool terrain) {
     if (!e.alive || e.hopping() || !(raw > 0.f) || !std::isfinite(raw)) return false;  // 분열해 날아가는 중에는 맞지 않는다
     const int consumed = detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
@@ -3736,6 +3753,11 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     d.furyTime = std::max(0.f, d.furyTime - dt);
     d.guardTime = std::max(0.f, d.guardTime - dt);
     d.swiftTime = std::max(0.f, d.swiftTime - dt);
+    if(onDefenseMap() && d.defenseHurricane) {
+        if(d.alive && d.stats.regen>0.f) d.hp=std::min(d.stats.maxHp,d.hp+d.stats.regen*dt);
+        setDragonAnim(AnimState::Move,0.f);
+        return;
+    }
 
     if (d.recallFlight) {
         if (d.alive && d.stats.regen > 0.f) d.hp = std::min(d.stats.maxHp, d.hp + d.stats.regen * dt);
@@ -4005,10 +4027,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
     updateEnemies(dt);
     // Demon delayed strikes sample actual positions after movement.
-    if (d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw || d.skillCast->shadowEcho)) advanceSkillCast(dt);
+    if (!d.defenseHurricane && d.skillCast && (d.skillCast->blackwind || d.skillCast->riftbolt || d.skillCast->redLaw || d.skillCast->shadowEcho)) advanceSkillCast(dt);
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& member = party_[static_cast<size_t>(k)].actor;
-        if (!member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt && !member.skillCast->shadowEcho &&
+        if (member.defenseHurricane || !member.skillCast || (!member.skillCast->blackwind && !member.skillCast->riftbolt && !member.skillCast->shadowEcho &&
                                !(defenseCombat_ && member.skillCast->redLaw))) continue;
         swapAlly(k);
         advanceSkillCast(dt);
@@ -4016,11 +4038,10 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     }
     for (auto& e : enemies_) advanceWingBurn(e, dt);
     advanceMoltenDeposit(dt);
-    resolveFurnaceGate(dt);
-    advanceEmberSweep(dt);
+    if(!d.defenseHurricane) {resolveFurnaceGate(dt);advanceEmberSweep(dt);}
     for (int k = 0; k < static_cast<int>(party_.size()); ++k) {
         const auto& actor=party_[static_cast<size_t>(k)].actor;
-        if (!actor.furnaceGate && !actor.emberSweep) continue;
+        if (actor.defenseHurricane || (!actor.furnaceGate && !actor.emberSweep)) continue;
         swapAlly(k);
         resolveFurnaceGate(dt);
         advanceEmberSweep(dt);

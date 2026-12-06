@@ -83,6 +83,8 @@ public:
         for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
         for(const auto& road:board.anchorRoads_) if(!road) return 3;
         for(const auto& art:board.terrainFxArt_) if(!art || art->GetWidth()!=624 || art->GetHeight()!=85) return 3;
+        for(const auto& track:board.hurricaneArt_) for(int f=15;f<90;++f)
+            if(!track[f] || track[f]->GetWidth()!=192 || track[f]->GetHeight()!=186) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
@@ -209,7 +211,7 @@ public:
             std::ofstream report(output/file);
             if(!report) return false;
             report<<"Windows offscreen 1660x790, two simulation ticks and one paint/flush; excludes OS display\n"
-                  <<"samples="<<ms.size()<<"  actors="<<roster.size()<<"  peakEnemies="<<peak
+                  <<"samples="<<ms.size()<<"  actors="<<board.run_.roster().size()<<"  peakEnemies="<<peak
                   <<"  medianMs="<<ms[ms.size()/2]<<"  p95Ms="<<ms[85]<<"  maxMs="<<ms.back()
                   <<"  above33ms="<<std::count_if(ms.begin(),ms.end(),[](double t){return t>33.33;})<<'\n';
             return static_cast<bool>(report);
@@ -246,6 +248,44 @@ public:
                 if(j==65) healed=snap(L"legion-terrain-lantern.png");
             }
             if(!warned || !burst || !healed) return 4;
+        }
+        board.run_.reset({roster.begin(),roster.begin()+4});
+        if(!board.run_.start()) return 6;
+        {
+            auto& w=board.run_.world();
+            for(int i=0;i<35;++i) {
+                auto& e=w.spawnEnemy(defaultMelee(),1,LegionDefense::route(0,0,490.f),false);
+                w.debugDamageEnemy(e,1.e6f);
+            }
+            for(int lane=0;lane<4;++lane) for(int i=0;i<3;++i) {
+                auto& e=w.spawnEnemy(defaultMelee(),20,LegionDefense::route(lane,i,177.f+i*66.f),false);
+                e.defenseLane=lane;e.stun=4.f;e.defenseLaneOffset=LegionDefense::entrySpread(i);e.maxHp=e.hp=1800.f;
+            }
+            board.stepBattle(1.f/60.f);
+            if(!board.run_.hurricaneReady() || !snap(L"legion-hurricane-ready.png")) return 6;
+            const auto r=board.hurricaneButton_;
+            board.paused_=true;
+            screenClick(r.X+20,r.Y+12);
+            if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Idle) return 6;
+            board.paused_=false;
+            screenClick(r.X+20,r.Y+12);
+            if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Gather) return 6;
+            for(int i=0;i<200;++i) {
+                board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
+                if(i==40 && !snap(L"legion-hurricane-rally.png")) return 6;
+                if(i==105) {
+                    if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Surge ||
+                        !snap(L"legion-hurricane-surge.png")) return 6;
+                    const auto savedRun=board.run_;
+                    const auto savedEntry=board.entryBursts_;
+                    const auto savedClock=board.clock_;
+                    if(!measure(L"legion-hurricane-render-qa.txt")) return 6;
+                    board.run_=savedRun;board.entryBursts_=savedEntry;board.clock_=savedClock;
+                }
+                if(i==162 && (board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Return ||
+                    !snap(L"legion-hurricane-return.png"))) return 6;
+            }
+            if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Idle) return 6;
         }
         board.run_.reset(roster);
         bool denseTest=false,hunterForecast=false,hunterLive=false;
@@ -395,6 +435,36 @@ private:
     std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> anchorRoads_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> terrainFxArt_;
+    std::array<std::array<std::unique_ptr<Gdiplus::Bitmap>,90>,4> hurricaneArt_;
+    void drawHurricane(Gdiplus::Graphics& g) {
+        using namespace Gdiplus;
+        const int f=std::clamp(static_cast<int>(run_.hurricaneArtTime()*30.f),0,89);
+        if(f<15) return;
+        const auto& winds=run_.hurricaneWinds();
+        const auto state=g.Save();
+        // Upper-road wind is in front of the map, not cut by the terrain's top edge.
+        // Keep that extra headroom inside the gap below the header and above the road.
+        g.SetClip(Gdiplus::RectF(-edgeHall_,-100.f,LegionDefense::width+2.f*edgeHall_,
+                                LegionDefense::height+100.f),CombineModeReplace);
+        for(int lane:{2,3,1,0}) {
+            const auto& wind=winds[lane];
+            if(!wind.live) continue;
+            auto* art=hurricaneArt_[wind.skin][f].get();
+            if(!art) continue;
+            constexpr float width=302.f,height=width*186.f/192.f;
+            const float x=wind.at.x,y=wind.at.y+14.f;
+            if(lane==0 || lane==3) {
+                g.DrawImage(art,Gdiplus::RectF(x-width*.5f,y-height*(225.f/248.f),width,height));
+                continue;
+            }
+            PointF dest[3]={{x-width*.5f,y-height*(225.f/248.f)},
+                            {x+width*.5f,y-height*(225.f/248.f)},
+                            {x-width*.5f,y+height*(23.f/248.f)}};
+            dest[0].X=x+width*.5f;dest[1].X=x-width*.5f;dest[2].X=x+width*.5f;
+            g.DrawImage(art,dest,3,0.f,0.f,192.f,186.f,UnitPixel);
+        }
+        g.Restore(state);
+    }
     void drawTerrainEffects(Gdiplus::Graphics& g,bool front,bool fighting) {
         using namespace Gdiplus;
         using Cue=LegionDefense::TerrainCue;
@@ -496,7 +566,7 @@ private:
     std::array<int,8> terrainOwners_{};
     bool artLoaded_=false;
     std::vector<std::pair<Gdiplus::RectF,int>> chips_;
-    Gdiplus::RectF action_{},windowButton_{};
+    Gdiplus::RectF action_{},windowButton_{},hurricaneButton_{};
     std::array<Gdiplus::RectF,4> posts_{},details_{},quickNext_{};
     std::array<int,4> quickSlot_{{-1,-1,-1,-1}};
     std::array<Gdiplus::RectF,5> inspectButtons_{};
@@ -602,6 +672,7 @@ private:
                     if(self->fullscreen_) self->toggleFullscreen(); else self->close();
                 } else if(wp==VK_F11) self->toggleFullscreen();
                 else if(wp==VK_SPACE) self->pressMain();
+                else if(wp=='H') self->pressHurricane();
                 else if(wp=='P' && self->potionShop_.toggle(self->run_)) InvalidateRect(h,nullptr,FALSE);
                 else if(wp=='F') {self->fullFx_=!self->fullFx_;InvalidateRect(h,nullptr,FALSE);}
                 return 0;
@@ -611,6 +682,7 @@ private:
                 self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};self->terrainFxArt_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
+                self->hurricaneArt_={};
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;self->potionShop_.reset();
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -626,12 +698,17 @@ private:
         else {run_.reset(roster_);selected_=-1;paused_=false;inspecting_=-1;quickSlot_.fill(-1);}
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
+    void pressHurricane() {
+        if(!paused_ && !sizing_ && !potionShop_.opened() && run_.castHurricane())
+            if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
+    }
     void click(float x,float y) {
         const Gdiplus::PointF canvas((x-offX_)/zoom_,(y-offY_)/zoom_);
         const Gdiplus::PointF p(canvas.X-panelShift_,canvas.Y);
         if(potionShop_.click(run_,canvas)) {if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);return;}
         if(windowButton_.Contains(canvas)) {toggleFullscreen();return;}
         if(action_.Contains(canvas)) {pressMain();return;}
+        if(hurricaneButton_.Contains(canvas)) {pressHurricane();return;}
         const auto phase=run_.phase();
         const bool deploy=phase==LegionDefense::Phase::Deploy;
         if(!deploy && phase!=LegionDefense::Phase::Fighting) return;
@@ -725,6 +802,25 @@ private:
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
             terrainFxArt_[0]=sprites_->loadLegionHud("terrain_active");
             terrainFxArt_[1]=sprites_->loadLegionHud("terrain_trace");
+            constexpr const char* hurricaneKeys[]={"steel_dragon","demon","revenant","shadow"};
+            for(int i=0;i<4;++i) for(int page=0;page<2;++page) {
+                auto sheet=sprites_->loadLegionHud("hurricane_"+std::string(hurricaneKeys[i])+
+                                                 "_"+std::to_string(page+1));
+                if(!sheet || sheet->GetWidth()!=1728 || sheet->GetHeight()!=930) continue;
+                for(int cell=0;cell<45;++cell) {
+                    const int index=page*45+cell;
+                    if(index<15) continue;
+                    const int x=cell%9*192,y=cell/9*186;
+                    auto tile=std::make_unique<Bitmap>(192,186,PixelFormat32bppPARGB);
+                    {
+                        Graphics prep(tile.get());
+                        prep.SetCompositingMode(CompositingModeSourceCopy);
+                        prep.SetInterpolationMode(InterpolationModeNearestNeighbor);
+                        prep.DrawImage(sheet.get(),Rect(0,0,192,186),x,y,192,186,UnitPixel);
+                    }
+                    hurricaneArt_[i][index]=std::move(tile);
+                }
+            }
             anchorRoads_[0]=sprites_->loadLegionHud("road_foundry");
             anchorRoads_[1]=sprites_->loadLegionHud("road_abyss");
             bastion_=sprites_->loadLegionHud("anchor_relic");
@@ -980,6 +1076,24 @@ private:
         label(L"웨이브  "+std::to_wstring(run_.wave())+L" / 6",524+panelShift_*.5f,28,19,gold,true);
         label(fullFx_?L"원본 연출 [F]":L"전술 표식 [F]",881+panelShift_,32,15,soft);
         fill({28,77,1024+panelShift_,1},Color(255,63,58,48));
+        hurricaneButton_={499.f,17.f,245.f,48.f};
+        using Hurricane=LegionDefense::HurricanePhase;
+        if(deploy || fighting) {
+            const auto h=run_.hurricanePhase();
+            const bool ready=run_.hurricaneReady() && !paused_ && !potionShop_.opened();
+            const int charge=std::clamp(static_cast<int>(run_.hurricaneGauge()),0,100);
+            const auto r=hurricaneButton_;
+            fill(r,ready?Color(255,103,71,38):Color(255,47,41,35));
+            Pen rim(ready?gold:Color(255,102,83,57),1.f);
+            g.DrawRectangle(&rim,r);
+            label(L"합동기 · 닻의 허리케인 [H]",r.X+12,r.Y+4,15,ready?gold:light,true);
+            const std::wstring status=h==Hurricane::Gather?L"집결":h==Hurricane::Surge?L"진격":
+                h==Hurricane::Return?L"복귀":ready?L"발동 가능":
+                run_.hurricaneDefenders()<2?L"생존 2마리 필요":std::to_wstring(charge)+L"%";
+            fill({r.X+12,r.Y+33,132,6},Color(255,30,26,22));
+            fill({r.X+12,r.Y+33,132*charge/100.f,6},ready?gold:Color(255,187,129,64));
+            label(status,r.X+151,r.Y+25,13,ready?gold:soft,true);
+        } else hurricaneButton_={};
 
         constexpr float worldW=LegionDefense::width,worldH=LegionDefense::height;
         const auto map=g.Save();
@@ -1160,6 +1274,7 @@ private:
         }
 
         if(deploy || fighting) drawTerrainEffects(g,false,fighting);
+        if(fighting) drawHurricane(g);
         if(sprites_ && (deploy || fighting)) {
             if(fighting && !fullFx_) drawTacticalFx(g,run_.world());
             renderer_.drawAnimationPreview(g,run_.world(),*sprites_,clock_,true,fighting && fullFx_,1.f,true,

@@ -1277,6 +1277,26 @@ void Renderer::drawWingWake(Graphics& g,const World& w,const Sprites& sprites) {
 
 void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& sprites, float time, float x, float y,
                           float height, bool preview, bool showBody, bool effects, double effectTime) {
+    if(!preview && d.alive && d.defenseHurricane) {
+        if(!showBody) return;
+        const auto& sp=speciesDef(d.species);
+        AnimState resolved=AnimState::Move;
+        auto sheet=sprites.sheet(sp.key,resolved,&resolved);
+        if(d.awakened) {
+            auto alternate=sprites.sheet(sp.key+":awakened",AnimState::Move,&resolved);
+            if(alternate.bmp) sheet=alternate;
+            else sheet=sprites.sheet(sp.key,AnimState::Move,&resolved);
+        }
+        if(!sheet.bmp || sheet.frames<=0) return;
+        const auto& pose=sp.anims[static_cast<int>(resolved)];
+        const float size=height*(d.awakened?kAwakenedBodyScale:pose.renderScale);
+        const float cy=y-(240.f/256.f-.5f)*(size-height);
+        const auto f=animFrame(d.animTime,pose.fps,sheet.frames,true);
+        drawSheetFrame(g,sheet,f,x,cy,size,sp.flipAllowed && d.facing.x<0.f,
+                       d.hitFlash>0.f?.25f:0.f,1.f);
+        markRegion(RectF(x-size*.5f,cy-size*.5f,size,size),4.f);
+        return;
+    }
     if (!preview && d.alive && d.skillCast && d.skillCast->skill >= 0) {
         const auto& def = speciesDef(d.species);
         if (d.skillCast->skill < static_cast<int>(def.skills.size()) &&

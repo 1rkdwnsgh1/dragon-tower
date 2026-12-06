@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <vector>
 #include <utility>
 
@@ -14,6 +15,10 @@ public:
     enum class Phase { Deploy, Fighting, Victory, Defeat };
     enum class Post { Intercept, Hold };
     enum class Arrival { Regular, Runner, Heavy, Boss, Hunter, Ranged, Skirmisher };
+    enum class HurricanePhase { Idle, Gather, Surge, Return };
+    struct HurricaneWind { Vec2 at{}; int skin=0; bool live=false; };
+    static constexpr float hurricaneCost=100.f, hurricaneGather=.92f, hurricaneSurgeEnd=2.50f,
+        hurricaneEnd=3.18f, hurricaneRadius=40.f, hurricaneTick=.20f;
     enum class AlertKind { None, Breach, Collapse };
     struct Alert { AlertKind kind=AlertKind::None; int sector=-1; float elapsed=0.f; int loss=0; };
     struct Report { int reached=0, lost=0, fell=0, repaired=0; float seconds=0.f; };
@@ -41,12 +46,50 @@ public:
         for (size_t i=0;i<lineup_.size();++i) lineup_[i]=i;
         phase_=Phase::Deploy; wave_=1; integrity_=maxIntegrity; age_=0.f;
         sectors_={};posts_={};reports_.clear();alert_={};
+        hurricaneGauge_=0.f; clearHurricane();
         makeWorld();
     }
     Phase phase() const {return phase_;}
     int wave() const {return wave_;}
     int integrity() const {return integrity_;}
     float age() const {return age_;}
+    float hurricaneGauge() const {return hurricaneGauge_;}
+    HurricanePhase hurricanePhase() const {
+        return hurricaneAge_<0.f?HurricanePhase::Idle:hurricaneAge_<hurricaneGather?HurricanePhase::Gather:
+               hurricaneAge_<hurricaneSurgeEnd?HurricanePhase::Surge:HurricanePhase::Return;
+    }
+    int hurricaneDefenders() const {
+        return static_cast<int>(std::count_if(active_.begin(),active_.end(),[&](size_t i) {
+            const auto* d=actor(i);return d && d->alive && !d->held;
+        }));
+    }
+    bool hurricaneReady() const {
+        return phase_==Phase::Fighting && hurricaneAge_<0.f && hurricaneGauge_>=hurricaneCost &&
+               world_.aliveEnemyCount()>0 && hurricaneDefenders()>=2;
+    }
+    bool castHurricane() {
+        if(!hurricaneReady()) return false;
+        hurricaneGauge_=0.f; hurricaneAge_=0.f;
+        hurricaneParty_.reserve(active_.size());hurricaneTargets_.reserve(maxEnemies);
+        for(int lane=0;lane<sectors;++lane) for(size_t id:sectors_[lane].members) {
+            auto* d=actor(id);
+            if(!d || !d->alive || d->held) continue;
+            const int slot=static_cast<int>(std::count_if(hurricaneParty_.begin(),hurricaneParty_.end(),
+                [lane](const auto& m){return m.lane==lane;}));
+            hurricaneParty_.push_back({id,lane,d->pos,
+                route(lane,0,18.f)+Vec2{0.f,static_cast<float>(slot)*13.f}});
+            d->defenseHurricane=true;
+        }
+        if(hurricaneParty_.size()<2) {clearHurricane();hurricaneGauge_=hurricaneCost;return false;}
+        return true;
+    }
+    const auto& hurricaneWinds() const {return hurricaneWinds_;}
+    float hurricaneArtTime() const {
+        if(hurricaneAge_<.59f) return 0.f;
+        if(hurricaneAge_<hurricaneGather) return .485f+(.92f-.485f)*(hurricaneAge_-.59f)/(hurricaneGather-.59f);
+        if(hurricaneAge_<hurricaneSurgeEnd) return .92f+(2.18f-.92f)*(hurricaneAge_-hurricaneGather)/(hurricaneSurgeEnd-hurricaneGather);
+        return 2.18f+(.80f)*(hurricaneAge_-hurricaneSurgeEnd)/(hurricaneEnd-hurricaneSurgeEnd);
+    }
     const auto& regions() const {return sectors_;}
     const auto& owners() const {return owners_;}
     const auto& roster() const {return roster_;}
@@ -187,11 +230,21 @@ public:
         if (phase_!=Phase::Fighting || !(dt>0.f)) return;
         dt=std::min(dt,.05f); age_+=dt;
         if(alert_.kind!=AlertKind::None) alert_.elapsed+=dt;
+        const bool wasCasting=hurricaneAge_>=0.f;
+        if(!wasCasting && world_.aliveEnemyCount()>0)
+            hurricaneGauge_=std::min(hurricaneCost,hurricaneGauge_+dt*2.5f);
         world_.setDefenseSpawnSlots(std::max(0,maxEnemies-world_.aliveEnemyCount()));
         advanceTerrain(dt);
+        advanceHurricane(dt);
         world_.updateCombat(dt,CombatMode::Auto,{});
+        keepHurricaneFormation();
         world_.updateFx(dt);
-        terrainWorldEvents(world_.takeEvents());
+        auto events=world_.takeEvents();
+        if(!wasCasting)
+            for(const auto& e:events) if(e.type==WorldEventType::EnemyKilled)
+                hurricaneGauge_=std::min(hurricaneCost,hurricaneGauge_+
+                    (e.hunter || enemyDef(e.enemyKind).role==EnemyRole::Boss?7.f:3.f));
+        terrainWorldEvents(events);
         for(auto& e:world_.enemiesMutable()) {
             if(!e.alive || e.defenseHunter || distance(e.pos,center)>gate) continue;
             e.alive=false;
@@ -237,7 +290,7 @@ public:
             world_.clearEnemies(false);
             if(!integrity_) finishDefeat();
             else finishWave();
-        } else if(!queued && !onBoard) finishWave();
+        } else if(!queued && !onBoard && hurricaneAge_<0.f) finishWave();
     }
 private:
     World world_;
@@ -254,6 +307,102 @@ private:
     int wave_=1,integrity_=maxIntegrity,firstSpawn_=0;
     Phase phase_=Phase::Deploy;
     float age_=0.f;
+    struct HurricaneMember {size_t index;int lane;Vec2 from,rally;};
+    struct HurricaneTarget {int id,lane;float entry,expiry,nextHit;};
+    float hurricaneGauge_=0.f,hurricaneAge_=-1.f;
+    std::vector<HurricaneMember> hurricaneParty_;
+    std::vector<HurricaneTarget> hurricaneTargets_;
+    std::array<HurricaneWind,sectors> hurricaneWinds_{};
+    static float hurricaneSide(int lane) {return lane==0 || lane==3?1.f:-1.f;}
+    static float smoothHurricane(float q) {q=std::clamp(q,0.f,1.f);return q*q*(3.f-2.f*q);}
+    static float hurricaneOut(float age) {
+        const float q=std::clamp((age-hurricaneGather)/(hurricaneSurgeEnd-hurricaneGather),0.f,1.f);
+        // Every road uses the same progress without cutting across its central bend.
+        const float s=q*q*(3.f-2.f*q);
+        return 18.f+(entryX-27.f-18.f)*(.43f*q+.57f*s);
+    }
+    void clearHurricane() {
+        for(const auto& m:hurricaneParty_) if(auto* d=actor(m.index)) d->defenseHurricane=false;
+        for(auto& e:world_.enemiesMutable()) e.defenseHurricaneCarried=false;
+        hurricaneParty_.clear();hurricaneTargets_.clear();hurricaneWinds_={};hurricaneAge_=-1.f;
+    }
+    void keepHurricaneFormation() {
+        if(hurricaneAge_<0.f) return;
+        for(const auto& m:hurricaneParty_) {
+            auto* d=actor(m.index);
+            if(!d || !d->alive) continue;
+            const float side=hurricaneSide(m.lane);
+            if(hurricaneAge_<.59f) {
+                const float q=smoothHurricane(hurricaneAge_/.59f);
+                d->pos=m.from+(m.rally-m.from)*q;d->facing={-side,0.f};
+            } else if(hurricaneAge_<hurricaneSurgeEnd) {
+                const auto start=route(m.lane,0,18.f);
+                d->pos=route(m.lane,0,hurricaneOut(hurricaneAge_))+(m.rally-start);
+                d->facing={side,0.f};
+            } else {
+                const auto end=route(m.lane,0,hurricaneOut(hurricaneSurgeEnd))+(m.rally-route(m.lane,0,18.f));
+                d->pos=end+(m.from-end)*smoothHurricane((hurricaneAge_-hurricaneSurgeEnd)/(hurricaneEnd-hurricaneSurgeEnd));
+                d->facing={-side,0.f};
+            }
+            d->moving=true;d->flying=false;
+        }
+    }
+    void advanceHurricane(float dt) {
+        if(hurricaneAge_<0.f) return;
+        const float old=hurricaneAge_;
+        hurricaneAge_=std::min(hurricaneEnd,old+dt);
+        keepHurricaneFormation();
+        if(hurricaneAge_>=hurricaneEnd) {clearHurricane();return;}
+        std::array<DragonActor*,sectors> leads{};
+        for(const auto& m:hurricaneParty_) if(auto* d=actor(m.index);d && d->alive && !leads[m.lane]) leads[m.lane]=d;
+        for(int lane=0;lane<sectors;++lane) {
+            const auto* d=leads[lane];
+            auto& wind=hurricaneWinds_[lane];
+            if(!d || hurricaneAge_<.59f) {wind.live=false;continue;}
+            const auto& key=speciesDef(d->species).key;
+            wind={route(lane,0,hurricaneOut(hurricaneAge_)),key=="steel_dragon"?0:key=="demon"?1:key=="revenant"?2:3,true};
+        }
+        // One carrier per enemy per cast. Bosses and hunters take damage but keep their movement/AI.
+        const bool sweeping=hurricaneAge_>=hurricaneGather && old<hurricaneSurgeEnd;
+        for(auto& e:world_.enemiesMutable()) {
+            e.defenseHurricaneCarried=false;
+            const int lane=e.defenseLane;
+            if(!sweeping || lane<0 || lane>=sectors || !e.alive || e.hopping() || !leads[lane]) continue;
+            const float axis=hurricaneSide(lane), out=axis*(e.pos.x-center.x);
+            const float here=hurricaneOut(hurricaneAge_), prior=hurricaneOut(old);
+            const bool heavy=enemyDef(e.kind).role==EnemyRole::Boss;
+            auto found=std::find_if(hurricaneTargets_.begin(),hurricaneTargets_.end(),[&](const auto& mark) {
+                return mark.id==e.id;
+            });
+            const float reach=hurricaneRadius+std::min(20.f,e.radius*.45f);
+            // Allow terrain stuns/knockbacks and the road's rendered shoulders, but never another lane.
+            const auto road=route(lane,0,std::max(18.f,out));
+            const float roadReach=reach+34.f;
+            if(found==hurricaneTargets_.end()) {
+                if(out<prior-reach || out>here+reach || std::abs(e.pos.y-road.y)>roadReach) continue;
+                hurricaneTargets_.push_back({e.id,lane,out,hurricaneAge_+.60f,hurricaneAge_});
+                found=std::prev(hurricaneTargets_.end());
+                if(!e.defenseHunter && !heavy) world_.interruptDefenseHurricaneTarget(e);
+            }
+            auto& mark=*found;
+            if(hurricaneAge_>mark.expiry || lane!=mark.lane) continue;
+            if(e.defenseHunter || heavy) {
+                if(out<prior-reach || out>here+reach || std::abs(e.pos.y-road.y)>roadReach) continue;
+            } else {
+                const float target=std::min({here-16.f,mark.entry+140.f,entryX-30.f});
+                const float distanceOut=std::max(out,target);
+                const float advance=std::min(distanceOut,out+480.f*dt);
+                const Vec2 carried=route(lane,0,std::max(18.f,advance));
+                const float dy=std::clamp(carried.y-e.pos.y,-170.f*dt,170.f*dt);
+                e.pos.x=center.x+axis*advance;e.pos.y+=dy;
+                e.defenseHurricaneCarried=true;
+            }
+            if(hurricaneAge_+1e-5f>=mark.nextHit) {
+                mark.nextHit+=hurricaneTick;
+                world_.strikeDefenseHurricane(e,leads[lane]->attack()*(heavy?.46f:e.defenseHunter?.57f:.78f),*leads[lane]);
+            }
+        }
+    }
     static int leakCost(const Enemy& e) {return enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
 
     struct TerrainState {
@@ -455,8 +604,9 @@ private:
     void recordWave(int repair=0) {
         reports_.push_back({wave_,waveIntegrity_-integrity_,waveDefenders_-liveDefenders(),repair,age_});
     }
-    void finishDefeat() {recordWave();phase_=Phase::Defeat;}
+    void finishDefeat() {clearHurricane();recordWave();phase_=Phase::Defeat;}
     void finishWave() {
+        clearHurricane();
         const int repair=wave_<waves?std::min(2,maxIntegrity-integrity_):0;
         recordWave(repair);integrity_+=repair;
         for(size_t i:active_) {

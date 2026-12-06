@@ -36,6 +36,7 @@ public:
         }
     }
     void reset() { game_=nullptr; opened_=false; emblem_.reset(); for(auto& icon:icons_) icon.reset(); }
+    bool opened() const {return opened_;}
     bool dismiss() {
         if (!opened_) return false;
         opened_=false;
