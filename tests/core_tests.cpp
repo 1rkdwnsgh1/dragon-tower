@@ -6871,6 +6871,46 @@ static void testLegionDefense(Species steel) {
     const auto& field=campaign.world().bounds();
     CHECK(field.w==2*field.h && field.w>1040.f);
     CHECK(campaign.world().party().size()==4 && campaign.regions()[0].members.size()==2);
+
+    // Real Shatterburst flight reaches the presentation margins; dragons and enemies cannot.
+    for(float side:{-1.f,1.f}) {
+        LegionDefense edge;
+        auto pair=roster;pair.resize(2);edge.reset(pair);
+        auto& w=edge.world();
+        const auto bounds=w.bounds();
+        CHECK(bounds.x==0.f && bounds.w==LegionDefense::width && bounds.h==LegionDefense::height);
+        const float y=LegionDefense::center.y+180.f;
+        auto& d=w.dragon();
+        d.pos={side<0.f?56.f:bounds.right()-56.f,y};
+        d.facing={side,0.f};d.basicCd=999.f;
+        const auto& skills=speciesDef(d.species).skills;
+        const auto found=std::find_if(skills.begin(),skills.end(),[](const SkillDef& k){return k.steelShatterburst;});
+        CHECK(found!=skills.end());
+        if(found==skills.end()) continue;
+        w.setSlots({static_cast<int>(found-skills.begin()),-1,-1,-1});
+        PlayerInput launch;launch.skill[0]=true;
+        w.updateCombat(0.f,CombatMode::Direct,launch);
+        w.updateCombat(.43f,CombatMode::Direct,{});
+        const auto& shots=w.projectiles();
+        CHECK(shots.size()==1 && shots[0].shatterburst && !shots[0].shatterburst->impacted);
+        if(!shots.empty()) {
+            const float beyond=side<0.f?-shots[0].pos.x:shots[0].pos.x-bounds.right();
+            CHECK(beyond>0.f && beyond<LegionDefense::presentationMargin);
+        }
+        const Vec2 outside{side<0.f?-200.f:bounds.right()+200.f,y};
+        auto& hopping=w.spawnEnemy(defaultMelee(),1,outside,false);
+        CHECK(hopping.pos.x>=hopping.radius && hopping.pos.x<=bounds.right()-hopping.radius);
+        hopping.hopFrom=hopping.pos;hopping.hopTo=outside;
+        hopping.hopTime=hopping.hopLeft=.10f;
+        d.dashTime=1.f;d.dashVel={side*9000.f,0.f};
+        auto& ally=w.party()[0].actor;
+        ally.pos=outside;ally.dashTime=1.f;ally.dashVel={side*9000.f,0.f};
+        w.updateCombat(.08f,CombatMode::Direct,{});
+        for(const auto* actor:{&d,&ally}) CHECK(actor->pos.x>=cfg::kDragonRadius && actor->pos.x<=bounds.right()-cfg::kDragonRadius);
+        for(const auto& enemy:w.enemies()) CHECK(enemy.pos.x>=enemy.radius && enemy.pos.x<=bounds.right()-enemy.radius);
+        w.updateCombat(1.f,CombatMode::Direct,{});
+        CHECK(std::none_of(w.projectiles().begin(),w.projectiles().end(),[](const Projectile& p){return p.shatterburst.has_value();}));
+    }
     CHECK(campaign.swapSlots(0,2) && campaign.lineup()[2]==0 && campaign.terrainIndex(2)==0);
     const int holdTerrain=campaign.terrainIndex(2),planned2=campaign.planned(2);
     const float beforeHold=distance(campaign.actor(holdTerrain)->pos,LegionDefense::center);

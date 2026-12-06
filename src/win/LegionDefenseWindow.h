@@ -36,7 +36,7 @@ public:
         if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
         MONITORINFO monitor{sizeof(MONITORINFO)};
         const bool work=GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE;
-        const int windowWidth=work?std::min(1470L,monitor.rcWork.right-monitor.rcWork.left):1470;
+        const int windowWidth=work?std::min(1660L,monitor.rcWork.right-monitor.rcWork.left):1660;
         const int windowHeight=work?std::min(800L,monitor.rcWork.bottom-monitor.rcWork.top):800;
         HWND window=CreateWindowExW(0,wc.lpszClassName,L"Dragon Tower | 용군단 방어전",
             WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,windowWidth,windowHeight,
@@ -58,8 +58,8 @@ public:
         CLSID png{};
         if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png))) return 3;
         const auto snap=[&](const wchar_t* name) {
-            Bitmap frame(1470,790,PixelFormat32bppPARGB);
-            {Graphics canvas(&frame);board.draw(canvas,1470,790);canvas.Flush(FlushIntentionSync);}
+            Bitmap frame(1660,790,PixelFormat32bppPARGB);
+            {Graphics canvas(&frame);board.draw(canvas,1660,790);canvas.Flush(FlushIntentionSync);}
             return frame.Save((output/name).c_str(),&png,nullptr)==Ok;
         };
         if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_) return 3;
@@ -87,7 +87,12 @@ public:
         if(board.inspecting_!=-1 || !board.run_.start()) return 3;
         for (int i=0;i<390;++i) {board.run_.tick(1.f/60.f);board.clock_+=1.f/60.f;}
         if (board.run_.phase()!=LegionDefense::Phase::Fighting || !snap(L"legion-combat.png")) return 4;
-        if(board.chips_.empty()) return 4;
+        if(board.quickNext_[0].Width<=0.f || board.chips_.empty()) return 4;
+        const int front=board.quickSlot_[0];
+        panelClick(board.quickNext_[0].X+6,board.quickNext_[0].Y+4);
+        if(board.quickSlot_[0]==front || board.inspecting_!=-1 || !snap(L"legion-quick-switch.png")) return 4;
+        panelClick(board.quickNext_[0].X+6,board.quickNext_[0].Y+4);
+        if(board.quickSlot_[0]!=front || !snap(L"legion-quick-restored.png")) return 4;
         const auto chip=board.chips_.front().first;
         panelClick(chip.X+5,chip.Y+5);
         if(board.inspecting_!=0 || !snap(L"legion-intel-combat.png")) return 4;
@@ -95,6 +100,20 @@ public:
         if(board.inspecting_!=-1) return 4;
         board.fullFx_=true;
         if(!snap(L"legion-full-fx.png")) return 4;
+        // A synthetic line blast proves the live renderer draws into the painted, non-walkable strip.
+        const auto west=LegionDefense::route(2,0,LegionDefense::entryX);
+        const auto effectPixel=[&]() {
+            Bitmap frame(1660,790,PixelFormat32bppPARGB);
+            {Graphics canvas(&frame);board.draw(canvas,1660,790);canvas.Flush(FlushIntentionSync);}
+            Color pixel;
+            frame.GetPixel(static_cast<int>(board.offX_+(board.mapX_-75.f*board.mapScale_)*board.zoom_),
+                           static_cast<int>(board.offY_+(board.mapY_+west.y*board.mapScale_)*board.zoom_),&pixel);
+            return pixel.GetValue();
+        };
+        const auto unlit=effectPixel();
+        board.run_.world().addFx(FxType::LineBlast,{west.x+120.f,west.y},{-113.f,west.y},16.f,.3f,0xFF55EAEF);
+        if(effectPixel()==unlit || !snap(L"legion-outboard-fx.png")) return 4;
+        board.run_.world().updateFx(.5f);
         board.fullFx_=false;
         for(size_t idx:board.run_.regions()[1].members)
             if(auto* d=board.run_.actor(idx)) {d->alive=false;d->hp=0.f;}
@@ -104,20 +123,20 @@ public:
         const auto measure=[&](const wchar_t* file) {
             // Match the capture window and normal 30 Hz paint cadence; excludes OS presentation.
             using Clock=std::chrono::steady_clock;
-            Bitmap target(1470,790,PixelFormat32bppPARGB);
+            Bitmap target(1660,790,PixelFormat32bppPARGB);
             std::vector<double> ms;
             int peak=0;
             for(int i=0;i<100;++i) {
                 const auto begin=Clock::now();
                 board.run_.tick(1.f/60.f);board.run_.tick(1.f/60.f);board.clock_+=2.f/60.f;
-                {Graphics canvas(&target);board.draw(canvas,1470,790);canvas.Flush(FlushIntentionSync);}
+                {Graphics canvas(&target);board.draw(canvas,1660,790);canvas.Flush(FlushIntentionSync);}
                 if(i>=10) ms.push_back(std::chrono::duration<double,std::milli>(Clock::now()-begin).count());
                 peak=std::max(peak,board.run_.world().aliveEnemyCount());
             }
             std::sort(ms.begin(),ms.end());
             std::ofstream report(output/file);
             if(!report) return false;
-            report<<"Windows offscreen 1470x790, two simulation ticks and one paint/flush; excludes OS display\n"
+            report<<"Windows offscreen 1660x790, two simulation ticks and one paint/flush; excludes OS display\n"
                   <<"samples="<<ms.size()<<"  actors="<<roster.size()<<"  peakEnemies="<<peak
                   <<"  medianMs="<<ms[ms.size()/2]<<"  p95Ms="<<ms[85]<<"  maxMs="<<ms.back()
                   <<"  above33ms="<<std::count_if(ms.begin(),ms.end(),[](double t){return t>33.33;})<<'\n';
@@ -182,7 +201,8 @@ private:
     bool artLoaded_=false;
     std::vector<std::pair<Gdiplus::RectF,int>> chips_;
     Gdiplus::RectF action_{};
-    std::array<Gdiplus::RectF,4> posts_{},details_{};
+    std::array<Gdiplus::RectF,4> posts_{},details_{},quickNext_{};
+    std::array<int,4> quickSlot_{{-1,-1,-1,-1}};
     std::array<Gdiplus::RectF,5> inspectButtons_{};
     int inspecting_=-1,inspectDragon_=0,inspectPage_=0;
     size_t inspectCount_=0,inspectPages_=0;
@@ -193,8 +213,10 @@ private:
         }
         if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
     }
-    static constexpr float mapScale_=.65f, mapX_=26.f, mapY_=147.f;
-    static constexpr float mapWidth_=LegionDefense::width*mapScale_;
+    static constexpr float mapScale_=.65f, viewportX_=26.f, mapY_=147.f;
+    static constexpr float edgeHall_=LegionDefense::presentationMargin;
+    static constexpr float mapX_=viewportX_+edgeHall_*mapScale_;
+    static constexpr float mapWidth_=(LegionDefense::width+2.f*edgeHall_)*mapScale_;
     static constexpr float panelShift_=mapWidth_-630.f;
     int selected_=-1;
     float accumulator_=0.f,clock_=0.f,drawBudget_=0.f,zoom_=1.f,offX_=0.f,offY_=0.f;
@@ -232,7 +254,7 @@ private:
         const auto p=run_.phase();
         if(p==LegionDefense::Phase::Deploy) {run_.start();selected_=-1;}
         else if(p==LegionDefense::Phase::Fighting) paused_=!paused_;
-        else {run_.reset(roster_);selected_=-1;paused_=false;inspecting_=-1;}
+        else {run_.reset(roster_);selected_=-1;paused_=false;inspecting_=-1;quickSlot_.fill(-1);}
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
     void click(float x,float y) {
@@ -259,6 +281,17 @@ private:
             using P=LegionDefense::Post;
             run_.setPost(i,run_.post(i)==P::Hold?P::Intercept:P::Hold);
             selected_=-1;
+            if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
+            return;
+        }
+        if(!deploy) for(int sector=0;sector<4;++sector) if(quickNext_[sector].Contains(p)) {
+            auto& pick=quickSlot_[sector];
+            const int n=static_cast<int>(run_.lineup().size());
+            for(int step=1;step<=n;++step) {
+                const int next=(std::max(0,pick)+step)%n;
+                if(run_.slotSector(static_cast<size_t>(next))!=sector) continue;
+                pick=next;break;
+            }
             if(hwnd_) InvalidateRect(hwnd_,nullptr,FALSE);
             return;
         }
@@ -347,8 +380,10 @@ private:
         if(!atlas_) return;
         const int n=static_cast<int>(atlas_->GetHeight());
         if(n<32 || atlas_->GetWidth()!=static_cast<UINT>(n*5)) return;
-        // Each concept is 2:1, as is the playable field: no vertical stretching in the composition.
-        const int rasterWidth=n*2;
+        // Extend the painted terrain at the edges without changing the scale of the playable art.
+        const int bodyWidth=n*2;
+        const int apronPixels=std::max(1,static_cast<int>(n*edgeHall_/LegionDefense::height+.5f));
+        const int rasterWidth=bodyWidth+2*apronPixels;
         auto dest=std::make_unique<Bitmap>(rasterWidth,n,PixelFormat32bppPARGB);
         Rect sourceRect(0,0,n*5,n),targetRect(0,0,rasterWidth,n),matteRect(0,0,n,n);
         BitmapData src{},dst{},art{},biomes{};
@@ -373,11 +408,14 @@ private:
             const auto* matte=painted?static_cast<const BYTE*>(art.Scan0)+y*art.Stride:nullptr;
             auto* out=static_cast<BYTE*>(dst.Scan0)+y*dst.Stride;
             for(int x=0;x<rasterWidth;++x) {
-                const int baseX=x*n/rasterWidth;
-                const float dx=(x+.5f)*2/rasterWidth-1.f,dy=(y+.5f)*2/n-1.f;
+                const float dx=(x-apronPixels+.5f)*2/bodyWidth-1.f,dy=(y+.5f)*2/n-1.f;
+                const float artworkX=std::clamp(std::abs(dx)>1.f?(dx<0.f?-2.f-dx:2.f-dx):dx,-1.f,1.f);
+                const int baseX=std::clamp(static_cast<int>((artworkX+1.f)*n*.5f),0,n-1);
+                const float apron=std::clamp(std::max(0.f,std::abs(dx)-1.f)*LegionDefense::width*.5f/edgeHall_,0.f,1.f);
+                const float outerX=(x+.5f)*2/rasterWidth-1.f;
                 const float r=std::hypot(dx*1.45f,dy),angle=std::atan2(dy,dx);
                 // A wind-cut irregular frontier, not a circular mask or a straight-edged crop.
-                const float land=std::pow(std::pow(std::abs(dx+.024f*std::sin(8.f*dy)),4.f)+
+                const float land=std::pow(std::pow(std::abs(outerX+.024f*std::sin(8.f*dy)),4.f)+
                     std::pow(std::abs(dy-.025f*std::sin(7.f*dx)),4.f),.25f);
                 const float outline=1.006f+.036f*std::sin(angle*5.f+.6f)+.026f*std::sin(angle*9.f+1.5f)
                                            +.012f*std::sin(angle*19.f-1.1f);
@@ -415,7 +453,7 @@ private:
                     const bool upper=sector>=2;
                     // Reflect a little texture across the feathered seam instead of stretching the edge pixel.
                     const float outward=std::abs(dx)*LegionDefense::width*.5f;
-                    const float u=1.f-std::abs(dx);
+                    const float u=1.f-std::abs(artworkX);
                     const float road=LegionDefense::route(sector,0,outward).y/(LegionDefense::height*.5f)
                         -(upper?0.f:1.f);
                     const float localY=1.f+dy-(upper?0.f:1.f);
@@ -448,6 +486,8 @@ private:
                         artValue=artValue*(1-paintedWeight)+(paintedValue*1.06f+2.f)*paintedWeight;
                     }
                     artValue=artValue*(1.f-claim)+(own>=0?banners[own][ch]*claim:0.f);
+                    // Darken only the scenery strip; beams and projectiles will draw above it.
+                    artValue*=1.f-.26f*apron;
                     out[x*4+ch]=static_cast<BYTE>(std::clamp(artValue,0.f,255.f)*alpha);
                 }
                 out[x*4+3]=static_cast<BYTE>(255.f*alpha);
@@ -492,11 +532,12 @@ private:
         constexpr float worldW=LegionDefense::width,worldH=LegionDefense::height;
         const auto map=g.Save();
         g.TranslateTransform(mapX_,mapY_);g.ScaleTransform(mapScale_,mapScale_);
-        g.SetClip(Gdiplus::RectF(0,0,worldW,worldH),CombineModeIntersect);
+        const Gdiplus::RectF view(-edgeHall_,0,worldW+2.f*edgeHall_,worldH);
+        g.SetClip(view,CombineModeIntersect);
         constexpr float cx=worldW*.5f,cy=worldH*.5f;
         updateTerrain();
-        if(terrain_) g.DrawImage(terrain_.get(),Gdiplus::RectF(0,0,worldW,worldH));
-        else fill({0,0,worldW,worldH},Color(255,48,54,50));
+        if(terrain_) g.DrawImage(terrain_.get(),view);
+        else fill(view,Color(255,48,54,50));
         const auto& cover=run_.owners();
         const auto& regions=run_.regions();
         // Cartographic notches, not a physical wall. On collapse the live map is retinted above.
@@ -525,6 +566,20 @@ private:
             Pen cut(Color(paintedRoad?46:87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
             Pen track(Color(paintedRoad?35:67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
             g.DrawLines(&cut,road,32);g.DrawLines(&track,road,32);
+        }
+        // The path continues into the scenery, but posts mark the physical entry at each end.
+        for(int i=0;i<4;++i) {
+            const auto entry=LegionDefense::route(i,0,LegionDefense::entryX);
+            const bool right=entry.x>cx;
+            const float end=right?worldW+edgeHall_*.65f:-edgeHall_*.65f;
+            Pen approach(Color(51,184,151,112),12.f);approach.SetEndCap(LineCapRound);
+            g.DrawLine(&approach,entry.x,entry.y,end,entry.y);
+            const float edge=right?worldW-28.f:28.f;
+            Pen lintel(Color(134,211,179,116),2.4f);lintel.SetDashStyle(DashStyleDash);
+            g.DrawLine(&lintel,edge,entry.y-34.f,edge,entry.y+34.f);
+            SolidBrush post(Color(220,168,140,94));
+            g.FillEllipse(&post,edge-4.f,entry.y-37.f,8.f,8.f);
+            g.FillEllipse(&post,edge-4.f,entry.y+29.f,8.f,8.f);
         }
         // Both arrival arrows and forecast route use their scheduled road and spread.
         using Arrival=LegionDefense::Arrival;
@@ -705,7 +760,7 @@ private:
             label(last.repaired>0?L"정비 완료  ·  거점 +"+std::to_wstring(last.repaired):L"드래곤 배치를 바꿀 수 있어",
                   698,168,14,soft);
         } else label(deploy?L"드래곤 표기 두 개를 눌러 배치 교환":L"이번 방어전이 종료됐어",698,168,14,soft);
-        chips_.clear();posts_={};details_={};inspectButtons_={};
+        chips_.clear();posts_={};details_={};quickNext_={};inspectButtons_={};
         if(!deploy && !fighting) inspecting_=-1;
         if(!deploy && !fighting) {
             label(L"웨이브 기록",699,209,18,gold,true);
@@ -891,8 +946,89 @@ private:
                 fill(post,hold?Color(255,65,91,98):Color(255,98,69,48));
                 label(hold?L"거점 수비":L"전진 요격",post.X+7,post.Y+4,12,light,true);
             }
+            if(fighting) {
+                // Live highlights sit on the card, so reading health or cooldowns never hides the fight.
+                int slot=-1,shown=0;
+                for(size_t at=0;at<run_.lineup().size();++at) {
+                    if(run_.slotSector(at)!=i) continue;
+                    ++shown;
+                    const auto* candidate=run_.actor(run_.lineup()[at]);
+                    if(slot<0 || (candidate && candidate->alive &&
+                        (!run_.actor(run_.lineup()[slot]) || !run_.actor(run_.lineup()[slot])->alive)))
+                        slot=static_cast<int>(at);
+                }
+                if(slot>=0) {
+                    const int pick=quickSlot_[i];
+                    if(pick>=0 && static_cast<size_t>(pick)<run_.lineup().size() && run_.slotSector(pick)==i) slot=pick;
+                    if(shown>1) {
+                        quickSlot_[i]=slot;
+                        const Gdiplus::RectF next(947,y+11,56,18);
+                        quickNext_[i]=next;
+                        fill(next,Color(204,59,49,36));
+                        label(L"교대 보기 ›",954,y+12,10,gold,true);
+                    }
+                    const auto index=run_.lineup()[slot];
+                    const auto& rec=run_.roster()[index];
+                    const auto& sp=speciesDef(rec.species);
+                    const auto* actor=run_.actor(index);
+                    const bool alive=actor && actor->alive;
+                    const Gdiplus::RectF mini(722,y+32,283,23);
+                    fill(mini,Color(218,42,37,30));
+                    chips_.push_back({mini,slot});
+                    auto name=widen(sp.name);
+                    if(name.size()>5) name.resize(5);
+                    if(shown>1) name+=L" +"+std::to_wstring(shown-1);
+                    label(name,728,y+35,12,light,true);
+                    if(alive) {
+                        const float fraction=std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f);
+                        fill({808,y+48,77,2},Color(255,67,53,42));
+                        fill({808,y+48,77*fraction,2},ink);
+                        label(L"HP "+std::to_wstring(static_cast<int>(std::ceil(actor->hp)))+L"/"+
+                              std::to_wstring(static_cast<int>(std::ceil(actor->stats.maxHp))),806,y+32,10,light);
+                    } else label(L"전투불능",806,y+34,10,band,true);
+                    auto damage=run_.damageDone(index);
+                    const auto number=damage<100000.0?std::to_wstring(static_cast<long long>(std::llround(damage))):
+                    std::to_wstring(static_cast<long long>(std::llround(damage/1000.0)))+L"k";
+                    label(L"피해 "+number,915,y+35,11,gold,true);
+                    if(alive) {
+                        int column=0;
+                        for(size_t k=0;k<sp.skills.size() && column<12;++k) {
+                            const auto& skill=sp.skills[k];
+                            if(!skillUnlockedAt(sp,static_cast<int>(k),rec.level)) continue;
+                            const float x=724.f+23.f*column++;
+                            fill({x,y+56,19.f,17.f},Color(220,57,48,40));
+                            if(sprites_) if(auto* icon=sprites_->get("skillicon_"+sp.key+"_"+std::to_string(k+1)))
+                                g.DrawImage(icon,Gdiplus::RectF(x,y+55,18,18));
+                            const float cd=k<actor->skillCd.size()?actor->skillCd[k]:0.f;
+                            const bool gated=(skill.ultimateUsesSouls && actor->souls<kUltimateSoulCost) ||
+                                             (skill.demonRedLaw && !actor->abyssLedger.full());
+                            if(cd>.02f || gated) {
+                                fill({x,y+55,18.f,18.f},Color(160,15,12,10));
+                                label(gated && cd<=.02f?L"·":std::to_wstring(std::min(99,static_cast<int>(std::ceil(cd)))),
+                                      x+2.f,y+55,11,light,true);
+                            }
+                        }
+                    }
+                } else label(L"배치된 드래곤 없음",727,y+40,12,soft);
+                const auto& enemies=run_.world().enemies();
+                int live=0; bool hunter=false, boss=false;
+                for(const auto& e:enemies) if(e.alive &&
+                    (e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,LegionDefense::center)/2)==i) {
+                    ++live;hunter|=e.defenseHunter;boss|=enemyDef(e.kind).role==EnemyRole::Boss;
+                }
+                const int remaining=std::max(0,regions[i].quota-regions[i].spawned);
+                std::wstring threat=hunter?L"   사냥꾼":boss?L"   보스":L"";
+                if(threat.empty() && remaining>0) {
+                    const int order=regions[i].spawned;
+                    const auto next=run_.arrival(i,order);
+                    auto name=next==Arrival::Hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(run_.arrivalKind(i,order)).name);
+                    if(name.size()>7) name.resize(7);
+                    threat=L"   다음 "+name;
+                }
+                label(L"전장 "+std::to_wstring(live)+L"  ·  증원 "+std::to_wstring(remaining)+threat,731,y+77,11,hunter || boss?gold:soft);
+            }
             int n=0;
-            for(size_t slot=0;slot<run_.lineup().size() && n<8;++slot) {
+            for(size_t slot=0;deploy && slot<run_.lineup().size() && n<8;++slot) {
                 if(run_.slotSector(slot)!=i) continue;
                 const size_t index=run_.lineup()[slot];
                 const auto& rec=run_.roster()[index];const auto* actor=run_.actor(index);
@@ -906,11 +1042,6 @@ private:
                 auto name=widen(speciesDef(rec.species).name);
                 if(name.size()>5) name.resize(5);
                 label(name,chip.X+7,chip.Y+1,12,dead?soft:light);
-                if(!deploy) {
-                    fill({chip.X+3,chip.Y+17,61.f,2},Color(255,65,48,41));
-                    if(!dead) fill({chip.X+3,chip.Y+17,61.f*std::clamp(actor->hp/std::max(1.f,actor->stats.maxHp),0.f,1.f),2},ink);
-                    else label(L"×",chip.X+57,chip.Y+1,13,band,true);
-                }
                 chips_.push_back({chip,static_cast<int>(slot)});
             }
             const int total=deploy?run_.planned(i):regions[i].quota;
@@ -928,8 +1059,6 @@ private:
                 if(boss) stat+=L"  보스 "+std::to_wstring(boss);
                 if(hunters) stat+=L"  사냥꾼 "+std::to_wstring(hunters);
                 label(stat,731,y+77.f,11,(focus || hunters)?gold:soft);
-            } else {
-                label(L"외곽 증원   "+std::to_wstring(std::max(0,total-regions[i].spawned)),731,y+77.f,11,soft);
             }
             const Gdiplus::RectF detail(966.f,y+75.f,40.f,17.f);
             details_[i]=detail;

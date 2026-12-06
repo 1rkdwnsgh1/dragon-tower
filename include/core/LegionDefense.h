@@ -25,6 +25,8 @@ public:
     };
     static constexpr int waves=6, maxIntegrity=22, maxEnemies=24, sectors=4;
     static constexpr float width=1520.f, height=760.f, radius=width*.5f-28.f, gate=61.f, timeLimit=85.f;
+    // Side scenery and projectile tails only. Actors use width/height without this margin.
+    static constexpr float presentationMargin=150.f;
     inline static const Vec2 center{width*.5f,height*.5f};
     static constexpr float pi=3.1415926536f;
     static Vec2 point(float angle,float radius) {
@@ -235,7 +237,7 @@ private:
     void makeWorld() {
         world_=World{};active_.clear();firstSpawn_=0;
         world_.setBounds({0,0,width,height});
-        world_.setProjectileViewport({0,0,width,height});
+        world_.setProjectileViewport({-presentationMargin,0,width+2.f*presentationMargin,height});
         world_.setDefenseCombat(true);
         world_.seed(970213u+static_cast<unsigned>(wave_*51));
         for(auto& s:sectors_) s.members.clear();

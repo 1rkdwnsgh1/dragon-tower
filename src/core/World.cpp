@@ -156,7 +156,7 @@ void World::setupDragon(Species s, int level, float hp, Vec2 pos) {
     dragon_.level = level;
     dragon_.stats = statsFor(s, level);
     dragon_.hp = (hp <= 0.f) ? dragon_.stats.maxHp : std::min(hp, dragon_.stats.maxHp);
-    dragon_.pos = pos;
+    dragon_.pos = onDefenseMap()?bounds_.clampPoint(pos,cfg::kDragonRadius):pos;
     dragon_.wanderTarget = pos;
     dragon_.groundY = pos.y;  // 처음 선 자리를 걷는 높이로 삼는다
     dragon_.alive = true;
@@ -279,10 +279,10 @@ Enemy& World::spawnEnemy(EnemyKind kind, int level, Vec2 pos, bool spawnFx) {
     e.id = nextEnemyId_++;
     e.kind = kind;
     e.level = std::max(1, level);
-    e.pos = pos;
     const EnemyDef& def = enemyDef(kind);
     EnemyStats st = enemyStatsFor(kind, e.level);
     e.radius = def.radius;
+    e.pos = onDefenseMap()?bounds_.clampPoint(pos,e.radius):pos;
     e.maxHp = st.maxHp;
     e.atk = st.atk;
     e.def = st.def;
@@ -294,7 +294,7 @@ Enemy& World::spawnEnemy(EnemyKind kind, int level, Vec2 pos, bool spawnFx) {
     e.entering = !bounds_.contains(e.pos.x, e.pos.y);
     enemies_.push_back(e);
     events_.push_back({WorldEventType::EnemySpawned, kind, 0});
-    if (spawnFx) addFx(FxType::Poof, pos, pos, e.radius * 1.4f, 0.4f, 0xFFB08CFF);
+    if (spawnFx) addFx(FxType::Poof, e.pos, e.pos, e.radius * 1.4f, 0.4f, 0xFFB08CFF);
     return enemies_.back();
 }
 
@@ -695,7 +695,7 @@ void World::advanceHeatBladeFlight(Projectile& shot, float dt) {
     shot.pos = next;
     shot.t += elapsed;
     flight.remaining -= step;
-    if (flight.remaining <= 0.f || !bounds_.contains(next.x, next.y)) {
+    if (flight.remaining <= 0.f || !projectileFlightBounds().contains(next.x, next.y)) {
         addFx(FxType::Hit, next, next, 51.2f * flight.scale, .4f, 0);
         fx_.back().key = "heat_blade_disappear";
         fx_.back().t = -dt;
@@ -908,7 +908,7 @@ void World::advanceSteelBasicFlight(Projectile& shot, float dt) {
     }
     shot.pos += flight.aim * step;
     shot.t += elapsed;
-    shot.alive = step < distanceLeft && bounds_.contains(shot.pos.x, shot.pos.y);
+    shot.alive = step < distanceLeft && projectileFlightBounds().contains(shot.pos.x, shot.pos.y);
 }
 
 void World::advanceWingBurn(Enemy& e, float dt) {
@@ -968,10 +968,11 @@ void World::advanceShatterburst(Projectile& shot, float dt) {
     const float elapsed = f.firstStep >= 0.f ? std::exchange(f.firstStep, -1.f) : dt;
     float blastStep = elapsed;
     if (!f.impacted) {
-        const float edge = f.direction < 0.f ? shot.pos.x - bounds_.x : bounds_.right() - shot.pos.x;
+        const auto& viewport=projectileFlightBounds();
+        const float edge = f.direction < 0.f ? shot.pos.x - viewport.x : viewport.right() - shot.pos.x;
         const float step = std::max(0.f, std::min({edge, f.remaining, shot.speed * elapsed}));
         float first = std::numeric_limits<float>::infinity();
-        if (bounds_.contains(shot.pos.x, shot.pos.y)) {
+        if (viewport.contains(shot.pos.x, shot.pos.y)) {
             for (const auto& e : enemies_) {
                 if (!e.alive || e.hopping()) continue;
                 const float entry = steelShatter::contact(shot.pos, e.pos, f.direction,
@@ -988,7 +989,7 @@ void World::advanceShatterburst(Projectile& shot, float dt) {
             shot.t += elapsed;
             f.remaining -= step;
             shot.alive = f.remaining > .001f && step + .001f < edge &&
-                bounds_.contains(shot.pos.x, shot.pos.y);
+                viewport.contains(shot.pos.x, shot.pos.y);
             return;
         }
     }
@@ -3238,6 +3239,12 @@ bool World::updateEnemy(Enemy& e, float dt) {
     return false;
 }
 
+void World::confineDefenseEnemies() {
+    if(!onDefenseMap()) return;
+    for(auto& enemy:enemies_) if(enemy.alive)
+        enemy.pos=bounds_.clampPoint(enemy.pos,enemy.radius);
+}
+
 void World::updateEnemies(float dt) {
     for (Enemy& e : enemies_) {
         // T7: 가장 가까운 살아 있는 드래곤(조작 드래곤 또는 동료)을 노린다
@@ -3252,7 +3259,7 @@ void World::updateEnemies(float dt) {
         if (target >= 0) swapAlly(target);
         const bool stop = updateEnemy(e, dt);
         if (target >= 0) swapAlly(target);
-        if (stop) return;  // enemies_ 가 재할당되었을 수 있다
+        if (stop) {confineDefenseEnemies();return;}  // enemies_ can grow during a summon
     }
     // 적끼리 겹치지 않게 밀어낸다
     for (size_t i = 0; i < enemies_.size(); ++i) {
@@ -3274,6 +3281,7 @@ void World::updateEnemies(float dt) {
             }
         }
     }
+    confineDefenseEnemies(); // Hops, lunges and separation may otherwise cross the playable edge.
 }
 
 bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten) {
@@ -3578,6 +3586,7 @@ void World::advanceRecall(float dt) {
     constexpr float eps = .00001f;
     if (!route.flightChecked && route.elapsed + eps >= flightStart) {
         route.flightChecked = true;
+        if(onDefenseMap()) route.to=bounds_.clampPoint(route.to,cfg::kDragonRadius);
         // Once the visible wind launches, keep its destination fixed. If occupied later,
         // cancel safely at the source rather than silently moving the destination portal.
         const auto target = route.returning
@@ -4047,7 +4056,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
             p.t += flightDt;  // 따라다니는 효과 그림의 재생 시간
             if (p.furnace) {
                 p.furnace->remaining -= step;
-                p.alive = p.furnace->remaining > 0.f && bounds_.contains(p.pos.x, p.pos.y);
+                p.alive = p.furnace->remaining > 0.f && projectileFlightBounds().contains(p.pos.x, p.pos.y);
             }
         }
     }
@@ -4154,6 +4163,13 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
                 child.facing = at.x >= sp.at.x ? 1.f : -1.f;
             }
         }
+    }
+    // The display viewport never determines where combatants may land. This also covers
+    // position changes applied by skill callbacks and delayed knockback after updateEnemies.
+    if(onDefenseMap()) {
+        dragon_.pos=bounds_.clampPoint(dragon_.pos,cfg::kDragonRadius);
+        for(auto& member:party_) member.actor.pos=bounds_.clampPoint(member.actor.pos,cfg::kDragonRadius);
+        confineDefenseEnemies();
     }
     enemies_.erase(std::remove_if(enemies_.begin(), enemies_.end(), [](const Enemy& e) { return !e.alive; }), enemies_.end());
 

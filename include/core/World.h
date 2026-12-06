@@ -1008,6 +1008,10 @@ private:
     std::array<int,8> defenseOwners_{};
     bool onDefenseMap() const { return defenseCombat_ && defenseRadius_>0.f; }
     Vec2 limitDefenseMap(Vec2 pos,float margin=0.f) const;
+    const RectF& projectileFlightBounds() const {
+        return onDefenseMap() && projectileViewport_?*projectileViewport_:bounds_;
+    }
+    void confineDefenseEnemies();
     int defenseSpawnSlots_ = 0;
     int nextEnemyId_ = 1;
     CombatMode currentMode_ = CombatMode::SkillManual;
