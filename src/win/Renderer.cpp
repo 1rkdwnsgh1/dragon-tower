@@ -1195,34 +1195,33 @@ void Renderer::drawReforgeZones(Graphics& g,const World& w,const Sprites& sprite
             constexpr float groundProjection=.046f;
             const float sy=f.radius*groundProjection/29.f;
             drawWingAtlas(g,sprites,reforgeArt::ring,0,x,y,f.radius/146.f,sy,false,
-                ramp*(.64f+.36f*heat)*std::clamp((f.duration-f.age)/.16f,0.f,1.f));
+                ramp*(.83f+.17f*heat)*std::clamp((f.duration-f.age)/.16f,0.f,1.f));
         }
         const auto& layer=front?reforgeArt::front:reforgeArt::rear;
         const int frame=std::min(layer.frames-1,static_cast<int>(f.age*steelReforge::fps));
-        // Make hotter vapor denser without scaling the approved silhouette or adding passes.
-        const float opacity=((front?.48f:.66f)*(.62f+.38f*heat) +
-                             (front?.10f:.16f)*heat*heat)*(1.f-tail*tail);
+        // Stronger foreground and rear vapor still use the same two authored passes.
+        const float opacity=(front?.60f+.32f*heat:.72f+.26f*heat)*(1.f-tail*tail);
         // Hue changes on the current cropped vapor cel only. The ring, model and weld stay intact.
         // Reuse the two existing smoke draws; do not bake seven copies of the atlas.
         const auto* track=sprites.fxTrack(layer.key);
         if (!track || frame<0 || frame>=static_cast<int>(track->size())) return;
         const auto& tile=(*track)[frame];
         if (!tile.bitmap || opacity < .01f) return;
-        const float sy=rise*(.69f+.41f*heat);
+        const float sy=rise*(.69f+.41f*heat)*(front?1.72f:1.30f);
         const float width=tile.w*sx, height=tile.h*sy;
         const RectF dest(x+(tile.x-layer.px)*sx,y+(tile.y-layer.py)*sy,width,height);
         if (!g.IsVisible(dest)) return;
-        // Luma-preserving hue shift for the existing warm smoke. Each output is a convex
-        // RGB combination, so channels cannot clip and produce artificially brighter lobes.
+        // The hue shift preserves luma before the warm emission boost.
         // Level 0 is the original frame. Cooling restores its original painted tones.
         // Limit the hue rotation so the hottest smoke stays warm amber, not olive.
         constexpr float shiftByHeat[]={0.f,.085f,.18f,.25f,.29f,.325f,.36f};
         static_assert(sizeof(shiftByHeat)/sizeof(shiftByHeat[0])==steelReforge::maxHeat+1);
         const float toGold=shiftByHeat[std::clamp(f.heat,0,steelReforge::maxHeat)]*(1.f-tail*tail);
         constexpr float redToGreen=.2126f/.7152f;
-        ColorMatrix colors={{{1.f-toGold,redToGreen*toGold,0.f,0.f,0.f},
-                            {toGold,1.f-redToGreen*toGold,0.f,0.f,0.f},
-                            {0.f,0.f,1.f,0.f,0.f},
+        const float emission=front?1.28f:1.24f;
+        ColorMatrix colors={{{emission*(1.f-toGold),emission*redToGreen*toGold,0.f,0.f,0.f},
+                            {emission*toGold,emission*(1.f-redToGreen*toGold),0.f,0.f,0.f},
+                            {0.f,0.f,emission,0.f,0.f},
                             {0.f,0.f,0.f,opacity,0.f},
                             {0.f,0.f,0.f,0.f,1.f}}};
         ImageAttributes attrs;
@@ -2784,6 +2783,10 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
                 const RectF rect(p.pos.x-size*.5f,p.pos.y-size*.5f,size,size);
                 if (!g.IsVisible(rect)) continue;
                 markRegion(rect, 3.f);
+                // Keep the steel opaque while preserving the painted silhouette and sparks.
+                const float core=size*(18.7f/steelShatter::orbCell);
+                SolidBrush steelCore(Color(255,48,51,57));
+                g.FillEllipse(&steelCore,p.pos.x-core,p.pos.y-core,2.f*core,2.f*core);
                 drawSheetFrame(g, sh, 0, p.pos.x, p.pos.y, size, left, 0.f, 1.f);
             } else {
                 const int frame = animFrame(f.age, steelShatter::fps, steelShatter::frames, false);

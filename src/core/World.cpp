@@ -875,11 +875,16 @@ void World::advanceWingGust(Projectile& shot, float dt) {
     const float from = f.length * std::clamp(shot.t / steelWingGust::travel, 0.f, 1.f);
     shot.t += step;
     const float to = f.length * std::clamp(shot.t / steelWingGust::travel, 0.f, 1.f);
+    const Vec2 body=shot.pos-Vec2{f.direction*steelWingGust::sourceX*f.scale,0.f};
+    const float bodyRadius=cfg::kDragonRadius*breathHit::bodyRadiusRatio*f.scale;
     if (from < f.length) for (auto& e : enemies_) {
         const Vec2 d = e.pos - shot.pos;
-        const float r = scaledBody(e.radius, sizeScale_);
-        if (!e.alive || e.hopping() || std::find(f.hit.begin(), f.hit.end(), e.id) != f.hit.end() ||
-            !steelWingGust::crossed(d.x * f.direction, d.y, from, to, r, f.halfHeight)) continue;
+        const float r = scaledBody(e.radius, f.scale);
+        if (!e.alive || e.hopping() || std::find(f.hit.begin(), f.hit.end(), e.id) != f.hit.end()) continue;
+        const Vec2 rel=e.pos-body;
+        const bool bodyContact=from==0.f && steelWingGust::touchesBody(rel.x,rel.y,bodyRadius,r);
+        const bool frontContact=steelWingGust::crossed(d.x*f.direction,d.y,from,to,r,f.halfHeight);
+        if (!bodyContact && !frontContact) continue;
         f.hit.push_back(e.id);
         if (!damageEnemy(e, shot.damage, true, false, shot.molten) || !e.alive) continue;
         if (enemyDef(e.kind).role != EnemyRole::Boss) {
@@ -1191,8 +1196,11 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                         if (!e.alive || e.hopping()) continue;
                         const Vec2 delta = e.pos - d.pos;
                         const float dist = std::fabs(delta.x);
-                        if (!steelWingGust::crossed(dist - steelWingGust::sourceX * sizeScale_, delta.y, 0.f,
-                                s.range * sizeScale_, scaledBody(e.radius, sizeScale_), s.radius * sizeScale_)) continue;
+                        const float er=scaledBody(e.radius,sizeScale_);
+                        const bool body=steelWingGust::touchesBody(delta.x,delta.y,
+                            cfg::kDragonRadius*breathHit::bodyRadiusRatio*sizeScale_,er);
+                        if (!body && !steelWingGust::crossed(dist - steelWingGust::sourceX * sizeScale_, delta.y, 0.f,
+                                s.range * sizeScale_, er, s.radius * sizeScale_)) continue;
                         if (dist < score) { best = &e; score = dist; }
                     }
                     if (!best) return false;

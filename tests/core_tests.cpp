@@ -6755,19 +6755,32 @@ static void testSteelWingGust(Species steel) {
             e.hp=e.maxHp=10000.f;e.def=0.f;e.stun=1000.f;
         };
         spawn(135.f,0.f);spawn(380.f,0.f);spawn(545.f,0.f);spawn(245.f,170.f);
+        spawn(0.f,0.f); spawn(-23.f,0.f); spawn(-125.f,0.f); spawn(30.f,0.f);
         const float x=w.enemies()[0].pos.x;
         const float attack=d.attack();
         PlayerInput fire{};fire.skill[0]=true;
         w.updateCombat(0.f,CombatMode::Direct,fire);
         w.updateCombat(.60f,CombatMode::Direct,{});
-        CHECK(w.projectiles().empty() && w.enemies()[0].hp==10000.f);
+        CHECK(w.projectiles().empty() && w.enemies()[0].hp==10000.f && w.enemies()[4].hp==10000.f);
         w.updateCombat(.34f,CombatMode::Direct,{});
         CHECK(w.projectiles().size()==1 && w.projectiles()[0].wingGust.has_value());
+        const float afterImpact=10000.f-mitigate(attack*it->power,0.f);
+        const float overlapX=w.enemies()[4].pos.x;
+        // Isolate push distance from the normal enemy crowd-separation displacement.
+        w.enemiesMutable()[4].breathSlowLeft=10.f;
+        w.enemiesMutable()[4].breathMoveFactor=0.f;
+        for (int i : {4,5,7}) {
+            CHECK(std::fabs(w.enemies()[i].hp-afterImpact)<.01f && w.enemies()[i].wingBurnLeft==3.);
+            CHECK(std::fabs(w.enemies()[i].wingPushDistance-sign*84.f*scale)<.01f);
+        }
+        CHECK(w.enemies()[6].hp==10000.f && w.enemies()[6].wingBurnLeft==0.);
         CHECK(w.enemies()[0].wingBurnLeft==3. && w.enemies()[0].wingBurnNext==.5);
         CHECK(w.enemies()[1].hp==10000.f);
         d.moltenPools.clear();
         w.updateCombat(.47f,CombatMode::Direct,{});
-        CHECK(sign*(w.enemies()[0].pos.x-x)>30.f*scale);
+        CHECK(std::fabs(sign*(w.enemies()[0].pos.x-x)-84.f*scale)<.025f);
+        CHECK(std::fabs(sign*(w.enemies()[4].pos.x-overlapX)-84.f*scale)<.025f);
+        CHECK(std::fabs(w.enemies()[7].hp-afterImpact)<.01f); // no repeat from body and front
         CHECK(w.enemies()[0].wingBurnPulse<=0.f && w.enemies()[1].wingBurnLeft==3.);
         const float pierced=w.enemies()[0].hp;
         CHECK(std::fabs(pierced-(10000.f-mitigate(attack*it->power,0.f)))<.01f);
