@@ -1262,8 +1262,12 @@ void Renderer::drawReforgeHeat(Graphics& g,const DragonActor& d,float above) {
 void Renderer::drawWingWake(Graphics& g,const World& w,const Sprites& sprites) {
     for(const auto& p:w.projectiles()) if(p.wingGust) {
         const auto& f=*p.wingGust;
+        // The authored wake still has visible pixels at the projectile's visual cutoff.
+        // Fade the silhouette to zero without changing the front or the burn clock.
+        const float tail=std::clamp((steelWingGust::fxLife-p.t)/.42f,0.f,1.f);
+        const float opacity=tail*tail*(3.f-2.f*tail);
         drawWingAtlas(g,sprites,steelWingGust::wake,static_cast<int>(p.t*steelWingGust::fps),
-            p.pos.x,p.pos.y+cfg::kDragonRadius,f.length/545.f,.75f*f.scale,f.direction<0.f);
+            p.pos.x,p.pos.y+cfg::kDragonRadius,f.length/545.f,.75f*f.scale,f.direction<0.f,opacity);
     }
 }
 
@@ -1891,9 +1895,9 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         if(entry.second) entry.first->second=riftboltArt::trace(cell);
         riftboltArt::draw(g,entry.first->second,x,cy,width,h,flip,e.riftboltFlash,e.id);
     };
+    const bool burning = e.alive && (e.wingBurnLeft > 0. || e.wingBurnPulse > 0.f);
     const auto drawBurnBody = [&](const Sheet& sheet,int idx,float cy,float h) {
-        const bool active = e.alive && (e.wingBurnLeft > 0. || e.wingBurnPulse > 0.f);
-        if (!active) { drawSheetFrame(g,sheet,idx,x,cy,h,flip,flash,1.f); return; }
+        if (!burning) { drawSheetFrame(g,sheet,idx,x,cy,h,flip,flash,1.f); return; }
         const float w=h*static_cast<float>(sheet.frameW)/sheet.frameH;
         const RectF rect(x-w*.5f,cy-h*.5f,w,h);
         if (!g.IsVisible(rect)) return;
@@ -1979,8 +1983,10 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         drawBurnBody(sh2,frame,cyAdj,height*ad.renderScale);
         drawRiftOutline(sh2,frame,cyAdj,height*ad.renderScale);
     } else if (bmp) {
-        drawSprite(g, bmp, x, artY, height, flip, flash, 1.f);
-        drawRiftOutline(Sheet{bmp,1,static_cast<int>(bmp->GetWidth()),static_cast<int>(bmp->GetHeight()),1},0,artY,height);
+        const Sheet still{bmp,1,static_cast<int>(bmp->GetWidth()),static_cast<int>(bmp->GetHeight()),1};
+        if (burning) drawBurnBody(still,0,artY,height);
+        else drawSprite(g,bmp,x,artY,height,flip,flash,1.f);
+        drawRiftOutline(still,0,artY,height);
     } else if (!isBoss) {
         float r = e.radius;
         uint32_t c = flash > 0.f ? 0xFFF0E0FF : 0xFF8E5BD8;
