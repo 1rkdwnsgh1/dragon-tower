@@ -81,6 +81,7 @@ public:
             !board.entryFx_[0] || !board.entryFx_[1] || !board.entryFx_[2]) return 3;
         for(const auto& gate:board.themedGates_) if(!gate) return 3;
         for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
+        for(const auto& road:board.anchorRoads_) if(!road) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
         auto panelClick=[&](float x,float y) {screenClick(x+panelShift_,y);};
@@ -359,6 +360,7 @@ private:
     std::array<std::unique_ptr<Gdiplus::Bitmap>,3> entryFx_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,4> themedGates_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,2> anchorRoads_;
     void drawAnchorVeins(Gdiplus::Graphics& g) {
         using namespace Gdiplus;
         constexpr float facingX[]={1.f,-1.f,-1.f,1.f};
@@ -518,7 +520,7 @@ private:
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
-                self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};
+                self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;self->potionShop_.reset();
@@ -633,6 +635,8 @@ private:
             artLoaded_=true;
             atlas_=sprites_->loadLegionTerrain();
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
+            anchorRoads_[0]=sprites_->loadLegionHud("road_foundry");
+            anchorRoads_[1]=sprites_->loadLegionHud("road_abyss");
             bastion_=sprites_->loadLegionHud("anchor_relic");
             if(!bastion_) bastion_=sprites_->loadLegionHud("bastion");
             if(auto vein=sprites_->loadLegionHud("anchor_vein")) {
@@ -690,8 +694,17 @@ private:
         auto dest=std::make_unique<Bitmap>(rasterWidth,n,PixelFormat32bppPARGB);
         Rect sourceRect(0,0,n*5,n),targetRect(0,0,rasterWidth,n),matteRect(0,0,n,n);
         BitmapData src{},dst{},art{},biomes{};
+        struct RoadArt { BitmapData pixels{}; int w=0,h=0; bool locked=false; };
+        std::array<RoadArt,2> joins{};
         if(atlas_->LockBits(&sourceRect,ImageLockModeRead,PixelFormat32bppARGB,&src)!=Ok) return;
         if(dest->LockBits(&targetRect,ImageLockModeWrite,PixelFormat32bppPARGB,&dst)!=Ok) {atlas_->UnlockBits(&src);return;}
+        for(size_t i=0;i<joins.size();++i) if(auto* bitmap=anchorRoads_[i].get()) {
+            auto& tile=joins[i];
+            tile.w=static_cast<int>(bitmap->GetWidth());tile.h=static_cast<int>(bitmap->GetHeight());
+            const Rect area(0,0,tile.w,tile.h);
+            tile.locked=tile.w>1 && tile.h>1 &&
+                bitmap->LockBits(&area,ImageLockModeRead,PixelFormat32bppARGB,&tile.pixels)==Ok;
+        }
         const bool painted=mapSample_ && mapSample_->LockBits(&matteRect,ImageLockModeRead,PixelFormat32bppARGB,&art)==Ok;
         const int biomeW=speciesPaintings_?static_cast<int>(speciesPaintings_->GetWidth()/4):0;
         const int biomeH=speciesPaintings_?static_cast<int>(speciesPaintings_->GetHeight()):0;
@@ -706,7 +719,25 @@ private:
         };
         constexpr float tint[5][3]={{0,0,0},{-16,0,30},{-9,-20,28},{8,16,-11},{25,3,-13}};
         constexpr float banners[4][3]={{64,154,243},{105,136,226},{171,195,105},{218,160,149}};
+        // Paint the missing inner strip along exactly the existing world-space road.
+        // This is baked only when the map changes, not composited on every frame.
+        struct JoinColumn {float worldX=0.f,upper=0.f,lower=0.f,fade=0.f;int upperTheme=0,lowerTheme=0;};
+        std::vector<JoinColumn> roads(rasterWidth);
+        for(int x=0;x<rasterWidth;++x) {
+            auto& col=roads[x];
+            const float dx=(x-apronPixels+.5f)*2/bodyWidth-1.f;
+            const bool right=dx>=0.f;
+            const int upper=right?3:2,lower=right?0:1;
+            const float outward=std::abs(dx)*LegionDefense::width*.5f;
+            col.worldX=outward;
+            col.upper=LegionDefense::route(upper,0,outward).y;
+            col.lower=LegionDefense::route(lower,0,outward).y;
+            col.upperTheme=keys[upper];col.lowerTheme=keys[lower];
+            const float f=std::clamp((640.f-outward)/178.f,0.f,1.f);
+            col.fade=f*f*(3.f-2.f*f);
+        }
         for(int y=0;y<n;++y) {
+            const float worldY=(y+.5f)*LegionDefense::height/n;
             const auto* in=static_cast<const BYTE*>(src.Scan0)+y*src.Stride;
             const auto* matte=painted?static_cast<const BYTE*>(art.Scan0)+y*art.Stride:nullptr;
             auto* out=static_cast<BYTE*>(dst.Scan0)+y*dst.Stride;
@@ -777,6 +808,26 @@ private:
                         tile+nx,tile+std::min(nx+1,biomeW-1),px-nx,py-ny};
                 };
                 const auto lookA=sample(sectorA,a),lookB=sample(sectorB,b);
+                const auto& col=roads[x];
+                const bool lower=worldY>=LegionDefense::center.y;
+                const int roadTheme=lower?col.lowerTheme:col.upperTheme;
+                const float roadY=lower?col.lower:col.upper;
+                const BYTE* paving=nullptr;
+                float pavingOpacity=0.f;
+                // Match the width of the established approach road. Feather the edge into the existing rocks.
+                const float cross=(worldY-roadY)/49.f;
+                if(roadTheme>=1 && roadTheme<=2 && col.fade>0.f && std::abs(cross)<1.f) {
+                    const auto& tile=joins[roadTheme-1];
+                    if(tile.locked) {
+                        const float u0=col.worldX/359.f;
+                        const float u=1.f-std::abs(std::fmod(u0,2.f)-1.f);
+                        const int sx=std::clamp(static_cast<int>(u*(tile.w-1)),0,tile.w-1);
+                        const int sy=std::clamp(static_cast<int>((.5f+.5f*cross)*(tile.h-1)),0,tile.h-1);
+                        paving=static_cast<const BYTE*>(tile.pixels.Scan0)+sy*tile.pixels.Stride+4*sx;
+                        const float taper=1.f-std::clamp((std::abs(cross)-.50f)*2.f,0.f,1.f);
+                        pavingOpacity=(paving[3]/255.f)*col.fade*taper*.86f;
+                    }
+                }
                 for(int ch=0;ch<3;++ch) {
                     const auto v=[&](int k) {return static_cast<float>(in[(baseX+k*n)*4+ch]);};
                     const float old=(v(a)*(1-t)+v(b)*t)*(1-neutral)+neutral*v(0);
@@ -788,6 +839,7 @@ private:
                         const float paintedWeight=(.94f-.27f*seam)*(1-neutral);
                         artValue=artValue*(1-paintedWeight)+(paintedValue*1.06f+2.f)*paintedWeight;
                     }
+                    if(paving) artValue=artValue*(1.f-pavingOpacity)+paving[ch]*pavingOpacity;
                     artValue=artValue*(1.f-claim)+(own>=0?banners[own][ch]*claim:0.f);
                     // Darken only the scenery strip; beams and projectiles will draw above it.
                     artValue*=1.f-.26f*apron;
@@ -796,6 +848,7 @@ private:
                 out[x*4+3]=static_cast<BYTE>(255.f*alpha);
             }
         }
+        for(size_t i=0;i<joins.size();++i) if(joins[i].locked) anchorRoads_[i]->UnlockBits(&joins[i].pixels);
         if(speciesArt) speciesPaintings_->UnlockBits(&biomes);
         if(painted) mapSample_->UnlockBits(&art);
         dest->UnlockBits(&dst);atlas_->UnlockBits(&src);

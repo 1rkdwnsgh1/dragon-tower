@@ -13,8 +13,29 @@ public:
     void bind(Game& game, const Sprites& sprites) {
         game_=&game; opened_=false; target_=missing;
         emblem_=sprites.loadLegionHud("anchor_potion");
+        // Legion uses the same account inventory and item artwork as the main shop.
+        static constexpr const char* keys[kPotionKinds]={
+            "shop_icon_potion_small","shop_icon_potion_large","shop_icon_potion_fury",
+            "shop_icon_potion_guard","shop_icon_potion_swift"
+        };
+        for(int i=0;i<kPotionKinds;++i) {
+            const auto idx=static_cast<size_t>(i);
+            icons_[idx].reset();
+            const auto src=sprites.ui("default",keys[idx]);
+            if(!src.valid()) continue;
+            auto tile=std::make_unique<Gdiplus::Bitmap>(64,64,PixelFormat32bppPARGB);
+            if(tile->GetLastStatus()!=Gdiplus::Ok) continue;
+            {
+                Gdiplus::Graphics canvas(tile.get());
+                canvas.Clear(Gdiplus::Color(0,0,0,0));
+                canvas.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                canvas.DrawImage(src.bmp,0,0,64,64);
+                canvas.Flush(Gdiplus::FlushIntentionSync);
+            }
+            icons_[idx]=std::move(tile);
+        }
     }
-    void reset() { game_=nullptr; opened_=false; emblem_.reset(); }
+    void reset() { game_=nullptr; opened_=false; emblem_.reset(); for(auto& icon:icons_) icon.reset(); }
     bool dismiss() {
         if (!opened_) return false;
         opened_=false;
@@ -95,13 +116,16 @@ public:
             const PotionKind potion=static_cast<PotionKind>(row);
             const ShopItem item=shopItem(row);
             fill({63.f,y-3.f,477.f,39.f},row%2?Color(255,43,39,31):Color(255,39,36,30));
-            const auto& tint=tints[row];
-            SolidBrush glass(tint);
-            Pen trim(light,1.f);
-            g.FillRectangle(&glass,71.f,y+8.f,12.f,15.f); g.DrawRectangle(&trim,71.f,y+8.f,12.f,15.f);
-            g.DrawLine(&trim,74.f,y+5.f,80.f,y+5.f);
-            label(names[row],92.f,y+0.f,13.f,light,true);
-            label(stats[row],92.f,y+17.f,11.f,soft,false);
+            if(auto* icon=icons_[static_cast<size_t>(row)].get()) {
+                g.DrawImage(icon,Gdiplus::RectF(64.f,y-3.f,39.f,39.f));
+            } else {
+                SolidBrush glass(tints[row]);
+                Pen trim(light,1.f);
+                g.FillRectangle(&glass,78.f,y+8.f,12.f,15.f); g.DrawRectangle(&trim,78.f,y+8.f,12.f,15.f);
+                g.DrawLine(&trim,81.f,y+5.f,87.f,y+5.f);
+            }
+            label(names[row],106.f,y+0.f,13.f,light,true);
+            label(stats[row],106.f,y+17.f,11.f,soft,false);
             label(L"보유 "+std::to_wstring(game_->save().potion(potion)),269.f,y+8.f,13.f,gold,true);
             const bool canBuy=!game_->shopBlockedReason(item);
             const bool canUse=!game_->legionPotionBlockedReason(run,target_,potion);
@@ -120,6 +144,7 @@ private:
     bool opened_=false;
     std::wstring message_;
     std::unique_ptr<Gdiplus::Bitmap> emblem_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,kPotionKinds> icons_{};
     static Gdiplus::RectF card(){return {48.f,151.f,508.f,354.f};}
     static Gdiplus::RectF closeButton(){return {489.f,158.f,52.f,25.f};}
     static Gdiplus::RectF targetButton(bool next){return {next?500.f:396.f,189.f,24.f,20.f};}
