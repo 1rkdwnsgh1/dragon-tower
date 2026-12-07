@@ -352,6 +352,8 @@ void World::clearEnemies(bool withPoof) {
     skyRifts_.clear();
     twinShears_.clear();
     enemyShots_.clear();
+    enemyPools_.clear();
+    enemyFx_.clear();
     projectiles_.clear();
     dots_.clear();
 }
@@ -3057,6 +3059,181 @@ void World::wander(float dt) {
     }
 }
 
+bool World::bossSkillAttack(Enemy& e) {
+    const EnemyDef& def = enemyDef(e.kind);
+    const std::vector<BossSkillDef>& skills = def.bossSkills;
+    const int n = static_cast<int>(skills.size());
+    const float s = sizeScale_;
+    const Vec2 target = dragon_.pos;
+    const Vec2 toDragon = target - e.pos;
+    const float dist = toDragon.length();
+    Vec2 dir = toDragon.normalized();
+    if (dir.length() < 0.01f) dir = {e.facing, 0.f};
+    int pick = -1;
+    for (int i = 0; i < n; ++i) {
+        const int idx = (e.nextSkill + i) % n;
+        const BossSkillDef& sk = skills[static_cast<size_t>(idx)];
+        if (sk.minRange > 0.f && dist < sk.minRange * s) continue;
+        if (sk.maxRange > 0.f && dist > sk.maxRange * s) continue;
+        if (sk.kind == BossSkillKind::Summon) {
+            // 부하가 summon_count 마리 넘게 살아 있으면 더 부르지 않는다
+            EnemyKind add{};
+            if (!enemyFromKey(sk.summonKey, add)) continue;
+            const auto alive = std::count_if(enemies_.begin(), enemies_.end(),
+                                             [&](const Enemy& o) { return o.alive && o.kind == add; });
+            if (alive >= sk.summonCount) continue;
+        }
+        pick = idx;
+        break;
+    }
+    if (pick < 0) return false;
+    e.nextSkill = (pick + 1) % n;
+    const BossSkillDef& sk = skills[static_cast<size_t>(pick)];
+    const bool enraged = e.hp < e.maxHp * 0.5f;  // 체력 절반부터 쿨이 빨라진다(공통)
+    const auto rotate = [](Vec2 v, float deg) {
+        const float r = deg * 3.14159265f / 180.f;
+        return Vec2{v.x * std::cos(r) - v.y * std::sin(r), v.x * std::sin(r) + v.y * std::cos(r)};
+    };
+    AttackZone base;
+    base.windup = std::max(0.3f, sk.windup);
+    base.damage = e.atk * sk.power;
+    base.ownerId = e.id;
+    base.fxKey = sk.fx;
+    base.fxScale = sk.fxScale;
+    std::vector<AttackZone> out;
+    const int count = std::max(1, sk.count);
+    switch (sk.kind) {
+    case BossSkillKind::Swing:
+    case BossSkillKind::Cone: {
+        AttackZone z = base;
+        z.shape = ZoneShape::Fan;
+        z.a = e.pos;
+        z.b = e.pos + dir * sk.length * s;
+        z.arc = sk.arc;
+        out.push_back(z);
+        break;
+    }
+    case BossSkillKind::Slam: {
+        AttackZone z = base;
+        z.shape = ZoneShape::Circle;
+        z.a = e.pos + dir * sk.offset * s;
+        z.radius = sk.radius * s;
+        out.push_back(z);
+        break;
+    }
+    case BossSkillKind::Thrust:
+    case BossSkillKind::Charge: {
+        AttackZone z = base;
+        z.shape = ZoneShape::Line;
+        z.a = e.pos;
+        z.b = bounds_.clampPoint(e.pos + dir * sk.length * s, e.radius);
+        z.radius = sk.radius * s;
+        out.push_back(z);
+        if (sk.kind == BossSkillKind::Charge) {
+            // 예고 끝에 줄 끝까지 달려간다(판정 순간 도착)
+            e.lungeFrom = e.pos;
+            e.lungeTo = z.b;
+            e.lungeDash = std::min(cfg::kBossChargeDash, base.windup);
+            e.lungeJump = false;
+        }
+        break;
+    }
+    case BossSkillKind::Shot:
+        for (int c = 0; c < count; ++c) {
+            AttackZone z = base;
+            z.shape = ZoneShape::Line;
+            const Vec2 d = rotate(dir, (static_cast<float>(c) - (count - 1) * 0.5f) * sk.spread);
+            z.a = e.pos;
+            z.b = e.pos + d * sk.length * s;
+            z.radius = sk.radius * s;
+            z.shotSpeed = sk.shotSpeed * s;
+            z.projectileKey = sk.projectile;
+            z.fxKey.clear();
+            out.push_back(z);
+        }
+        break;
+    case BossSkillKind::Drop:
+    case BossSkillKind::Rune:
+    case BossSkillKind::Pool:
+        for (int c = 0; c < count; ++c) {
+            AttackZone z = base;
+            z.shape = ZoneShape::Circle;
+            Vec2 at = target;
+            if (c > 0) {
+                if (sk.kind == BossSkillKind::Rune) {
+                    // 가운데 하나 + 둘레에 고르게
+                    const float ang = 360.f * static_cast<float>(c - 1) / static_cast<float>(count - 1);
+                    at = target + rotate(Vec2{1.f, 0.f}, ang) * sk.spread * s;
+                } else {
+                    at = target + Vec2{rng_.uniform(-sk.spread, sk.spread), rng_.uniform(-sk.spread, sk.spread)} * s;
+                }
+            }
+            z.a = bounds_.clampPoint(at, 20.f);
+            z.radius = sk.radius * s;
+            z.windup = base.windup + sk.interval * static_cast<float>(c);
+            if (sk.kind == BossSkillKind::Pool) {
+                z.poolTime = sk.duration;
+                z.poolDps = e.atk * sk.dps;
+                z.poolFxKey = sk.poolFx;
+            }
+            out.push_back(z);
+        }
+        if (sk.jump) {
+            // 첫 원으로 뛰어든다(판정 순간 착지)
+            e.lungeFrom = e.pos;
+            e.lungeTo = out.front().a;
+            e.lungeDash = base.windup * cfg::kBossJumpShare;
+            e.lungeJump = true;
+        }
+        break;
+    case BossSkillKind::Wave:
+        for (int c = 0; c < count; ++c) {
+            AttackZone z = base;
+            z.shape = ZoneShape::Line;
+            const Vec2 d = rotate(dir, (static_cast<float>(c) - (count - 1) * 0.5f) * sk.spread);
+            z.a = e.pos;
+            z.b = e.pos + d * sk.length * s;
+            z.radius = sk.radius * s;
+            if (c > 0) z.fxKey.clear();
+            out.push_back(z);
+        }
+        break;
+    case BossSkillKind::Ring: {
+        AttackZone z = base;
+        z.shape = ZoneShape::Ring;
+        z.a = e.pos;
+        z.radius = sk.radius * s;
+        z.inner = sk.inner * s;
+        out.push_back(z);
+        break;
+    }
+    case BossSkillKind::Summon: {
+        EnemyKind add{};
+        if (!enemyFromKey(sk.summonKey, add) || sk.summonCount <= 0) return false;
+        for (int c = 0; c < sk.summonCount; ++c) {
+            AttackZone z = base;
+            z.shape = ZoneShape::Circle;
+            const float ang = 360.f * static_cast<float>(c) / static_cast<float>(sk.summonCount) + 90.f;
+            z.a = bounds_.clampPoint(e.pos + rotate(Vec2{1.f, 0.f}, ang) * (e.radius + 70.f) * s, 30.f);
+            z.radius = 34.f * s;
+            z.damage = 0.f;
+            z.summonKind = static_cast<int>(add);
+            z.summonLevel = std::max(1, e.level - sk.summonLevelDrop);
+            out.push_back(z);
+        }
+        break;
+    }
+    }
+    for (const AttackZone& z : out) zones_.push_back(z);
+    if (!sk.name.empty()) addText(sk.name, e.pos - Vec2{0.f, e.radius + 50.f}, 0xFFFFD27A, 18.f, 1.2f);
+    if (std::fabs(toDragon.x) > 4.f) e.facing = toDragon.x > 0.f ? 1.f : -1.f;
+    e.castSkill = pick;
+    e.castTimer = base.windup;
+    e.castTotal = base.windup;
+    e.attackCd = sk.cooldown * (enraged ? cfg::kBossEnrageCooldown : 1.f) + base.windup;
+    return true;
+}
+
 void World::enemyAttack(Enemy& e) {
     Vec2 toDragon = dragon_.pos - e.pos;
     Vec2 dir = toDragon.normalized();
@@ -3112,7 +3289,12 @@ void World::enemyAttack(Enemy& e) {
         zones_.push_back(z);
         e.castTimer = z.windup;
         e.castTotal = z.windup;
+        e.castSkill = -1;
         e.attackCd = ad.cooldown + z.windup;
+        return;
+    }
+    if (def.role == EnemyRole::Boss && !def.bossSkills.empty()) {
+        if (!bossSkillAttack(e)) e.attackCd = 0.3f;  // 지금 거리에 맞는 스킬이 없다 — 조금 뒤 다시 본다
         return;
     }
     if (def.role != EnemyRole::Boss) {
@@ -3231,8 +3413,12 @@ bool World::updateEnemy(Enemy& e, float dt) {
         if (e.lungeDash > 0.f && e.castTimer < e.lungeDash) {
             const float p = std::clamp(1.f - std::max(0.f, e.castTimer) / e.lungeDash, 0.f, 1.f);
             e.pos = e.lungeFrom + (e.lungeTo - e.lungeFrom) * p;
-            if (e.castTimer <= 0.f) e.lungeDash = 0.f;
+            if (e.castTimer <= 0.f) {
+                e.lungeDash = 0.f;
+                e.lungeJump = false;
+            }
         }
+        if (e.castTimer <= 0.f) e.castSkill = -1;
         return false;
     }
     if (defenseCombat_ && !onDefenseMap() && (e.defenseRush || !dragon_.alive || e.pos.x<dragon_.pos.x-e.radius)) {
@@ -3543,6 +3729,10 @@ bool attackZoneContains(const AttackZone& z, Vec2 p, float reach) {
         return distance(p, z.a) <= z.radius + reach;
     case ZoneShape::Line:
         return distancePointSegment(p, z.a, z.b) <= z.radius + reach;
+    case ZoneShape::Ring: {
+        const float d = distance(p, z.a);
+        return d <= z.radius + reach && d >= z.inner - reach;
+    }
     case ZoneShape::Fan: {
         const Vec2 axis = z.b - z.a;
         const float len = axis.length();
@@ -3580,6 +3770,41 @@ void World::resolveZone(const AttackZone& z, CombatMode mode) {
         if(victim>=0) swapAlly(victim);
         return;
     }
+    const Enemy* caster = findEnemy(z.ownerId);
+    if (caster && !z.fxKey.empty()) {
+        // T8-2: 판정 순간 효과 그림(시전자 폴더의 fx_<key>.png). 그림이 없으면 그리는 쪽이 건너뛴다
+        EnemyFx fx;
+        fx.kind = caster->kind;
+        fx.key = z.fxKey;
+        fx.flip = caster->facing < 0.f;
+        fx.pos = z.shape == ZoneShape::Line ? (z.a + z.b) * 0.5f : z.a;
+        if (z.shape == ZoneShape::Fan) fx.pos = z.a;
+        const Vec2 axis = z.b - z.a;
+        fx.angle = (z.shape == ZoneShape::Line || z.shape == ZoneShape::Fan) && axis.length() > 0.f
+                       ? std::atan2(axis.y, axis.x) * 180.f / 3.14159265f : 0.f;
+        const float reachLen = z.shape == ZoneShape::Fan || z.shape == ZoneShape::Line ? distance(z.a, z.b) : z.radius;
+        fx.size = std::max(64.f, reachLen * 2.f) * z.fxScale;
+        fx.duration = cfg::kEnemyFxTime;
+        enemyFx_.push_back(fx);
+    }
+    if (z.summonKind >= 0) {
+        // T8-2 소환: 보여 준 자리에 부하가 나타난다. 피해는 없다
+        spawnEnemy(static_cast<EnemyKind>(z.summonKind), z.summonLevel, bounds_.clampPoint(z.a, 30.f), true);
+        return;
+    }
+    if (z.poolTime > 0.f) {
+        // T8-2 웅덩이: 판정 대신 그 자리에 남는다
+        EnemyPool pool;
+        pool.pos = z.a;
+        pool.radius = z.radius;
+        pool.left = pool.total = z.poolTime;
+        pool.dps = z.poolDps;
+        pool.ownerId = z.ownerId;
+        if (caster) pool.kind = caster->kind;
+        pool.fxKey = z.poolFxKey;
+        enemyPools_.push_back(pool);
+        return;
+    }
     if (z.shotSpeed > 0.f) {
         // T8 shot: 예고가 끝나면 줄을 따라 투사체가 날아간다(판정은 투사체가 한다)
         EnemyShot shot;
@@ -3590,14 +3815,33 @@ void World::resolveZone(const AttackZone& z, CombatMode mode) {
         shot.radius = z.radius;
         shot.damage = z.damage;
         shot.ownerId = z.ownerId;
-        if (const Enemy* owner = findEnemy(z.ownerId)) shot.kind = owner->kind;
+        if (caster) shot.kind = caster->kind;
+        shot.fxKey = z.projectileKey;
         enemyShots_.push_back(shot);
         return;
     }
-    if (z.shape == ZoneShape::Circle) addFx(FxType::Ring, z.a, z.a, z.radius, 0.25f, 0xFFFF6040);
+    if (z.shape == ZoneShape::Circle || z.shape == ZoneShape::Ring) addFx(FxType::Ring, z.a, z.a, z.radius, 0.25f, 0xFFFF6040);
     else if (z.shape == ZoneShape::Fan) addFx(FxType::Ring, z.a + (z.b - z.a) * 0.5f, z.a, distance(z.a, z.b) * 0.5f, 0.25f, 0xFFFF6040);
     else addFx(FxType::LineBlast, z.a, z.b, z.radius, 0.3f, 0xFFFF6040);
     hitDragons([&](Vec2 p, float reach) { return attackZoneContains(z, p, reach); }, z.damage, mode);
+}
+
+void World::updateEnemyPools(float dt, CombatMode mode) {
+    for (EnemyPool& pool : enemyPools_) {
+        pool.left -= dt;
+        pool.tick -= dt;
+        if (pool.tick <= 0.f && pool.left > 0.f) {
+            pool.tick += cfg::kEnemyPoolTick;
+            const EnemyPool copy = pool;  // hitDragons 가 드래곤을 죽여도 이 값은 그대로 쓴다
+            hitDragons([&](Vec2 p, float reach) { return distance(p, copy.pos) <= copy.radius + reach * 0.5f; },
+                       copy.dps * cfg::kEnemyPoolTick, mode);
+        }
+    }
+    enemyPools_.erase(std::remove_if(enemyPools_.begin(), enemyPools_.end(), [](const EnemyPool& p) { return p.left <= 0.f; }),
+                      enemyPools_.end());
+    for (EnemyFx& fx : enemyFx_) fx.t += dt;
+    enemyFx_.erase(std::remove_if(enemyFx_.begin(), enemyFx_.end(), [](const EnemyFx& f) { return f.t >= f.duration; }),
+                   enemyFx_.end());
 }
 
 void World::updateEnemyShots(float dt, CombatMode mode) {
@@ -4085,6 +4329,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     zones_.swap(keep);
     for (const AttackZone& z : fire) resolveZone(z, mode);
     updateEnemyShots(dt, mode);
+    updateEnemyPools(dt, mode);
     advanceDemonSpire(d, dt);
     for (size_t i=0;i<party_.size();++i) {
         const DamageScope credit(defenseDamageOverride_,static_cast<int>(i));

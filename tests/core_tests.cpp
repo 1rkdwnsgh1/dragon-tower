@@ -816,6 +816,138 @@ static void testEnemyAttackKinds() {
     }
 }
 
+// T8-2: 보스 스킬 — 차례로 돌기, 소환(상한), 돌진, 웅덩이, 고리(가운데 안전), 뛰어들기
+static void testBossSkills() {
+    std::printf("[boss skills]\n");
+    AttackZone ring;
+    ring.shape = ZoneShape::Ring;
+    ring.a = {0.f, 0.f};
+    ring.radius = 200.f;
+    ring.inner = 80.f;
+    CHECK(!attackZoneContains(ring, {30.f, 0.f}, 0.f));   // 가운데는 안전
+    CHECK(attackZoneContains(ring, {150.f, 0.f}, 0.f));
+    CHECK(!attackZoneContains(ring, {260.f, 0.f}, 0.f));
+
+    EnemyKind slime{};
+    CHECK(enemyFromKey("slime", slime));
+    EnemyDef def = enemyDef(slime);
+    def.key = "test-boss-skills";
+    def.role = EnemyRole::Boss;
+    def.attackRange = 2000.f;
+    def.keepRatio = 1.f;
+    def.baseSpeed = 0.f;
+    def.speedGrowth = 0.f;
+    def.splitEvery = 0.f;
+    def.bossSkills.clear();
+    BossSkillDef summon;
+    summon.kind = BossSkillKind::Summon;
+    summon.summonKey = "slime";
+    summon.summonCount = 2;
+    summon.windup = 0.5f;
+    summon.cooldown = 0.2f;
+    BossSkillDef charge;
+    charge.kind = BossSkillKind::Charge;
+    charge.length = 300.f;
+    charge.radius = 40.f;
+    charge.windup = 0.6f;
+    charge.cooldown = 0.2f;
+    BossSkillDef pool;
+    pool.kind = BossSkillKind::Pool;
+    pool.count = 1;
+    pool.radius = 60.f;
+    pool.windup = 0.4f;
+    pool.duration = 2.f;
+    pool.dps = 1.f;
+    pool.cooldown = 30.f;
+    def.bossSkills = {summon, charge, pool};
+    const EnemyKind boss = registerOrUpdateEnemy(def);
+
+    World w;
+    w.seed(7);
+    w.setBounds({0.f, 0.f, 1600.f, 900.f});
+    w.setupDragon(Species::Fire, 40, -1.f, {400.f, 450.f});
+    Enemy& b0 = w.spawnEnemy(boss, 30, {650.f, 450.f}, false);
+    const int bossId = b0.id;
+    b0.attackCd = 0.f;
+    const auto findBoss = [&]() -> Enemy* {
+        for (Enemy& e : w.enemiesMutable()) if (e.id == bossId) return &e;
+        return nullptr;
+    };
+    PlayerInput none;
+    const float dt = 1.f / 30.f;
+    const auto run = [&](float sec) {
+        const int frames = static_cast<int>(std::lround(sec / dt));
+        for (int i = 0; i < frames; ++i) w.updateCombat(dt, CombatMode::Direct, none);
+    };
+    // 1) 소환: 나타날 자리를 먼저 보여 준 뒤 2마리
+    w.updateCombat(dt, CombatMode::Direct, none);
+    CHECK(w.zones().size() == 2 && w.zones()[0].summonKind >= 0);
+    CHECK(w.enemies().size() == 1);
+    run(0.6f);
+    int adds = 0;
+    for (const Enemy& e : w.enemies()) if (e.id != bossId && e.alive) ++adds;
+    CHECK(adds == 2);
+    // 2) 돌진: 예고 동안 제자리, 끝나면 줄 끝까지 가 있고 줄 위의 드래곤이 맞는다
+    for (Enemy& e : w.enemiesMutable()) if (e.id != bossId) e.alive = false;  // 부하는 치운다
+    for (int i = 0; i < 30 && findBoss()->castSkill != 1; ++i) w.updateCombat(dt, CombatMode::Direct, none);
+    CHECK(findBoss()->castSkill == 1);
+    const float startX = findBoss()->pos.x;
+    const float hp0 = w.dragon().hp;
+    run(0.7f);
+    CHECK(startX - findBoss()->pos.x > 200.f);
+    CHECK(w.dragon().hp < hp0);
+    // 3) 웅덩이: 예고 뒤 남아서 0.5초마다 피해, duration 뒤 사라진다
+    for (int i = 0; i < 60 && w.enemyPools().empty(); ++i) w.updateCombat(dt, CombatMode::Direct, none);
+    CHECK(w.enemyPools().size() == 1);
+    if (!w.enemyPools().empty()) w.dragon().pos = w.enemyPools()[0].pos;
+    const float hp1 = w.dragon().hp;
+    run(1.2f);
+    CHECK(w.dragon().hp < hp1);
+    run(1.2f);
+    CHECK(w.enemyPools().empty());
+    // 4) 소환 상한: 부하가 이미 2마리면 소환을 건너뛴다
+    {
+        World w2;
+        w2.seed(9);
+        w2.setBounds({0.f, 0.f, 1600.f, 900.f});
+        w2.setupDragon(Species::Fire, 40, -1.f, {400.f, 450.f});
+        Enemy& bb = w2.spawnEnemy(boss, 30, {650.f, 450.f}, false);
+        bb.attackCd = 0.f;
+        w2.spawnEnemy(slime, 5, {900.f, 300.f}, false);
+        w2.spawnEnemy(slime, 5, {900.f, 600.f}, false);
+        w2.updateCombat(dt, CombatMode::Direct, none);
+        bool summoned = false;
+        for (const AttackZone& z : w2.zones()) summoned = summoned || z.summonKind >= 0;
+        CHECK(!summoned);
+    }
+    // 5) 뛰어들기: 예고 끝에 첫 원 자리에 착지한다
+    {
+        EnemyDef jd = def;
+        jd.key = "test-boss-jump";
+        BossSkillDef jump;
+        jump.kind = BossSkillKind::Drop;
+        jump.jump = true;
+        jump.radius = 100.f;
+        jump.windup = 1.0f;
+        jump.cooldown = 30.f;
+        jd.bossSkills = {jump};
+        const EnemyKind jk = registerOrUpdateEnemy(jd);
+        World w3;
+        w3.seed(11);
+        w3.setBounds({0.f, 0.f, 1600.f, 900.f});
+        w3.setupDragon(Species::Fire, 40, -1.f, {400.f, 450.f});
+        Enemy& j0 = w3.spawnEnemy(jk, 30, {900.f, 450.f}, false);
+        const int jid = j0.id;
+        j0.attackCd = 0.f;
+        w3.updateCombat(dt, CombatMode::Direct, none);
+        CHECK(w3.zones().size() == 1);
+        const Vec2 land = w3.zones().empty() ? Vec2{} : w3.zones()[0].a;
+        for (int i = 0; i < 40; ++i) w3.updateCombat(dt, CombatMode::Direct, none);
+        for (const Enemy& e : w3.enemies())
+            if (e.id == jid) CHECK(distance(e.pos, land) < 5.f);
+    }
+}
+
 static void testEnemySplit() {
     std::printf("[enemy split]\n");
     EnemyKind slime{};
@@ -7371,6 +7503,7 @@ int main(int argc, char** argv) {
     testFieldBossParty();
     testEnemySplit();
     testEnemyAttackKinds();
+    testBossSkills();
     testDefenseWaveGrows();
     testAutoBattleNoLongerCapped();
     testUiSettingsSaved();

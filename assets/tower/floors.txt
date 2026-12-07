@@ -22,10 +22,10 @@ spacing=105
 enemy=slime x2 lv20
 
 [floor.5]
-title=5층
+title=5층: 고블린 족장
 boss=yes
 spacing=145
-enemy=lich x1 lv25 inset=35
+enemy=goblin-chief x1 lv25 inset=35
 
 [floor.6]
 title=6층

@@ -58,6 +58,8 @@
 - [character-pipeline.md](character-pipeline.md) — 캐릭터 이미지·애니메이션·스킬 적용 규격
 - [skill-production.md](skill-production.md) — 전투 스킬 제작 표준, 명세·검수 양식, 망령익참 사례와 [Codex 스킬](../.agents/skills/dragon-tower-skill-production/SKILL.md)
 - [legion-defense.md](legion-defense.md) — 중앙 거점을 지키는 변경 전장과 구역 확장
+- [legion-four-lands.md](legion-four-lands.md) · [legion-terrain-mechanics.md](legion-terrain-mechanics.md) · [legion-hurricane.md](legion-hurricane.md) · [legion-defense-performance.md](legion-defense-performance.md) — 용군단 방어전: 네 땅의 닻, 지형 기믹, 닻의 허리케인, 다수전 성능 검수
+- [demon-balance.md](demon-balance.md) — 악마룡 밸런스
 - [party-render-performance.md](party-render-performance.md) — 4종 필드 보스 부하 재현과 렌더 검수
 - [tower-100-design.md](tower-100-design.md) · [tower-100-bosses.md](tower-100-bosses.md) · [monster-boss-skills.md](monster-boss-skills.md) — 탑 100층 설계·보스·몬스터 스킬
 - [quality-tools.md](quality-tools.md) — 빌드 확인·새니타이저·퍼저·정적 분석·시트 검사

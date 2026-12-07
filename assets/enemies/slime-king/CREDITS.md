@@ -7,3 +7,7 @@
 ## 분열 연출 (2026-11-25)
 
 `split.png`·`fx_split.png`·`fx_split_land.png` — 사용자가 Codex(OpenAI built-in imagegen)로 만든 생성본. 왕 분열 동작은 `idle.png` 1번 프레임을 발 기준으로 변형했다. 프롬프트와 규격: [assets/references/slime-king-split-2026-11-25/](../../references/slime-king-split-2026-11-25/).
+
+## 스킬 효과 (2026-12-01, T8-2)
+
+`fx_jump_slam.png`(착지 충격)·`fx_slime_pool.png`(점액 웅덩이) — 사용자가 Codex(OpenAI built-in imagegen)로 만든 생성본, 칸 512·12프레임. 원본·프롬프트: [assets/references/t8-first-2026-11-25/](../../references/t8-first-2026-11-25/).
