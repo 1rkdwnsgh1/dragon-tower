@@ -1,7 +1,6 @@
 #pragma once
 #include "Renderer.h"
 #include "LegionPotionShop.h"
-#include "LegionBoundaryArt.h"
 #include "Sprites.h"
 #include "WinCommon.h"
 #include "Platform.h"
@@ -124,40 +123,7 @@ public:
             for(int lane=0;lane<4;++lane)
                 if(board.terrainKeys_[lane]!=baseKeys[(lane+step)%4]) return 3;
             if(step==2 && !snap(L"legion-terrain-cross-swapped.png")) return 3;
-            if(step==3) {
-                if(!snap(L"legion-boundary-energy-start.png")) return 3;
-                const float before=board.clock_;
-                board.clock_+=.91f;
-                if(!snap(L"legion-boundary-energy.png")) return 3;
-                Bitmap narrow(1120,650,PixelFormat32bppPARGB);
-                {Graphics canvas(&narrow);board.draw(canvas,1120,650);canvas.Flush(FlushIntentionSync);}
-                if(narrow.Save((output/L"legion-boundary-narrow.png").c_str(),&png,nullptr)!=Ok) return 3;
-                const auto motion=output/L"boundary-motion";
-                std::filesystem::create_directories(motion,ec);
-                if(ec) return 3;
-                Bitmap sample(1024,488,PixelFormat32bppPARGB);
-                for(int f=0;f<28;++f) {
-                    board.clock_=before+f*.12f;
-                    {Graphics canvas(&sample);board.draw(canvas,1024,488);canvas.Flush(FlushIntentionSync);}
-                    const auto index=(f<10?std::wstring(L"0"):std::wstring())+std::to_wstring(f);
-                    if(sample.Save((motion/(index+L".png")).c_str(),&png,nullptr)!=Ok) return 3;
-                }
-                board.clock_=before;
-            }
         }
-        // All seven spawn spreads fit the guaranteed uncut road, including the anchor bend.
-        for(int lane=0;lane<4;++lane) for(int order=0;order<7;++order)
-            for(float outward=0.f;outward<=LegionDefense::entryX;outward+=24.f) {
-                const auto road=LegionDefense::route(lane,0,outward);
-                const auto foot=LegionDefense::route(lane,order,outward);
-                const float x=foot.x-LegionDefense::center.x,y=foot.y-LegionDefense::center.y;
-                const float nearest=std::abs(road.y-foot.y);
-                const auto h=legionBoundary::shade(legionBoundary::fracture(x,false),y,x,nearest,1,2,0,false);
-                const auto v=legionBoundary::shade(legionBoundary::fracture(y,true),x,y,nearest,3,4,0,true);
-                if(h.cut || h.glow || v.cut || v.glow) return 3;
-            }
-        // Restore full-size click coordinates after the swapped narrow capture.
-        {Bitmap full(1660,790,PixelFormat32bppPARGB);Graphics canvas(&full);board.draw(canvas,1660,790);}
         for(const auto& gate:board.themedGates_) if(!gate) return 3;
         for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
         for(const auto& road:board.anchorRoads_) if(!road) return 3;
@@ -647,7 +613,6 @@ private:
     std::unique_ptr<Gdiplus::Bitmap> bastion_,incoming_,crest_,sectorCard_,speciesPaintings_,entryGate_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,3> entryFx_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,4> themedGates_;
-    legionBoundary::Vents boundaryVents_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> anchorRoads_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> terrainFxArt_;
@@ -1095,7 +1060,6 @@ private:
             case WM_NCDESTROY:
                 self->hwnd_=nullptr;self->back_.reset();self->atlas_.reset();self->terrain_.reset();
                 self->mapSample_.reset();self->fieldPanel_.reset();self->artLoaded_=false;
-                self->boundaryVents_.reset();
                 self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};self->terrainFxArt_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
@@ -1219,7 +1183,6 @@ private:
         terrainKeys_=keys;terrainOwners_=owners;terrain_.reset();terrainOnScreen_.reset();
         if(!artLoaded_ && sprites_) {
             artLoaded_=true;
-            boundaryVents_.prepare();
             atlas_=sprites_->loadLegionTerrain();
             speciesPaintings_=sprites_->loadLegionSpeciesPaintings();
             terrainFxArt_[0]=sprites_->loadLegionHud("terrain_active");
@@ -1331,7 +1294,6 @@ private:
         struct JoinColumn {
             float worldX=0.f,upper=0.f,lower=0.f,fade=0.f;
             int upperTheme=0,lowerTheme=0;
-            legionBoundary::Seam seam{};
         };
         std::vector<JoinColumn> roads(rasterWidth);
         for(int x=0;x<rasterWidth;++x) {
@@ -1341,7 +1303,6 @@ private:
             const int upper=right?3:2,lower=right?0:1;
             const float outward=std::abs(dx)*LegionDefense::width*.5f;
             col.worldX=outward;
-            col.seam=legionBoundary::fracture(dx*LegionDefense::width*.5f,false);
             col.upper=LegionDefense::route(upper,0,outward).y;
             col.lower=LegionDefense::route(lower,0,outward).y;
             col.upperTheme=keys[upper];col.lowerTheme=keys[lower];
@@ -1350,8 +1311,6 @@ private:
         }
         for(int y=0;y<n;++y) {
             const float worldY=(y+.5f)*LegionDefense::height/n;
-            const float seamY=worldY-LegionDefense::center.y;
-            const auto uprift=legionBoundary::fracture(seamY,true);
             const auto* in=static_cast<const BYTE*>(src.Scan0)+y*src.Stride;
             const auto* matte=painted?static_cast<const BYTE*>(art.Scan0)+y*art.Stride:nullptr;
             auto* out=static_cast<BYTE*>(dst.Scan0)+y*dst.Stride;
@@ -1452,20 +1411,6 @@ private:
                         pavingOpacity=(paving[3]/255.f)*col.fade*vergeFade*vergeFade*.73f;
                     }
                 }
-                const float seamX=dx*LegionDefense::width*.5f;
-                // Split the biome boundaries, not the traversable lanes or the shared courtyard.
-                // The cliff, bounce light, and narrow openings are baked with the rest of the ground.
-                legionBoundary::Sample cut{};
-                if(std::abs(seamY-col.seam.at)<col.seam.halfWidth+39.f ||
-                   std::abs(seamX-uprift.at)<uprift.halfWidth+39.f) {
-                    const float roadDistance=std::min(std::abs(worldY-col.upper),std::abs(worldY-col.lower));
-                    const unsigned grain=static_cast<unsigned>(x+y*rasterWidth);
-                    const auto horizontal=legionBoundary::shade(col.seam,seamY,seamX,roadDistance,
-                        col.upperTheme,col.lowerTheme,grain,false);
-                    const auto vertical=legionBoundary::shade(uprift,seamX,seamY,roadDistance,
-                        keys[lower?1:2],keys[lower?0:3],grain,true);
-                    cut=horizontal.cut+horizontal.glow>=vertical.cut+vertical.glow?horizontal:vertical;
-                }
                 for(int ch=0;ch<3;++ch) {
                     const auto v=[&](int k) {return static_cast<float>(in[(baseX+k*n)*4+ch]);};
                     const float old=(v(a)*(1-t)+v(b)*t)*(1-neutral)+neutral*v(0);
@@ -1480,8 +1425,6 @@ private:
                     }
                     if(paving) artValue=artValue*(1.f-pavingOpacity)+paving[ch]*pavingOpacity;
                     artValue=artValue*(1.f-claim)+(own>=0?banners[own][ch]*claim:0.f);
-                    if(cut.cut>0.f || cut.glow>0.f || cut.lip>0.f)
-                        artValue=legionBoundary::apply(cut,ch,artValue);
                     // Darken only the scenery strip; beams and projectiles will draw above it.
                     artValue*=1.f-.26f*apron;
                     out[x*4+ch]=static_cast<BYTE>(std::clamp(artValue,0.f,255.f)*alpha);
@@ -1679,9 +1622,6 @@ private:
                 fixedFieldDrawn=true;
             } else g.DrawImage(terrain_.get(),view);
         } else fill(view,Color(255,48,54,50));
-        if(terrain_) boundaryVents_.paint(clock_,[&](Bitmap& tile,float x,float y,float w,float h) {
-            renderer_.drawLegionBillboard(g,tile,x,y,w,h);
-        });
         stampPaint(&PaintBreakdown::ground);
         if(!fixedFieldDrawn) drawFixedField(g,label,tones,light);
         const auto& cover=run_.owners();
