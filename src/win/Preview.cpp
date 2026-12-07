@@ -1294,7 +1294,7 @@ int captureSoulShackles(const fs::path& assets,const fs::path& output) {
         enemyFromKey(keys[i],kind);
         const float xpos[]={438.f,590.f,760.f};
         auto& target=world.spawnEnemy(kind,8,{xpos[i],248.f-enemyDef(kind).radius});
-        target.hp=target.maxHp=100000.f;target.stun=100.f;target.facing=-1.f;
+        target.hp=target.maxHp=i==0?1.f:100000.f;target.stun=100.f;target.facing=-1.f;
         target.curseStacks=3;target.curseRemaining=8.;
     }
     std::error_code ec;

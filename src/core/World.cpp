@@ -2769,11 +2769,10 @@ void orderShackleRoute(std::vector<SoulShackleNode>& nodes, Vec2 from,size_t fir
 }
 
 bool World::bindSoulShackles(const SkillDef& skill,int index) {
-    if (!(skill.duration>0.f && skill.range>0.f && skill.power>0.f)) return false;
+    if (!(skill.duration>0.f && skill.range>0.f)) return false;
     SoulShackle cast;
     cast.owner=swappedAlly_; cast.duration=skill.duration; cast.origin=dragon_.pos;
     cast.range=skill.range; cast.skill=index;
-    cast.raw=dragon_.attack()*skill.power; // Upper bound on the total echo, not damage per victim.
     for (const Enemy& e:enemies_) {
         if (!e.alive || e.hopping() || e.curseStacks<=0 || e.curseRemaining<=0.0 ||
             distance(e.pos,cast.origin)>skill.range) continue;
@@ -2789,30 +2788,39 @@ bool World::bindSoulShackles(const SkillDef& skill,int index) {
     return true;
 }
 
-void World::triggerSoulShackles(const Enemy& source,float raw) {
-    const int owner=defenseDamageOwner();
+bool World::soulShackled(int enemyId) const {
+    for(const auto& link:soulShackles_) {
+        if (!link.binding()) continue;
+        if (std::any_of(link.nodes.begin(),link.nodes.end(),[&](const SoulShackleNode& n) {
+            return n.live && n.id==enemyId;
+        })) return true;
+    }
+    return false;
+}
+
+void World::recordSoulShackleDamage(const Enemy& source,float lostHp) {
     for (auto& link:soulShackles_) {
-        if (link.fired || link.owner!=owner || link.age>=link.duration ||
-            link.opening+1e-5f<SoulShackle::windup+SoulShackle::reveal) continue;
+        if (!link.binding()) continue;
         const auto from=std::find_if(link.nodes.begin(),link.nodes.end(),
             [&](const SoulShackleNode& n){return n.id==source.id;});
         if (from==link.nodes.end()) continue;
+        from->damageTaken+=lostHp;
+        if (source.hp>0.f) continue; // The group stays bound on nonlethal hits.
         std::iter_swap(link.nodes.begin(),from);
         link.nodes[0].anchor=source.pos-Vec2{0.f,source.radius*.28f};
         auto& nodes=link.nodes;
         nodes.erase(std::remove_if(nodes.begin()+1,nodes.end(),[&](auto& n) {
             const Enemy* target=findEnemy(n.id);
-            if (!target || target->hopping()) return true;
+            if (!target) return true;
             n.anchor=target->pos-Vec2{0.f,target->radius*.28f};
             n.live=true;
             return false;
         }),nodes.end());
         if (nodes.size()<2) {link.age=link.duration;continue;}
         orderShackleRoute(nodes,nodes[0].anchor,1);
-        const float recipients=static_cast<float>(nodes.size()-1);
-        link.step=std::min(SoulShackle::hop,.85f/recipients);
-        link.raw=std::min(link.raw,raw*SoulShackle::echoFraction)/recipients;
-        link.fired=true;
+        link.step=std::min(SoulShackle::hop,.85f/static_cast<float>(nodes.size()-1));
+        link.raw=nodes[0].damageTaken; // Copy the actual HP lost to each survivor; do not divide.
+        link.fired=true; // Break the root immediately; only the visible wave is delayed.
         link.age=0.f;
         addSoulTear(source,true);
     }
@@ -2824,8 +2832,10 @@ void World::advanceSoulShackles(float dt) {
             !(link.owner<0 ? dragon_.alive : party_[static_cast<size_t>(link.owner)].actor.alive)) {
             link.age=link.duration=0.f;link.fired=false;continue;
         }
-        link.age+=dt;
+        const float previousOpening=link.opening;
         link.opening+=dt;
+        const float readyAt=SoulShackle::windup+SoulShackle::reveal;
+        link.age+=link.fired?dt:std::max(0.f,link.opening-std::max(readyAt,previousOpening));
         int live=0;
         for (auto& n:link.nodes) {
             const Enemy* enemy=findEnemy(n.id);
@@ -2842,7 +2852,7 @@ void World::advanceSoulShackles(float dt) {
             if (!target || target->hopping()) continue;
             if (link.owner>=0) swapAlly(link.owner);
             const DamageScope credit(defenseDamageOverride_,link.owner);
-            const bool hit=damageEnemy(*target,link.raw,true,false);
+            const bool hit=damageEnemy(*target,link.raw,true,false,{},false,true);
             if (hit) addSoulTear(*target,false);
             if (link.owner>=0) swapAlly(link.owner);
         }
@@ -3331,9 +3341,11 @@ bool World::updateEnemy(Enemy& e, float dt) {
                            (moltenWhileFree - overlap) * moltenReduction -
                            overlap * std::max(breathReduction, moltenReduction);
     e.breathSlowLeft -= slowed;
+    const bool rooted=soulShackled(e.id);
+    if (rooted) moveTime=0.f;
     if(onDefenseMap() && e.terrainShift>0.f && !e.defenseHunter) {
         const float step=std::min(dt,e.terrainShift);
-        e.pos=limitDefenseMap(e.pos+e.terrainVelocity*step,e.radius);
+        if (!rooted) e.pos=limitDefenseMap(e.pos+e.terrainVelocity*step,e.radius);
         e.terrainShift-=step;
         moveTime=std::max(0.f,moveTime-step);
     }
@@ -3352,6 +3364,7 @@ bool World::updateEnemy(Enemy& e, float dt) {
     if (e.castTimer > 0.f) {
         e.castTimer -= dt;
         // T8 lunge: 예고 끝 lungeDash 초 동안 보여 준 자리로 달려든다
+        if (rooted) e.lungeDash=0.f;
         if (e.lungeDash > 0.f && e.castTimer < e.lungeDash) {
             const float p = std::clamp(1.f - std::max(0.f, e.castTimer) / e.lungeDash, 0.f, 1.f);
             e.pos = e.lungeFrom + (e.lungeTo - e.lungeFrom) * p;
@@ -3496,9 +3509,9 @@ void World::updateEnemies(float dt) {
             float minD = a.radius + b.radius;
             if (len < minD && len > 0.01f) {
                 Vec2 push = d.normalized() * ((minD - len) * 0.5f);
-                if (enemyDef(a.kind).role != EnemyRole::Boss && a.riftboltLock <= 0.f && !twinShearCarries(a.id) &&
+                if (enemyDef(a.kind).role != EnemyRole::Boss && a.riftboltLock <= 0.f && !twinShearCarries(a.id) && !soulShackled(a.id) &&
                     !(a.breathSlowLeft > 0.f && a.breathMoveFactor == 0.f)) a.pos -= push;
-                if (enemyDef(b.kind).role != EnemyRole::Boss && b.riftboltLock <= 0.f && !twinShearCarries(b.id) &&
+                if (enemyDef(b.kind).role != EnemyRole::Boss && b.riftboltLock <= 0.f && !twinShearCarries(b.id) && !soulShackled(b.id) &&
                     !(b.breathSlowLeft > 0.f && b.breathMoveFactor == 0.f)) b.pos += push;
             }
         }
@@ -3522,19 +3535,19 @@ void World::interruptDefenseHurricaneTarget(Enemy& e) {
         return z.ownerId==e.id;
     }),zones_.end());
 }
-bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten,bool terrain) {
+bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurse, const MoltenCastRef& molten,bool terrain,bool shackleEcho) {
     if (!e.alive || e.hopping() || !(raw > 0.f) || !std::isfinite(raw)) return false;  // 분열해 날아가는 중에는 맞지 않는다
-    const int consumed = detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
+    const int consumed = !shackleEcho && detonatesCurse && e.curseRemaining > 0.0 ? e.curseStacks : 0;
     const bool exploded = consumed > 0;
     if (exploded) {
         e.curseStacks = 0;
         e.curseRemaining = 0.0;
     }
-    float dmg = mitigate(raw * (1.f + static_cast<float>(consumed) / kCurseMaxStacks), e.def);
-    if(e.defenseSiege && !e.defenseSiegeCracked) dmg*=.19f;
+    float dmg = shackleEcho ? raw : mitigate(raw * (1.f + static_cast<float>(consumed) / kCurseMaxStacks), e.def);
+    if(!shackleEcho && e.defenseSiege && !e.defenseSiegeCracked) dmg*=.19f;
     const EnemyDef& edef = enemyDef(e.kind);
     const bool guarded = edef.splitGuard > 0.f && aliveChildren(e.id) > 0;
-    if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
+    if (!shackleEcho && guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
     if (!(dmg > 0.f) || !std::isfinite(dmg)) return false;
     if (molten) addMoltenPool(molten, e);
     if(onDefenseMap() && !terrain) {
@@ -3545,7 +3558,9 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
             slot>=0 && slot<static_cast<int>(party_.size())?&party_[static_cast<size_t>(slot)].actor:nullptr;
         if(credited) credited->defenseDamageDone+=std::max(0.f,std::min(e.hp,dmg));
     }
+    const float lostHp=std::clamp(e.hp,0.f,dmg);
     e.hp -= dmg;
+    if (!shackleEcho && !soulShackles_.empty()) recordSoulShackleDamage(e,lostHp);
     // 분열: 체력이 정해진 만큼 깎일 때마다(죽는 타격이면 낳지 않는다)
     if (edef.splitEvery > 0.f && edef.splitCount > 0 && e.hp > 0.f) {
         EnemyKind child{};
@@ -3812,8 +3827,7 @@ void World::advanceBoneShot(Projectile& shot, BoneShotFlight& flight, float dt) 
             impact.key = skill.fxImpact;
             impact.casterSpecies=shot.casterSpecies;
             impact.inFront = true;
-            if (damageEnemy(enemy,shot.damage) && species.key=="revenant")
-                triggerSoulShackles(enemy,shot.damage);
+            damageEnemy(enemy, shot.damage);
         }
     }
     shot.pos += dir * step;
@@ -4306,9 +4320,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
             if (p.appliesCurse) applyCurse(*t);
             if (p.skill < 0 && t->curseStacks > 0 && speciesDef(p.casterSpecies.value_or(d.species)).key == "revenant")
                 t->curseRemaining = kCurseDuration;
-            if (damageEnemy(*t,p.damage) && p.skill<0 &&
-                speciesDef(p.casterSpecies.value_or(d.species)).key=="revenant")
-                triggerSoulShackles(*t,p.damage);
+            damageEnemy(*t, p.damage);
             // 2026-11-17: fx_impact 를 적은 스킬이면 그 시트를, 아니면 전처럼 도형을 띄운다.
             const SpeciesDef& psp = speciesDef(p.casterSpecies.value_or(d.species));
             const SkillDef* ps = (p.skill >= 0 && p.skill < static_cast<int>(psp.skills.size()))

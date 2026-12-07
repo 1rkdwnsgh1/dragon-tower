@@ -3461,46 +3461,68 @@ static void testRevenantShackles() {
     free.hp=free.maxHp=100000.f;free.stun=100.f;
     auto& distant=w.spawnEnemy(defaultMelee(),1,{1140.f,450.f});
     distant.hp=distant.maxHp=100000.f;distant.stun=100.f;distant.curseStacks=3;distant.curseRemaining=8.;
-    const auto tick=[&](float t){w.updateCombat(t,CombatMode::Direct,{});};
-    const auto basic=[](World& f) {
+    const auto tick=[](World& f,float t){f.updateCombat(t,CombatMode::Direct,{});};
+    const auto basic=[&](World& f) {
         f.dragon().basicCd=0.f;
-        f.updateCombat(.03f,CombatMode::Direct,{});
-        f.updateCombat(.14f,CombatMode::Direct,{});
+        tick(f,.03f);tick(f,.14f);
         f.dragon().basicCd=100.f;
     };
+    // Initial HP is already below max before binding. Only the 120 HP lost during binding is copied.
+    const int source=w.enemies()[0].id;
+    w.enemiesMutable()[0].maxHp=300.f;
+    w.enemiesMutable()[0].hp=120.f;
+    w.enemiesMutable()[0].def=0.f;
+    w.enemiesMutable()[1].def=500.f;
+    const auto find=[&](int id)->const Enemy* {
+        const auto& enemies=w.enemies();
+        const auto it=std::find_if(enemies.begin(),enemies.end(),[&](const auto& e){return e.alive && e.id==id;});
+        return it==enemies.end()?nullptr:&*it;
+    };
+    const int moving=w.enemies()[2].id;
+    const Vec2 pinned=w.enemies()[2].pos;
     press(w,0);
     CHECK(w.soulShackles().size()==1 && w.soulShackles()[0].nodes.size()==8);
     CHECK(w.dragon().souls==0 && w.dragon().skillCd[11]>0.f);
-    tick(.57f);
-    press(w,1); // Curse detonation retains the original behavior and can't trigger the echo.
-    CHECK(w.enemies()[0].hp<100000.f && w.enemies()[0].curseStacks==0);
-    CHECK(!w.soulShackles().empty() && !w.soulShackles()[0].fired);
+    tick(w,.57f);
+    CHECK(w.soulShackles()[0].binding());
+    w.enemiesMutable()[2].stun=0.f;
+    tick(w,.20f);
+    CHECK(distance(pinned,find(moving)->pos)<.01f);
+    w.dragon().stats.atk=36.f;
     basic(w);
-    CHECK(!w.soulShackles().empty() && w.soulShackles()[0].fired);
-    CHECK(w.enemies()[1].hp==100000.f);
-    if(w.soulShackles().empty() || !w.soulShackles()[0].fired) return;
-    const auto& fired=w.soulShackles()[0];
-    CHECK(fired.finish()<=1.051f && fired.raw>0.f);
-    CHECK(std::fabs(fired.raw*7.f-w.dragon().attack()*cfg::kBasicAttackPower*SoulShackle::echoFraction)<.1f);
-    tick(.4f);tick(.4f);tick(.4f);
-    for(int i=1;i<8;++i) CHECK(w.enemies()[i].hp<100000.f && w.enemies()[i].curseStacks==3);
-    CHECK(w.enemies()[8].hp==100000.f && w.enemies()[9].hp==100000.f);
-    CHECK(w.soulShackles().empty() && w.dragon().souls==0);
+    CHECK(find(source) && find(source)->hp<120.f && find(source)->hp>0.f);
+    CHECK(w.soulShackles()[0].binding() && w.enemies()[1].hp==100000.f);
+    w.dragon().stats.atk=10000.f;
+    press(w,1); // Ordinary curse detonation can kill and release the bind, not consume the others' curse.
+    CHECK(!find(source));
+    CHECK(w.soulShackles()[0].fired && !w.soulShackles()[0].binding());
+    CHECK(std::fabs(w.soulShackles()[0].raw-120.f)<.01f);
+    CHECK(w.soulShackles()[0].finish()<=1.051f);
+    tick(w,.20f);
+    CHECK(distance(pinned,find(moving)->pos)>.01f);
+    tick(w,.4f);tick(w,.4f);tick(w,.4f);
+    for(int i=0;i<7;++i)
+        CHECK(std::fabs(w.enemies()[i].hp-99880.f)<.02f && w.enemies()[i].curseStacks==3);
+    CHECK(w.enemies()[7].hp==100000.f && w.enemies()[8].hp==100000.f);
+    CHECK(w.soulShackles().empty());
+
+    auto timeout=fixture(3);
+    press(timeout,0);tick(timeout,.57f);
+    timeout.dragon().stats.atk=36.f;basic(timeout);
+    CHECK(timeout.soulShackles()[0].binding() && timeout.enemies()[0].hp<100000.f);
+    for(int i=0;i<10;++i) tick(timeout,.5f);
+    CHECK(timeout.soulShackles().empty() && timeout.enemies()[1].hp==100000.f &&
+        timeout.enemies()[2].hp==100000.f);
     auto tooFew=fixture(1);
     press(tooFew,0);
     CHECK(tooFew.soulShackles().empty() && tooFew.dragon().skillCd[11]==0.f);
     auto ended=fixture(3);
-    press(ended,0);ended.updateCombat(.57f,CombatMode::Direct,{});basic(ended);
+    press(ended,0);tick(ended,.57f);
+    ended.enemiesMutable()[0].hp=1.f;basic(ended);
+    CHECK(!ended.soulShackles().empty() && ended.soulShackles()[0].fired);
     ended.updateFx(.1f,true);
-    ended.updateCombat(.8f,CombatMode::Direct,{});
-    CHECK(ended.soulShackles().empty() && ended.enemies()[1].hp==100000.f);
-    auto lethal=fixture(3);
-    lethal.enemiesMutable()[0].hp=1.f;
-    const int next=lethal.enemies()[1].id;
-    press(lethal,0);lethal.updateCombat(.57f,CombatMode::Direct,{});basic(lethal);
-    lethal.updateCombat(.30f,CombatMode::Direct,{});
-    CHECK(lethal.enemies().size()==2 && lethal.enemies()[0].id==next &&
-          lethal.enemies()[0].hp<100000.f && lethal.enemies()[0].curseStacks==3);
+    tick(ended,.8f);
+    CHECK(ended.soulShackles().empty() && ended.enemies()[0].hp==100000.f);
 }
 
 static void testRevenantCurse(const std::filesystem::path& assets) {

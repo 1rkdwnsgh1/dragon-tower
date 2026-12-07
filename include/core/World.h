@@ -457,6 +457,7 @@ struct SoulShackleNode {
     int id = 0;
     Vec2 anchor{};
     bool live = false;
+    float damageTaken = 0.f;
 };
 struct SoulShackle {
     static constexpr float hop = .27f;
@@ -472,7 +473,7 @@ struct SoulShackle {
     int owner = -1, skill = -1;
     size_t next = 1;
     float age = 0.f, duration = 0.f, raw = 0.f, step = hop;
-    static constexpr float echoFraction = .60f;
+    bool binding() const { return !fired && age<duration && opening>=windup+reveal; }
     float finish() const { return static_cast<float>(nodes.size()-1)*step+.20f; }
     bool fired = false;
 };
@@ -1001,7 +1002,8 @@ private:
     // v1.4 패시브 PassiveOnKill. 적을 쓰러뜨렸을 때 damageEnemy가 부른다.
     void onEnemyKilled(Vec2 at);
     bool bindSoulShackles(const SkillDef& skill, int index);
-    void triggerSoulShackles(const Enemy& source, float raw);
+    bool soulShackled(int enemyId) const;
+    void recordSoulShackleDamage(const Enemy& source, float lostHp);
     void addSoulTear(const Enemy& e, bool primary);
     void advanceSoulShackles(float dt);
     void basicAttack(float dt);
@@ -1033,7 +1035,7 @@ private:
     void recordAbyssBasicHit();
     void announceAbyssMark(int before);
     bool damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
-                     const MoltenCastRef& molten = {},bool terrain=false);
+                     const MoltenCastRef& molten = {},bool terrain=false,bool shackleEcho=false);
     void damageDragon(float raw,bool hunter=false,bool ignoreArmor=false);
     float dragonDodgeChance() const;
 

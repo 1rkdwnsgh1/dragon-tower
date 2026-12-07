@@ -4169,7 +4169,7 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
         };
         for(const auto& s:w.soulShackles()) {
             const float fade=s.fired?std::clamp((s.finish()-s.age)/.20f,0.f,1.f):
-                std::min(std::clamp(s.age/.16f,0.f,1.f),std::clamp((s.duration-s.age)/.38f,0.f,1.f));
+                std::min(std::clamp((s.opening-SoulShackle::windup)/.16f,0.f,1.f),std::clamp((s.duration-s.age)/.38f,0.f,1.f));
             const float sc=std::clamp(charScale,.66f,2.f);
             const SoulShackleNode* previous=nullptr;
             for(size_t k=0;k<s.nodes.size();++k) {
