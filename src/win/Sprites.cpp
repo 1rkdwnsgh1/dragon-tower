@@ -513,7 +513,10 @@ const BreathSheets* Sprites::breathSheets(const std::string& speciesKey, const s
 bool Sprites::loadSheetFile(const std::filesystem::path& file, const AnimDef& anim, const std::string& key,
                             const std::string& label) {
     const bool shadowFx=key.rfind("shadow/fx_",0)==0;
-    auto bmp = loadPng(file, detachFiles_ || shadowFx);
+    // Enemy body cells are reused by many simultaneous actors. Keep them in the same
+    // premultiplied format as the frame cache so a cold pose never converts a PNG atlas.
+    const bool enemyArt=key.rfind("enemy:",0)==0;
+    auto bmp = loadPng(file, detachFiles_ || shadowFx || enemyArt);
     if (!bmp) {
         std::error_code ec;
         if (detachFiles_ && std::filesystem::exists(file, ec))
@@ -558,7 +561,7 @@ void Sprites::loadSheetsFor(const std::filesystem::path& dir, const AnimDef* ani
         Gdiplus::Rect rect(0, 0, width, sheet.frameH);
         Gdiplus::BitmapData pixels{};
         std::vector<float> heights(sheet.frames, 1.f);
-        if (sheet.bmp->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &pixels) != Gdiplus::Ok)
+        if (sheet.bmp->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppPARGB, &pixels) != Gdiplus::Ok)
             continue;
         for (int frame = 0; frame < sheet.frames; ++frame) {
             const auto hasInk = [&](int y) {

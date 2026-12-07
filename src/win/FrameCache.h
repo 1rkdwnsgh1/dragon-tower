@@ -55,6 +55,9 @@ public:
     // (게임 화면은 Bilinear, 미리보기 캡처는 HighQualityBilinear).
     Gdiplus::Bitmap* find(const Source& src, int devW, int devH, bool flip, float flash,
                           Gdiplus::InterpolationMode interp);
+    // Legion renders many first-use poses together. Scale their isolated cells
+    // in device pixels immediately without queuing GDI+ work or stalling on a fallback transform.
+    Gdiplus::Bitmap* laneFrame(const Source& src,int devW,int devH,bool flip,float flash);
     // 곧 쓸 그림을 미리 맡긴다(애니메이션의 다음 칸, 장착한 숨결).
     void prefetch(const Source& src, int devW, int devH, bool flip, float flash, Gdiplus::InterpolationMode interp);
     // 잘라 둔 칸(키운 그림이 아직 없을 때 대신 그린다). 자를 수 없으면 nullptr.

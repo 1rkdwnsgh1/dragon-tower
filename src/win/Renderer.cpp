@@ -16,6 +16,7 @@
 #include "core/SteelShatterburst.h"
 #include "core/MoltenDepositArt.h"
 #include "Renderer.h"
+#include <chrono>
 #include "DemonBloodsealArt.h"
 #include "DemonSpireArt.h"
 #include "DemonRedLawArt.h"
@@ -900,7 +901,7 @@ void Renderer::drawSheetFrame(Graphics& g, const Sheet& sh, int frame, float cx,
     // 앞서 나가 있어 칸이 바뀌는 순간에도 키운 그림을 쓴다.
     int devW = 0, devH = 0;
     const InterpolationMode interp = g.GetInterpolationMode();
-    if (cfg::kFrameCache && sh.frames > 1 && frameDeviceSize(g, w, height, devW, devH) &&
+    if (cfg::kFrameCache && !laneRaster_ && sh.frames > 1 && frameDeviceSize(g, w, height, devW, devH) &&
         frameCache_.find(cellOf(f), devW, devH, flip, flash, interp)) {
         for (int step = 1; step <= 2; ++step)
             frameCache_.prefetch(cellOf((f + step) % sh.frames), devW, devH, flip, flash, interp);
@@ -970,7 +971,12 @@ void Renderer::drawFrameCached(Graphics& g, const FrameCache::Source& src, float
         fade.SetColorMatrix(&cm, ColorMatrixFlagsDefault, ColorAdjustTypeBitmap);
     }
 
-    if (Bitmap* scaled = frameCache_.find(src, devW, devH, flip, flash, g.GetInterpolationMode())) {
+    const bool fastLane=laneRaster_ && axisAligned &&
+        g.GetInterpolationMode()==InterpolationModeBilinear && devW*devH<=480000;
+    if(fastLane && !g.IsVisible(RectF(cx-w*.5f,cy-h*.5f,w,h))) return;
+    Bitmap* scaled=fastLane?frameCache_.laneFrame(src,devW,devH,flip,flash):
+        frameCache_.find(src,devW,devH,flip,flash,g.GetInterpolationMode());
+    if (scaled) {
         if (axisAligned) {
             const float dcx = e[0] * cx + e[2] * cy + e[4];
             const float dcy = e[1] * cx + e[3] * cy + e[5];
@@ -1917,7 +1923,11 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         if (riftboltOutlines_.size()>=384 && riftboltOutlines_.find(key)==riftboltOutlines_.end())
             riftboltOutlines_.clear();
         auto entry=riftboltOutlines_.try_emplace(key);
-        if(entry.second) entry.first->second=riftboltArt::trace(cell);
+        if(entry.second) {
+            if(auto* tile=frameCache_.cell(cell))
+                entry.first->second=riftboltArt::trace({tile,0,0,cell.w,cell.h});
+            else entry.first->second=riftboltArt::trace(cell);
+        }
         riftboltArt::draw(g,entry.first->second,x,cy,width,h,flip,e.riftboltFlash,e.id);
     };
     const bool burning = e.alive && (e.wingBurnLeft > 0. || e.wingBurnPulse > 0.f);
@@ -1937,7 +1947,11 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         if (riftboltOutlines_.size()>=384 && riftboltOutlines_.find(key)==riftboltOutlines_.end())
             riftboltOutlines_.clear();
         auto entry=riftboltOutlines_.try_emplace(key);
-        if(entry.second) entry.first->second=riftboltArt::trace(cell);
+        if(entry.second) {
+            if(auto* tile=frameCache_.cell(cell))
+                entry.first->second=riftboltArt::trace({tile,0,0,cell.w,cell.h});
+            else entry.first->second=riftboltArt::trace(cell);
+        }
         if (wingBurnGeneration_!=sprites.generation()) {
             wingBurnCells_.clear(); wingBurnGeneration_=sprites.generation();
         }
@@ -1947,7 +1961,11 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
         auto current=wingBurnCells_.find(pack);
         constexpr int pad=35;
         if (current==wingBurnCells_.end()) {
-            if (wingBurnCells_.size()>=192) wingBurnCells_.erase(wingBurnCells_.begin());
+            if (wingBurnCells_.size()>=192) {
+                const auto oldest=std::min_element(wingBurnCells_.begin(),wingBurnCells_.end(),
+                    [](const auto& a,const auto& b) {return a.second.lastUse<b.second.lastUse;});
+                wingBurnCells_.erase(oldest);
+            }
             auto baked=std::make_unique<Bitmap>(cell.w+2*pad,cell.h+2*pad,PixelFormat32bppPARGB);
             {
                 Graphics canvas(baked.get());
@@ -1970,29 +1988,61 @@ void Renderer::drawEnemy(Graphics& g, const Enemy& e, const Sprites& sprites, fl
                         (mood==2?1.19f:mood==1?1.f:.67f)/24.f;
                     const float h=s*flames.frameH*(.80f+.095f*((phase+j*2)%3));
                     const float x=pad+rimPoint.x*cell.w, y=pad+rimPoint.y*cell.h+2.f;
-                    canvas.DrawImage(flames.bmp,RectF(x-12.f*s,y-h*(25.f/28.f),s*24.f,h),
-                                     static_cast<REAL>(f*flames.frameW),0.f,
+                    const int columns=flames.columns>0?flames.columns:flames.frames;
+                    const FrameCache::Source source{flames.bmp,(f%columns)*flames.frameW,(f/columns)*flames.frameH,
+                        flames.frameW,flames.frameH};
+                    auto* flame=frameCache_.cell(source);
+                    canvas.DrawImage(flame?flame:flames.bmp,RectF(x-12.f*s,y-h*(25.f/28.f),s*24.f,h),
+                                     flame?0.f:static_cast<REAL>(source.x),flame?0.f:static_cast<REAL>(source.y),
                                      static_cast<REAL>(flames.frameW),static_cast<REAL>(flames.frameH),UnitPixel);
                 }
-                const float k=mood==2?1.f:mood==1?.72f:.24f;
+            }
+            // Apply the original heat color matrix directly to this isolated premultiplied pose.
+            // A cold cache no longer decodes/clones the sprite sheet or applies a GDI+ color pass.
+            const float k=mood==2?1.f:mood==1?.72f:.24f;
+            const auto mix=[&](Bitmap& pose) {
+                const Rect src(0,0,cell.w,cell.h),dst(pad,pad,cell.w,cell.h);
+                BitmapData from{},to{};
+                if(pose.LockBits(&src,ImageLockModeRead,PixelFormat32bppPARGB,&from)!=Ok) return false;
+                if(baked->LockBits(&dst,ImageLockModeRead|ImageLockModeWrite,PixelFormat32bppPARGB,&to)!=Ok) {
+                    pose.UnlockBits(&from);return false;
+                }
+                for(int iy=0;iy<cell.h;++iy) {
+                    const auto* in=static_cast<const BYTE*>(from.Scan0)+static_cast<ptrdiff_t>(iy)*from.Stride;
+                    auto* out=static_cast<BYTE*>(to.Scan0)+static_cast<ptrdiff_t>(iy)*to.Stride;
+                    for(int ix=0;ix<cell.w;++ix,in+=4,out+=4) {
+                        const int a=in[3];
+                        if(!a) continue;
+                        const float b=in[0],g=in[1],r=in[2];
+                        const int rest=255-a;
+                        const auto over=[&](float component,int dest) {
+                            return static_cast<BYTE>(std::clamp(static_cast<int>(component+.5f),0,a)+
+                                (dest*rest+127)/255);
+                        };
+                        out[0]=over(b*(1.f-.56f*k),out[0]);
+                        out[1]=over(g*(1.f-.25f*k)+r*.025f*k+a*.005f*k,out[1]);
+                        out[2]=over(r*(1.f+.18f*k)+g*.12f*k+a*.055f*k,out[2]);
+                        out[3]=static_cast<BYTE>(a+(out[3]*rest+127)/255);
+                    }
+                }
+                baked->UnlockBits(&to);pose.UnlockBits(&from);
+                return true;
+            };
+            auto* pose=frameCache_.cell(cell);
+            if(!pose || !mix(*pose)) {
+                Graphics canvas(baked.get());
                 ColorMatrix heat={{{1.f+.18f*k,.025f*k,0,0,0},{.12f*k,1.f-.25f*k,0,0,0},
                     {0,0,1.f-.56f*k,0,0},{0,0,0,1,0},{.055f*k,.005f*k,0,0,1}}};
-                // GDI+ transforms a full source bitmap for ColorMatrix even for a source rect.
-                // Isolate this pose before tinting; a first-time cast never tints a full atlas.
-                std::unique_ptr<Bitmap> pose(cell.bmp->Clone(Rect(cell.x,cell.y,cell.w,cell.h),PixelFormat32bppARGB));
-                if (pose && pose->GetLastStatus()==Ok) {
-                    ImageAttributes ia; ia.SetColorMatrix(&heat); ia.SetWrapMode(WrapModeTileFlipXY);
-                    canvas.DrawImage(pose.get(),RectF(pad,pad,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h)),
-                        0.f,0.f,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h),UnitPixel,&ia);
-                } else {
-                    canvas.DrawImage(cell.bmp,RectF(pad,pad,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h)),
-                        static_cast<REAL>(cell.x),static_cast<REAL>(cell.y),static_cast<REAL>(cell.w),static_cast<REAL>(cell.h),UnitPixel);
-                }
+                ImageAttributes ia;ia.SetColorMatrix(&heat);
+                canvas.DrawImage(pose?pose:cell.bmp,RectF(pad,pad,static_cast<REAL>(cell.w),static_cast<REAL>(cell.h)),
+                    pose?0.f:static_cast<REAL>(cell.x),pose?0.f:static_cast<REAL>(cell.y),
+                    static_cast<REAL>(cell.w),static_cast<REAL>(cell.h),UnitPixel,&ia);
             }
-            current=wingBurnCells_.emplace(pack,std::move(baked)).first;
+            current=wingBurnCells_.emplace(pack,WingBurnTile{std::move(baked),0}).first;
         }
+        current->second.lastUse=++wingBurnDrawSerial_;
         // One premultiplied draw for each burning actor; horizontal mirroring keeps flames upright.
-        drawFrameDirect(g,{current->second.get(),0,0,cell.w+2*pad,cell.h+2*pad},x,cy,
+        drawFrameDirect(g,{current->second.bitmap.get(),0,0,cell.w+2*pad,cell.h+2*pad},x,cy,
                         w*(cell.w+2*pad)/cell.w,h*(cell.h+2*pad)/cell.h,flip,0.f,1.f);
     };
     if (drawnBySheet && splitArt) {
@@ -2930,6 +2980,14 @@ void Renderer::drawProjectiles(Graphics& g, const World& w, const Sprites& sprit
     }
 }
 
+void Renderer::drawLegionBillboard(Graphics& g,Bitmap& tile,float left,float top,float w,float h) {
+    const bool wasLane=laneRaster_;
+    laneRaster_=true;
+    drawFrameCached(g,{&tile,0,0,static_cast<int>(tile.GetWidth()),static_cast<int>(tile.GetHeight())},
+                    left+w*.5f,top+h*.5f,w,h,false,0.f,1.f);
+    laneRaster_=wasLane;
+}
+
 void Renderer::drawEnemyPreview(Graphics& g, const Enemy& enemy, const Sprites& sprites,
                                 AnimState state, float time, float charScale) {
     frameCache_.beginFrame(sprites.generation());
@@ -2949,7 +3007,17 @@ void Renderer::drawCleaveImpacts(Graphics& g, const World& w, const Sprites& spr
 void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& sprites,
                                     float time, bool body, bool effects, float charScale, bool cleaveTarget,
                                     bool statusReview, bool abyssPreview,
-                                    twinShearArt::SurfaceView refraction, bool liveLane) {
+                                    twinShearArt::SurfaceView refraction, bool liveLane, PreviewTiming* timing) {
+    using Clock=std::chrono::steady_clock;
+    struct LaneScope {
+        bool& flag;
+        bool old;
+        ~LaneScope() { flag=old; }
+    } laneScope{laneRaster_,laneRaster_};
+    laneRaster_=liveLane;
+    const auto ms=[](Clock::time_point begin) {
+        return std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
+    };
     frameCache_.beginFrame(sprites.generation());
     const DragonActor& d = w.dragon();
     const SpeciesDef& species = speciesDef(d.species);
@@ -2987,15 +3055,15 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
     if(liveLane && !effects) drawShadowLite(g,w,sprites,charScale,false);
     std::vector<Enemy> statusTargets;
     std::vector<EnemyHealthLabel> previewHealth;
-    if (statusReview) {
-        statusTargets.reserve(w.enemies().size());
-        enemyStatusBadges_.clear();
-    }
+    if (statusReview) statusTargets.reserve(w.enemies().size());
+    if (statusReview || liveLane) enemyStatusBadges_.clear();
     if (cleaveTarget) {
         if (effects) drawCleaveImpacts(g, w, sprites, false);
         if (body) {
             // Suppress the HUD in the capture while reusing the game's enemy renderer.
+            const auto enemyStart=timing?Clock::now():Clock::time_point{};
             std::vector<EnemyHealthLabel> health;
+            health.reserve(w.enemies().size());
             for (const Enemy& e : w.enemies()) {
                 if (liveLane) {
                     if (e.alive) drawEnemy(g,e,sprites,time,charScale,nullptr,&health,w.moltenStatusRemaining(e));
@@ -3012,6 +3080,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
                     drawEnemy(g, target, sprites, time, charScale, &state, &health);
                 }
             }
+            if(timing) timing->enemies=ms(enemyStart);
         }
         if (effects) drawCleaveImpacts(g, w, sprites, true);
     }
@@ -3024,6 +3093,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         for (const auto& shear : w.twinShears()) twinShearArt::draw(g, shear, sprites, true);
     }
     if (effects) spireArt::each(w, [&](const auto& spire) { spireArt::foreground(g, spire, sprites); });
+    const auto bodyStart=timing?Clock::now():Clock::time_point{};
     const bool steelMotionFx = species.key == "steel_dragon" &&
         (d.anim == AnimState::Idle || d.anim == AnimState::Move ||
          d.anim == AnimState::Fly || d.anim == AnimState::Attack);
@@ -3039,6 +3109,7 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
         const float y=ally.pos.y+cfg::kDragonRadius-(240.f/256.f-.5f)*h;
         drawDragon(g,ally,sprites,time,ally.pos.x,y,h,false,true,effects);
     }
+    if(timing) timing->dragons=ms(bodyStart);
     if (effects) {
         redLawArt::draw(g,d,sprites,true,refraction.pixels,refraction.width,refraction.height);
         if (liveLane) for (const auto& member:w.party())
@@ -3080,8 +3151,8 @@ void Renderer::drawAnimationPreview(Graphics& g, const World& w, const Sprites& 
     if (statusReview) {
         for (const EnemyHealthLabel& label : previewHealth) drawEnemyHealth(g, label);
         for (const EnemyStatusBadge& badge : enemyStatusBadges_) drawEnemyStatus(g, badge, time);
-        enemyStatusBadges_.clear();
     }
+    if (statusReview || liveLane) enemyStatusBadges_.clear();
 }
 
 // Fx::key 와 같은 fx= 를 적은 스킬을 찾는다. 시트의 재생 설정(fxAnim)이 거기에 있다.

@@ -317,6 +317,23 @@ int App::run() {
     using clock = std::chrono::steady_clock;
     auto last = clock::now();
     const double frame = 1.0 / 30.0;
+    const auto legionStep=std::chrono::duration_cast<clock::duration>(std::chrono::nanoseconds(16666667));
+    auto legionDeadline=clock::time_point{};
+    // High resolution only when waiting on the Legion deadline. Input can interrupt the wait,
+    // but cannot advance the simulation clock or push the next render out another interval.
+    constexpr DWORD highResolutionTimer=0x00000002;
+    HANDLE legionTimer=CreateWaitableTimerExW(nullptr,nullptr,highResolutionTimer,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    const auto waitForLegion=[&](clock::duration remaining) {
+        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(remaining).count();
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::max(1LL,(ns+99)/100);
+        if(legionTimer && SetWaitableTimer(legionTimer,&due,0,nullptr,nullptr,FALSE))
+            MsgWaitForMultipleObjectsEx(1,&legionTimer,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        else {
+            const DWORD ms=static_cast<DWORD>(std::max(1LL,(ns+999999)/1000000));
+            MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        }
+    };
     MSG msg;
     while (running_) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -330,6 +347,21 @@ int App::run() {
         if (!running_) break;
 
         auto now = clock::now();
+        if(legionDefense_.animating()) {
+            if(legionDeadline==clock::time_point{}) legionDeadline=now;
+            if(now<legionDeadline) {
+                waitForLegion(legionDeadline-now);
+                continue;
+            }
+            last=now;  // Don't jump the desktop simulation when the Legion window closes.
+            // Consume whole 60 Hz intervals from a stable clock grid. A slightly early/late
+            // wait cannot alternate between 0/2 physics ticks when the artwork is moving.
+            const auto elapsedSteps=(now-legionDeadline)/legionStep+1;
+            legionDeadline+=legionStep*elapsedSteps;
+            tick(static_cast<float>(std::min<decltype(elapsedSteps)>(elapsedSteps,6))/60.f);
+            continue;
+        }
+        legionDeadline=clock::time_point{};
         float dt = std::chrono::duration<float>(now - last).count();
         last = now;
         dt = std::min(dt, 0.1f);
@@ -341,6 +373,7 @@ int App::run() {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(wait * 1000.0), QS_ALLINPUT);
         }
     }
+    if(legionTimer) CloseHandle(legionTimer);
     saveNow();
     return 0;
 }

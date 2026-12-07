@@ -111,10 +111,13 @@ public:
                      std::vector<UiButton>& outButtons, FrameRegions* outRegions = nullptr);
 
     // 제작 도구용. 게임과 같은 본체, 투사체, 효과를 HUD 없이 그린다.
+    struct PreviewTiming {double enemies=0.0,dragons=0.0;};
     void drawAnimationPreview(Gdiplus::Graphics& g, const World& world, const Sprites& sprites,
                               float time, bool body, bool effects, float charScale = 1.f, bool cleaveTarget = false,
                               bool statusReview = false, bool abyssPreview = false,
-                              twinShearArt::SurfaceView refraction = {}, bool liveLane = false);
+                              twinShearArt::SurfaceView refraction = {}, bool liveLane = false,
+                              PreviewTiming* timing = nullptr);
+    void drawLegionBillboard(Gdiplus::Graphics& g,Gdiplus::Bitmap& tile,float left,float top,float w,float h);
     void drawEnemyPreview(Gdiplus::Graphics& g, const Enemy& enemy, const Sprites& sprites,
                           AnimState state, float time, float charScale);
 
@@ -185,12 +188,18 @@ private:
     // 지금 변환에서 w x h 가 장치 픽셀로 몇 x 몇인가(한 장 상한을 넘으면 줄인 크기). 상한에 걸리면 false.
     static bool frameDeviceSize(Gdiplus::Graphics& g, float w, float h, int& devW, int& devH);
     FrameCache frameCache_;
+    bool laneRaster_=false;
     unsigned riftboltOutlineGeneration_ = 0;
     using OutlineKey = std::tuple<std::uintptr_t, int, int, int, int>;
     std::map<OutlineKey, std::vector<Vec2>> riftboltOutlines_;
     unsigned wingBurnGeneration_ = 0;
     using WingBurnKey = std::tuple<OutlineKey, int, int>;
-    std::map<WingBurnKey, std::unique_ptr<Gdiplus::Bitmap>> wingBurnCells_;
+    struct WingBurnTile {
+        std::unique_ptr<Gdiplus::Bitmap> bitmap;
+        uint64_t lastUse=0;
+    };
+    std::map<WingBurnKey, WingBurnTile> wingBurnCells_;
+    uint64_t wingBurnDrawSerial_=0;
     // 숨결 미리 만들기: 크기를 끄는 동안 매번 맡기지 않게 같은 배율이 몇 프레임 이어진 뒤에 맡긴다.
     float breathWarmScale_ = 0.f;
     int breathWarmFrames_ = 0;

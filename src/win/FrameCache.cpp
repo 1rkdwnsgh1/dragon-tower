@@ -133,6 +133,66 @@ Bitmap* FrameCache::find(const Source& src, int devW, int devH, bool flip, float
     return nullptr;
 }
 
+Bitmap* FrameCache::laneFrame(const Source& src,int devW,int devH,bool flip,float flash) {
+    // Scope the cheaper axis-aligned renderer to Legion; normal desktop/capture paths keep
+    // the legacy interpolation policy, asynchronous budget, and rotated fallback.
+    const auto key=frameKey(src,devW,devH,flip,flash,InterpolationModeBilinear);
+    if(auto found=frames_.find(key);found!=frames_.end()) {
+        found->second.lastUsed=frame_;
+        return found->second.bmp.get();
+    }
+    auto* source=cell(src);
+    if(!source) return nullptr;
+    auto result=std::make_unique<Bitmap>(devW,devH,PixelFormat32bppPARGB);
+    if(result->GetLastStatus()!=Ok) return nullptr;
+    const Rect sourceRect(0,0,src.w,src.h),destRect(0,0,devW,devH);
+    BitmapData input{},output{};
+    if(source->LockBits(&sourceRect,ImageLockModeRead,PixelFormat32bppPARGB,&input)!=Ok) return nullptr;
+    if(result->LockBits(&destRect,ImageLockModeWrite,PixelFormat32bppPARGB,&output)!=Ok) {
+        source->UnlockBits(&input);
+        return nullptr;
+    }
+    struct Axis { int a,b,k; };
+    const auto table=[](int size,int sourceSize,bool reversed) {
+        std::vector<Axis> v(size);
+        const float ratio=static_cast<float>(sourceSize)/size;
+        for(int i=0;i<size;++i) {
+            const float u=std::clamp((i+.5f)*ratio-.5f,0.f,static_cast<float>(sourceSize-1));
+            const int a=static_cast<int>(u),b=std::min(a+1,sourceSize-1);
+            v[i]={reversed?sourceSize-1-a:a,reversed?sourceSize-1-b:b,
+                  static_cast<int>((u-a)*256.f+.5f)};
+        }
+        return v;
+    };
+    const auto tx=table(devW,src.w,flip),ty=table(devH,src.h,false);
+    const bool flashed=key.flashQ!=0;
+    const auto filter=[](int a,int b,int k){return (a*(256-k)+b*k+128)>>8;};
+    for(int y=0;y<devH;++y) {
+        const auto& vy=ty[y];
+        const auto* in=static_cast<const BYTE*>(input.Scan0);
+        const auto* first=in+static_cast<ptrdiff_t>(vy.a)*input.Stride;
+        const auto* second=in+static_cast<ptrdiff_t>(vy.b)*input.Stride;
+        auto* out=static_cast<BYTE*>(output.Scan0)+static_cast<ptrdiff_t>(y)*output.Stride;
+        for(int x=0;x<devW;++x,out+=4) {
+            const auto& vx=tx[x];
+            const auto* a=first+vx.a*4;const auto* b=first+vx.b*4;
+            const auto* c=second+vx.a*4;const auto* d=second+vx.b*4;
+            for(int ch=0;ch<4;++ch)
+                out[ch]=static_cast<BYTE>(filter(filter(a[ch],b[ch],vx.k),filter(c[ch],d[ch],vx.k),vy.k));
+            if(flashed) {
+                const int lift=(key.flashQ*out[3]+16)/32;
+                for(int ch=0;ch<3;++ch) out[ch]=static_cast<BYTE>(std::min<int>(out[3],out[ch]+lift));
+            }
+        }
+    }
+    result->UnlockBits(&output);source->UnlockBits(&input);
+    auto* raw=result.get();
+    const size_t bytes=static_cast<size_t>(devW)*devH*4;
+    frames_.emplace(key,Entry{std::move(result),frame_,bytes});
+    bytes_+=bytes;
+    return raw;
+}
+
 void FrameCache::prefetch(const Source& src, int devW, int devH, bool flip, float flash, InterpolationMode interp) {
     if (!src.bmp || devW <= 0 || devH <= 0) return;
     const FrameKey key = frameKey(src, devW, devH, flip, flash, interp);
