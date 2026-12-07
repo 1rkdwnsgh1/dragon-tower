@@ -5881,13 +5881,14 @@ static void testDemonTwinShear(Species demon) {
     setup(full);
     const int mid = enemy(full, {680.f, 430.f});
     int outer = -1;
+    const float attackAtCast=full.dragon().attack();
     full.updateCombat(0.f, CombatMode::Direct, activate);
     outer=enemy(full,{895.f,482.f});
     full.updateCombat(1.50f, CombatMode::Direct, {});
     CHECK(full.twinShears().empty());
     CHECK(distance(get(full,outer).pos+Vec2{0.f,get(full,outer).radius},{680.f,430.f})<.01f);
-    CHECK(std::fabs(get(full,outer).hp-(1000.f-full.dragon().attack()*skill.power))<.01f);
-    CHECK(std::fabs(get(full, mid).hp - (1000.f - full.dragon().attack() * skill.power)) < .01f);
+    CHECK(std::fabs(get(full,outer).hp-(1000.f-attackAtCast*skill.power))<.01f);
+    CHECK(std::fabs(get(full, mid).hp - (1000.f - attackAtCast * skill.power)) < .01f);
     World locked;
     setup(locked, 13);
     enemy(locked, {660.f, 430.f});
@@ -6122,6 +6123,11 @@ static void testDemonAbyss(Species demon) {
     World weave;
     setup(weave);
     CHECK(weave.abyssLedgerUnlocked());
+    for(int marks=0;marks<=abyss::cap;++marks) {
+        weave.dragon().abyssLedger.marks=marks;
+        CHECK(std::abs(weave.dragon().attack()-weave.dragon().stats.atk*(1.f+.05f*marks))<.001f);
+    }
+    weave.dragon().abyssLedger={};
     CHECK(weave.ultimateSkill() == 9);
     CHECK(std::find(weave.slots().begin(), weave.slots().end(), 9) == weave.slots().end());
     add(weave, 600.f); add(weave, 635.f); add(weave, 689.f);
@@ -6176,12 +6182,17 @@ static void testDemonAbyss(Species demon) {
     setup(judged);
     add(judged, 545.f);
     add(judged, 375.f);
-    add(judged, 1030.f);
+    add(judged, 820.f); // inside the previous radius, outside the new radius
     judged.dragon().abyssLedger.marks = abyss::cap;
     tick(judged,0.f,ult);
     CHECK(judged.dragon().skillCast && judged.dragon().skillCast->redLaw);
     const float power = judged.dragon().skillCast->redLaw->damage;
-    CHECK(judged.dragon().skillCast->redLaw->radius == 472.f);
+    CHECK(std::abs(judged.dragon().skillCast->redLaw->radius - 472.f*.70f)<.001f);
+    CHECK(std::abs(power - judged.dragon().stats.atk*1.30f*speciesDef(demon).skills[9].power)<.001f);
+    CHECK(abyss::inside(330.f,0.f,judged.dragon().skillCast->redLaw->radius));
+    CHECK(!abyss::inside(332.f,0.f,judged.dragon().skillCast->redLaw->radius));
+    CHECK(std::abs((demonSkyRift::heightPerRadius-demonSkyRift::beamTopOverlapPerRadius) /
+        (3.55f-8.f/76.f)-.70f)<.001f);
     for (std::size_t i = 1; i < abyss::pulseTimes.size(); ++i)
         CHECK(std::abs(abyss::pulseTimes[i] - abyss::pulseTimes[i-1] - .15f) < .0001f);
     CHECK(abyss::pulseTimes.size() == 10);
@@ -6190,6 +6201,7 @@ static void testDemonAbyss(Species demon) {
     CHECK(judged.dragon().abyssLedger.full() && judged.enemies()[0].hp == 10000.f);
     tick(judged,.02f);
     CHECK(judged.dragon().abyssLedger.marks == 0 && judged.dragon().skillCast->redLaw->pulses == 1);
+    CHECK(judged.dragon().attack()==judged.dragon().stats.atk);
     CHECK(std::abs(judged.enemies()[0].hp - (10000.f - power * abyss::pulseDamage)) < .02f);
     CHECK(judged.enemies()[1].hp < 10000.f && judged.enemies()[2].hp == 10000.f);
     PlayerInput move; move.moveX = 1.f;
@@ -6881,6 +6893,8 @@ static void testLegionDefense(Species steel) {
         CHECK(bounds.x==0.f && bounds.w==LegionDefense::width && bounds.h==LegionDefense::height);
         const float y=LegionDefense::center.y+180.f;
         auto& d=w.dragon();
+        // Isolate viewport spill from the new, separate Legion body reach.
+        w.setDefenseArena(LegionDefense::center,LegionDefense::radius,LegionDefense::gate,edge.owners());
         d.pos={side<0.f?56.f:bounds.right()-56.f,y};
         d.facing={side,0.f};d.basicCd=999.f;
         const auto& skills=speciesDef(d.species).skills;
@@ -6902,11 +6916,12 @@ static void testLegionDefense(Species steel) {
         CHECK(hopping.pos.x>=hopping.radius && hopping.pos.x<=bounds.right()-hopping.radius);
         hopping.hopFrom=hopping.pos;hopping.hopTo=outside;
         hopping.hopTime=hopping.hopLeft=.10f;
+        w.setDefenseArena(LegionDefense::center,LegionDefense::radius,LegionDefense::gate,edge.owners(),LegionDefense::dragonFront);
         d.dashTime=1.f;d.dashVel={side*9000.f,0.f};
         auto& ally=w.party()[0].actor;
         ally.pos=outside;ally.dashTime=1.f;ally.dashVel={side*9000.f,0.f};
         w.updateCombat(.08f,CombatMode::Direct,{});
-        for(const auto* actor:{&d,&ally}) CHECK(actor->pos.x>=cfg::kDragonRadius && actor->pos.x<=bounds.right()-cfg::kDragonRadius);
+        for(const auto* actor:{&d,&ally}) CHECK(std::abs(actor->pos.x-LegionDefense::center.x)<=LegionDefense::dragonFront+.001f);
         for(const auto& enemy:w.enemies()) CHECK(enemy.pos.x>=enemy.radius && enemy.pos.x<=bounds.right()-enemy.radius);
         w.updateCombat(1.f,CombatMode::Direct,{});
         CHECK(std::none_of(w.projectiles().begin(),w.projectiles().end(),[](const Projectile& p){return p.shatterburst.has_value();}));

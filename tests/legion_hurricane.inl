@@ -51,7 +51,10 @@ static void testLegionHurricane() {
     run.tick(.05f);
     CHECK(run.hurricaneReady() && run.hurricaneGauge()==100.f);
     std::array<Vec2,4> start{};
-    for(int i=0;i<4;++i) start[i]=run.actor(i)->pos;
+    for(int i=0;i<4;++i) {
+        start[i]=run.actor(i)->pos;
+        CHECK(std::abs(start[i].x-LegionDefense::center.x)<=LegionDefense::dragonFront+.001f);
+    }
     CHECK(run.castHurricane() && run.hurricanePhase()==H::Gather);
     CHECK(!run.castHurricane() && run.hurricaneGauge()==0.f);
     for(int i=0;i<13;++i) run.tick(.05f);
@@ -80,7 +83,8 @@ static void testLegionHurricane() {
         CHECK(get(normals[i])->hp<1600.f && run.damageDone(i)>0.f);
         const float sign=(i==0 || i==3)?1.f:-1.f;
         CHECK(outward[i]>10.f);
-        CHECK((run.hurricaneWinds()[i].at.x-LegionDefense::center.x)*sign>250.f);
+        CHECK((run.hurricaneWinds()[i].at.x-LegionDefense::center.x)*sign>LegionDefense::dragonFront);
+        CHECK(std::abs(run.actor(i)->pos.x-LegionDefense::center.x)<=LegionDefense::dragonFront+.001f);
     }
     CHECK(get(hunter) && !get(hunter)->defenseHurricaneCarried && get(hunter)->hp<1600.f &&
         std::abs(get(hunter)->pos.x-before[0].x-18.f)<.1f);

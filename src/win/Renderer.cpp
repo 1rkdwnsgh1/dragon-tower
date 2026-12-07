@@ -1280,12 +1280,13 @@ void Renderer::drawDragon(Graphics& g, const DragonActor& d, const Sprites& spri
     if(!preview && d.alive && d.defenseHurricane) {
         if(!showBody) return;
         const auto& sp=speciesDef(d.species);
-        AnimState resolved=AnimState::Move;
-        auto sheet=sprites.sheet(sp.key,resolved,&resolved);
+        const auto motion=d.moving?AnimState::Move:AnimState::Idle;
+        auto resolved=motion;
+        auto sheet=sprites.sheet(sp.key,motion,&resolved);
         if(d.awakened) {
-            auto alternate=sprites.sheet(sp.key+":awakened",AnimState::Move,&resolved);
+            auto alternate=sprites.sheet(sp.key+":awakened",motion,&resolved);
             if(alternate.bmp) sheet=alternate;
-            else sheet=sprites.sheet(sp.key,AnimState::Move,&resolved);
+            else sheet=sprites.sheet(sp.key,motion,&resolved);
         }
         if(!sheet.bmp || sheet.frames<=0) return;
         const auto& pose=sp.anims[static_cast<int>(resolved)];
@@ -4303,6 +4304,92 @@ void Renderer::drawSkillBox(Graphics& g, const Sprites& sprites, const SpeciesDe
         text(g, cornerLabel, b.X + 3.f, b.Y + b.Height - 15.f, 11.f, 0xFFFFE9A8, 0, true, true);
 }
 
+void Renderer::drawSkillTooltip(Graphics& g, const SpeciesDef& species, const DragonActor& actor,
+                                int skillIndex, int level, const RectF& icon) {
+    if (skillIndex < 0 || skillIndex >= static_cast<int>(species.skills.size())) return;
+    const auto& skill = species.skills[static_cast<size_t>(skillIndex)];
+    const bool locked = level < skill.unlockLevel;
+    const bool passive = skillIsPassive(skill.kind);
+    constexpr float margin = 8.f, inset = 12.f, gap = 8.f;
+    const float width = std::min(352.f, width_ - margin * 2.f);
+    if (width < 120.f || height_ < 76.f) return;
+    const float contentW = width - 2.f * inset;
+
+    const auto seconds = [](float value) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.1f", std::max(0.f, value));
+        std::string result(buf);
+        if (result.size() >= 2 && result.compare(result.size()-2, 2, ".0") == 0)
+            result.resize(result.size()-2);
+        return result + "초";
+    };
+    std::string detail = passive ? "패시브" : skill.ultimate ? "궁극기" : "액티브";
+    if (locked) detail += "  ·  Lv." + std::to_string(skill.unlockLevel) + "에 해금";
+    else if (passive) detail += "  ·  항상 적용";
+    if (!passive && skill.cooldown > 0.f) {
+        detail += "  ·  재사용 " + seconds(skill.cooldown);
+        const float remaining = skillIndex < static_cast<int>(actor.skillCd.size())
+            ? actor.skillCd[static_cast<size_t>(skillIndex)] : 0.f;
+        if (!locked && remaining > 0.f) detail += "\n남은 재사용 시간 " + seconds(remaining);
+    }
+    if (!locked && skill.ultimateUsesSouls)
+        detail += "\n영혼 " + std::to_string(kUltimateSoulCost) + "개 필요";
+    if (!locked && skill.demonRedLaw)
+        detail += "\n심연각인 " + std::to_string(abyss::cap) + "개 필요";
+    std::string desc = skill.desc.empty() ? "등록된 효과 설명이 없어." : skill.desc;
+    if (passive && skill.kind == SkillKind::PassiveStat && !skill.demonAbyssLedger) {
+        const bool additive = skill.stat == StatKind::Dodge || skill.stat == StatKind::Regen;
+        const std::string amount = !additive ? fmtPct(skill.power) :
+            skill.stat == StatKind::Dodge ? fmtPct(skill.power) + "p" : fmtInt(skill.power);
+        desc += "\n" + std::string(statKindLabel(skill.stat)) + " +" + amount;
+    }
+    const auto measure = [&](const std::string& line, float size, bool bold) {
+        const auto w = widen(line);
+        RectF measured;
+        StringFormat format;
+        g.MeasureString(w.c_str(), static_cast<INT>(w.size()), font(size, bold),
+                        RectF(0.f, 0.f, contentW, 1000.f), &format, &measured);
+        return std::max(size + 4.f, std::ceil(measured.Height) + 3.f);
+    };
+    const float nameH = measure(skill.name, 16.f, true);
+    const float detailH = measure(detail, 12.f, false);
+    const float descH = measure(desc, 13.f, false);
+    const float height = std::min(height_ - 2.f * margin, 2.f * inset + nameH + detailH + descH + 10.f);
+    const float iconCenter = icon.X + icon.Width * .5f;
+    const float x = std::clamp(iconCenter - width * .5f, margin, width_ - margin - width);
+    const bool above = icon.GetBottom() + gap + height > height_ - margin;
+    const float y = std::clamp(above ? icon.Y - gap - height : icon.GetBottom() + gap,
+                               margin, height_ - margin - height);
+    const RectF card(x, y, width, height);
+    const Color ink(250, 23, 26, 40);
+    const Color edge(255, 131, 145, 183);
+    const float arrowX = std::clamp(iconCenter, x + 14.f, card.GetRight() - 14.f);
+    const float seam = above ? card.GetBottom() : card.Y;
+    const float tip = above ? icon.Y - 1.f : icon.GetBottom() + 1.f;
+    if ((above && tip > seam) || (!above && tip < seam)) {
+        PointF tail[]{{arrowX - 7.f, seam}, {arrowX, tip}, {arrowX + 7.f, seam}};
+        SolidBrush triangle(ink);
+        Pen rail(edge, 1.f);
+        g.FillPolygon(&triangle, tail, 3);
+        g.DrawLines(&rail, tail, 3);
+    }
+    fillRound(g, card, 9.f, ink);
+    strokeRound(g, card, 9.f, edge, 1.f);
+    strokeRound(g, icon, 6.f, Color(245, 227, 212, 167), 1.7f);
+    const float tx = x + inset;
+    const float ty = y + inset - 3.f;
+    paragraph(g, skill.name, RectF(tx, ty, contentW, nameH), 16.f, kText, 0, true);
+    paragraph(g, detail, RectF(tx, ty + nameH + 2.f, contentW, detailH),
+              12.f, locked ? kWarnC : passive ? 0xFF9CE8C0 : 0xFFFFD998);
+    const float descY = ty + nameH + detailH + 10.f;
+    if (const float room = card.GetBottom() - inset + 3.f - descY; room > 12.f) {
+        Pen divider(Color(110, 127, 139, 173), 1.f);
+        g.DrawLine(&divider, tx, descY - 3.f, card.GetRight() - inset, descY - 3.f);
+        paragraph(g, desc, RectF(tx, descY, contentW, room), 13.f, 0xFFE1E5F1);
+    }
+    // Visual-only: the bubble does not participate in click hit-testing.
+}
+
 void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& sprites, const RenderContext& ctx,
                               std::vector<UiButton>& out) {
     const DragonRecord& rec = game.dragonRecord();
@@ -4407,6 +4494,16 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
         y += 3.f;
     }
 
+    int hoveredSkill = -1;
+    RectF hoveredIcon{};
+    const bool hoverVisible = !game.motionMenuOpen() &&
+        (game.screen() == Screen::Tower || (game.screen() == Screen::Desktop && !game.menuOpen()));
+    const auto offerTooltip = [&](int index, const RectF& icon) {
+        if (hoverVisible && index >= 0 && icon.Contains(PointF(ctx.mouseX, ctx.mouseY))) {
+            hoveredSkill = index;
+            hoveredIcon = icon;
+        }
+    };
     if (showUltimateRow) {
         const bool inTower = game.screen() == Screen::Tower;
         const bool inCombat = inTower || (game.screen() == Screen::Desktop && game.hunting() &&
@@ -4468,6 +4565,7 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
                 fillRound(g, RectF(b.X - 2.f, b.Y - 2.f, b.Width + 4.f, b.Height + 4.f), 8.f,
                           Color(110, 120, 255, 230));
             drawSkillBox(g, sprites, sp, d, ultimateIndex, b, rec.level, "5");
+            offerTooltip(ultimateIndex, b);
             if (b.Contains(PointF(ctx.mouseX, ctx.mouseY)))
                 strokeRound(g, b, 6.f, Color(255, 166, 255, 240), 2.f);
             out.push_back({b, UiAction::UseUltimate, 0, rec.level >= ultimate->unlockLevel});
@@ -4515,8 +4613,9 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
     const float box = 40.f;
     for (int slot = 0; slot < kSkillSlots; ++slot) {
         RectF b(x + slot * (box + 6.f), y, box, box);
-        drawSkillBox(g, sprites, sp, d, game.skillSlots()[static_cast<size_t>(slot)], b, rec.level,
-                     std::to_string(slot + 1));
+        const int index = game.skillSlots()[static_cast<size_t>(slot)];
+        drawSkillBox(g, sprites, sp, d, index, b, rec.level, std::to_string(slot + 1));
+        offerTooltip(index, b);
     }
     // 관리창 열기. 쓰지 않고 남은 스킬이 있으면 눈에 띄게 한다.
     // v1.4: 전에는 "스킬 ●" 였는데 ● 가 폰트에 없어 깨져 보였다(토글 스위치처럼 보인다는 제보).
@@ -4538,6 +4637,7 @@ void Renderer::drawStatusCard(Graphics& g, const Game& game, const Sprites& spri
     y += box + 6.f;
     button(g, out, ctx, RectF(x, y, w, 24.f), "탑 도전", UiAction::OpenTower, 0,
            game.screen() == Screen::Desktop && !game.waveActive());
+    if (hoveredSkill >= 0) drawSkillTooltip(g, sp, d, hoveredSkill, rec.level, hoveredIcon);
 }
 
 // 값을 끌어서 고르는 가로 막대. 오른쪽에 지금 값을 글자로 보여 준다.
@@ -4976,7 +5076,7 @@ void Renderer::drawTowerSelection(Graphics& g, const Game& game, const Sprites& 
         else text(g, std::string(name) + "   " + value, 333.f, y, 16.f, kText);
     };
     stat("HP", fmtInt(actor.hp) + " / " + fmtInt(actor.stats.maxHp), 492.f, 40.f);
-    stat("공격력", fmtInt(actor.stats.atk), 524.f, 78.f);
+    stat("공격력", fmtInt(actor.stats.atk * actor.abyssLedger.attackMultiplier()), 524.f, 78.f);
     stat("방어력", fmtInt(actor.stats.def), 556.f, 116.f);
     for (int i = 0; i < kSkillSlots; ++i) {
         const RectF slot = dragonV2 ? panelAt(661.f + i * 80.f, 59.f, 63.f, 63.f)
@@ -5672,6 +5772,15 @@ void Renderer::drawSkills(Graphics& g, const Game& game, const Sprites& sprites,
     text(g, why ? why : "칸을 고른 뒤 아래 스킬을 누르면 그 칸에 들어갑니다. 레벨이 오를 때마다 하나씩 해제됩니다.",
          r.X + 24.f, r.Y + 48.f, 13.f, why ? kWarnC : kSub);
     const bool canEdit = game.canSwitchDragon();
+    int hoveredSkill = -1;
+    RectF hoveredIcon{};
+    const PointF pointer(ctx.mouseX, ctx.mouseY);
+    const auto offerTooltip = [&](int index, const RectF& icon) {
+        if (index >= 0 && r.Contains(pointer) && icon.Contains(pointer)) {
+            hoveredSkill = index;
+            hoveredIcon = icon;
+        }
+    };
 
     // ---- 장착 4칸 ----
     float y = r.Y + headTop;
@@ -5680,6 +5789,7 @@ void Renderer::drawSkills(Graphics& g, const Game& game, const Sprites& sprites,
         RectF b(r.X + 24.f + slot * (box + 14.f), y, box, box);
         int idx = game.skillSlots()[static_cast<size_t>(slot)];
         drawSkillBox(g, sprites, sp, d, idx, b, rec.level, std::to_string(slot + 1));
+        offerTooltip(idx, b);
         if (slot == sel) strokeRound(g, b, 6.f, Color(255, 255, 220, 140), 2.5f);
         // 칸 전체가 "이 칸 고르기" 버튼이다(그림은 drawSkillBox가 이미 그렸다)
         out.push_back({b, UiAction::SelectSlot, slot, true});
@@ -5733,6 +5843,7 @@ void Renderer::drawSkills(Graphics& g, const Game& game, const Sprites& sprites,
 
         RectF icon(row.X + 7.f, row.Y + 5.f, 32.f, 32.f);
         drawSkillBox(g, sprites, sp, d, i, icon, rec.level, "");
+        offerTooltip(i, icon);
 
         float tx = row.X + 48.f;
         // 이름 길이에 상관없이 겹치지 않도록, 오른쪽 글자는 버튼 왼쪽 끝에 맞춰 오른쪽 정렬한다.
@@ -5747,7 +5858,8 @@ void Renderer::drawSkills(Graphics& g, const Game& game, const Sprites& sprites,
             text(g, std::to_string(inSlot + 1) + "번 칸", labelRight, row.Y + 25.f, 12.f, 0xFFBFD4FF, 2, true);
 
         std::string desc = s.desc;
-        if (passive && s.kind == SkillKind::PassiveStat) {
+        if (s.demonAbyssLedger) desc = "각인당 공격력 +5% · 최대 +30%";
+        else if (passive && s.kind == SkillKind::PassiveStat) {
             // hp/atk/def/speed 는 비율, dodge/regen 은 더하기다(Species.cpp statsFor 참고).
             bool ratio = s.stat != StatKind::Dodge && s.stat != StatKind::Regen;
             std::string amount = ratio ? "+" + fmtPct(s.power)
@@ -5779,6 +5891,7 @@ void Renderer::drawSkills(Graphics& g, const Game& game, const Sprites& sprites,
     button(g, out, ctx, RectF(r.GetRight() - 150.f, r.GetBottom() - 52.f, 130.f, 38.f), "닫기",
            UiAction::CloseSkills);
     g.Restore(contentClip);
+    if (hoveredSkill >= 0) drawSkillTooltip(g, sp, d, hoveredSkill, rec.level, hoveredIcon);
 }
 
 

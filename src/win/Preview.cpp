@@ -1176,6 +1176,100 @@ LRESULT PreviewWindow::handle(UINT message, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd_, message, wp, lp);
 }
+int captureSkillHover(const fs::path& assets, const fs::path& output) {
+    using namespace Gdiplus;
+    loadDragonFolders(assets / "dragons");
+    loadEnemyFolders(assets / "enemies");
+    SaveData save;
+    if (!speciesFromKey("demon", save.dragon.species)) return 2;
+    save.hasDragon = true;
+    save.dragon.id = 1;
+    save.dragon.level = 20;
+    const auto& skillDefs = speciesDef(save.dragon.species).skills;
+    const auto ordinary = std::find_if(skillDefs.begin(), skillDefs.end(), [&](const auto& skill) {
+        return !skillIsPassive(skill.kind) && !skill.ultimate && skill.unlockLevel <= save.dragon.level;
+    });
+    if (ordinary == skillDefs.end()) return 2;
+    save.dragon.slots[0] = static_cast<int>(ordinary - skillDefs.begin());
+    constexpr int w = 1280, h = 720;
+    Game game;
+    game.init(save, {0.f, 0.f, static_cast<float>(w), static_cast<float>(h)});
+    game.setMenuOpen(false);
+    game.setPanelPos({static_cast<float>(w)-270.f, 0.f});
+    Sprites sprites;
+    sprites.load(assets);
+    Renderer renderer;
+    if (!renderer.init()) return 3;
+    std::error_code error;
+    fs::create_directories(output, error);
+    if (error) return 3;
+    CLSID png{};
+    if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png))) return 3;
+    std::vector<UiButton> controls;
+    const auto render = [&](Bitmap& bitmap, PointF pointer) {
+        Graphics canvas(&bitmap);
+        canvas.Clear(Color(20, 18, 27));
+        canvas.SetSmoothingMode(SmoothingModeAntiAlias);
+        canvas.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        RenderContext ctx;
+        ctx.mouseX=pointer.X;ctx.mouseY=pointer.Y;
+        renderer.drawOverlay(canvas, game, sprites, ctx, controls);
+        canvas.Flush(FlushIntentionSync);
+    };
+    const auto changed = [&](Bitmap& a, Bitmap& b) {
+        int pixels = 0;
+        for (int y = 0; y < h; y += 4) for (int x = 0; x < w; x += 4) {
+            Color ac, bc;
+            a.GetPixel(x, y, &ac);b.GetPixel(x, y, &bc);
+            pixels += ac.GetValue() != bc.GetValue();
+        }
+        return pixels;
+    };
+    const PointF away(-100.f,-100.f);
+    Bitmap plain(w,h,PixelFormat32bppPARGB), hovered(w,h,PixelFormat32bppPARGB), reset(w,h,PixelFormat32bppPARGB);
+    render(reset, away); // warm lazy renderer/cache paths before comparing pixels
+    render(plain, away);
+    const auto open = std::find_if(controls.begin(), controls.end(), [](const auto& b) {
+        return b.action == UiAction::OpenSkills;
+    });
+    if (open == controls.end()) return 3;
+    const PointF statusPointer(renderer.lastCardRect().X + 34.f, open->rect.Y + 20.f);
+    render(hovered, statusPointer);
+    render(reset, away);
+    const int statusVisible = changed(reset, hovered);
+    const int statusReset = changed(plain, reset);
+    std::ofstream report(output / "hover-qa.txt");
+    if (!report) return 3;
+    report << "status diff=" << statusVisible << " reset=" << statusReset
+           << " pointer=" << statusPointer.X << ',' << statusPointer.Y
+           << " slot=" << game.skillSlots()[0] << '\n';
+    if (hovered.Save((output/L"status-skill-hover.png").c_str(), &png, nullptr) != Ok ||
+        statusVisible < 200 || statusReset > statusVisible / 3) return 4;
+
+    game.openSkills();
+    if (game.screen() != Screen::Skills) return 5;
+    render(reset, away); // warm lazy renderer/cache paths before comparing pixels
+    render(plain, away);
+    const auto slot = std::find_if(controls.begin(), controls.end(), [](const auto& b) {
+        return b.action == UiAction::SelectSlot && b.arg == 0;
+    });
+    if (slot == controls.end()) return 5;
+    const auto rect = slot->rect;
+    render(hovered, {rect.X + rect.Width*.5f, rect.Y + rect.Height*.5f});
+    render(reset, away);
+    const int slotVisible = changed(reset, hovered), slotReset = changed(plain, reset);
+    report << "management slot diff=" << slotVisible << " reset=" << slotReset << '\n';
+    if (hovered.Save((output/L"management-slot-hover.png").c_str(), &png, nullptr) != Ok ||
+        slotVisible < 200 || slotReset > slotVisible / 3) return 6;
+    const float factor = std::min({1.f, w / 870.f, h / 1010.f});
+    render(hovered, {rect.X + 23.f*factor, rect.Y + 149.f*factor});
+    render(reset, away);
+    const int listVisible = changed(reset, hovered), listReset = changed(plain, reset);
+    report << "management list diff=" << listVisible << " reset=" << listReset << '\n';
+    if (hovered.Save((output/L"management-list-hover.png").c_str(), &png, nullptr) != Ok ||
+        listVisible < 200 || listReset > listVisible / 3) return 7;
+    return 0;
+}
 int captureSelection(const fs::path& assets, const fs::path& output, int floor) {
     loadDragonFolders(assets / "dragons");
     loadEnemyFolders(assets / "enemies");
@@ -1232,7 +1326,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const bool partyStress = args && count == 4 && std::wstring(args[1]) == L"--party-stress";
         const bool partyStages = args && count == 4 && std::wstring(args[1]) == L"--party-stress-stages";
         const bool legion = args && count == 4 && std::wstring(args[1]) == L"--legion-capture";
-        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion;
+        const bool skillHover = args && count == 4 && std::wstring(args[1]) == L"--skill-hover-capture";
+        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion || skillHover;
         const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
         const std::filesystem::path jobs = batch ? args[3] : L"";
         int numberValue = 25;
@@ -1257,6 +1352,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
             dt::win::Sprites sprites;
             sprites.load(initial);
             status = dt::win::LegionDefenseWindow::capture(jobs,sprites,roster);
+        } else if (skillHover) {
+            status = dt::win::captureSkillHover(initial, jobs);
         } else if (partyStress || partyStages) {
             status = dt::win::capturePartyStress(initial, jobs, partyStages);
         } else if (towerCapture) {

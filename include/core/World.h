@@ -691,7 +691,7 @@ struct DragonActor {
     float moveScale = 1.f;  // T6: 탑 물약을 마시는 동안 이동이 느려진다(Game 이 정한다)
     // T6 탑 물약 효과(남은 초). World 가 줄이고, 배율은 cfg::kFury*·kGuard*·kSwift*
     float furyTime = 0.f, guardTime = 0.f, swiftTime = 0.f;
-    float attack() const { return stats.atk * (furyTime > 0.f ? cfg::kFuryAtkMul : 1.f); }
+    float attack() const { return stats.atk * abyssLedger.attackMultiplier() * (furyTime > 0.f ? cfg::kFuryAtkMul : 1.f); }
     float hitFlash = 0.f;
     bool alive = true;
     bool moving = false;
@@ -749,8 +749,9 @@ public:
         const float blend=t*t*(3.f-2.f*t);
         return center+Vec2{side*outward,depth*(37.f+(181.f+spread)*blend)};
     }
-    void setDefenseArena(Vec2 center,float radius,float gate,const std::array<int,8>& owners) {
+    void setDefenseArena(Vec2 center,float radius,float gate,const std::array<int,8>& owners,float dragonReach=-1.f) {
         defenseCenter_=center; defenseRadius_=radius; defenseGate_=gate; defenseOwners_=owners;
+        defenseDragonReach_=dragonReach;
     }
     void setDefenseSpawnSlots(int slots) { defenseSpawnSlots_=slots; }
     void setDefenseTerrainGuard(int sector,bool on) { if(sector>=0 && sector<4) defenseTerrainGuard_[sector]=on; }
@@ -1022,11 +1023,12 @@ private:
     std::vector<WorldEvent> events_;
     bool defenseCombat_ = false;
     Vec2 defenseCenter_{};
-    float defenseRadius_=0.f, defenseGate_=0.f;
+    float defenseRadius_=0.f, defenseGate_=0.f, defenseDragonReach_=-1.f;
     std::array<int,8> defenseOwners_{};
     std::array<bool,4> defenseTerrainGuard_{};
     bool onDefenseMap() const { return defenseCombat_ && defenseRadius_>0.f; }
     Vec2 limitDefenseMap(Vec2 pos,float margin=0.f) const;
+    Vec2 clampDragonPosition(Vec2 pos) const;
     const RectF& projectileFlightBounds() const {
         return onDefenseMap() && projectileViewport_?*projectileViewport_:bounds_;
     }

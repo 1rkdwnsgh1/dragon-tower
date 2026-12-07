@@ -497,8 +497,12 @@ void App::tick(float dt) {
 
     PlayerInput in = pollKeys();
     POINT cursor{};
-    if (GetCursorPos(&cursor) && work_.right > work_.left)
+    if (GetCursorPos(&cursor) && work_.right > work_.left) {
+        // The desktop turns click-through away from its UI; WM_MOUSEMOVE need not arrive there.
+        mouseX_ = static_cast<float>(cursor.x - work_.left) / scale_;
+        mouseY_ = static_cast<float>(cursor.y - work_.top) / scale_;
         game_.world().sampleRoamCursor(static_cast<float>(cursor.x - work_.left) / (work_.right - work_.left), dt);
+    }
     game_.update(dt, in, hidden_, inputEnabled_);
     if (game_.consumeSaveRequest()) saveNow();
 
@@ -506,6 +510,7 @@ void App::tick(float dt) {
 
     // 클릭 통과 범위는 매 프레임 갱신한다(요소가 움직이므로).
     syncKeyboard();
+    const bool wasCursorOnUi = cursorOnUi_;
     updateClickThrough();
 
     if (hidden_) return;
@@ -525,7 +530,7 @@ void App::tick(float dt) {
     bool busy = game_.hunting() || game_.inTowerFlow() || inputEnabled_ ||
                 !game_.world().enemies().empty() || game_.world().hasActiveFx() ||
                 game_.screen() != Screen::Desktop || drag_ != Drag::None || dragonMoving ||
-                cursorOnUi_;
+                cursorOnUi_ || wasCursorOnUi;
     if (busy) {
         idleAccum_ = 0.f;
         render();

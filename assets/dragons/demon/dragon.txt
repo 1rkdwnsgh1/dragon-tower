@@ -149,10 +149,10 @@ scale_with_size=yes
 demon_twin_shear=yes
 fx_fps=30
 
-; Passive resource. No stat increase or secondary damage.
+; Passive resource: +5% attack per active Abyss Mark.
 [skill.9]
 name=심연의 공명
-desc=다른 일반기가 적중하면 심연각인 1개, 평타가 세 번 적중하면 1개를 얻는다. 최대 6개.
+desc=다른 일반기가 적중하면 심연각인 1개, 평타가 세 번 적중하면 1개를 얻는다. 각인 1개당 공격력 +5%, 최대 6개(+30%).
 kind=PassiveStat
 stat=Atk
 power=0
@@ -166,8 +166,8 @@ kind=Burst
 level=15
 cooldown=18
 power=6.25
-range=440
-radius=472
+range=308
+radius=330.4
 scale_with_size=yes
 ultimate=yes
 demon_red_law=yes

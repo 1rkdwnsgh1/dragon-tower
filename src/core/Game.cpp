@@ -1314,36 +1314,45 @@ bool Game::hatchEgg() {
     return true;
 }
 
-const char* Game::legionPotionBlockedReason(const LegionDefense& run,size_t rosterIndex,PotionKind k) const {
+const char* Game::legionPotionBlockedReason(const LegionDefense& run,PotionKind k) const {
     if(static_cast<unsigned>(k)>=static_cast<unsigned>(kPotionKinds)) return "알 수 없는 물약입니다.";
     if(inTowerFlow() || screen_==Screen::Tower) return "탑에 있는 동안에는 쓸 수 없습니다.";
-    if(run.phase()!=LegionDefense::Phase::Fighting) return "방어전 전투 중에만 사용합니다.";
-    const auto* actor=run.actor(rosterIndex);
-    if(!actor || !actor->alive || actor->hp<=0.f) return "살아 있는 방어 드래곤을 골라 주세요.";
-    if(save_.potion(k)<=0) return "보유한 물약이 없습니다.";
-    switch(k) {
-        case PotionKind::Small:
-        case PotionKind::Large: if(actor->hp>=actor->stats.maxHp) return "이미 체력이 가득 찼습니다."; break;
-        case PotionKind::Fury: if(actor->furyTime>0.f) return "이미 분노 물약이 적용 중입니다."; break;
-        case PotionKind::Guard: if(actor->guardTime>0.f) return "이미 수호 물약이 적용 중입니다."; break;
-        case PotionKind::Swift: if(actor->swiftTime>0.f) return "이미 신속 물약이 적용 중입니다."; break;
+    if(run.phase()!=LegionDefense::Phase::Fighting) return "물약은 전투 중에만 사용합니다.";
+    if(save_.potion(k)<=0) return "배낭에 물약이 없습니다.";
+    bool living=false;
+    for(size_t i:run.lineup()) {
+        const auto* actor=run.actor(i);
+        if(!actor || !actor->alive || actor->hp<=0.f) continue;
+        living=true;
+        switch(k) {
+            case PotionKind::Small:
+            case PotionKind::Large: if(actor->hp<actor->stats.maxHp) return nullptr; break;
+            case PotionKind::Fury: if(actor->furyTime<=0.f) return nullptr; break;
+            case PotionKind::Guard: if(actor->guardTime<=0.f) return nullptr; break;
+            case PotionKind::Swift: if(actor->swiftTime<=0.f) return nullptr; break;
+        }
     }
-    return nullptr;
+    if(!living) return "살아 있는 출전 드래곤이 없습니다.";
+    return k==PotionKind::Small || k==PotionKind::Large ?
+        "출전 드래곤들의 체력이 모두 가득합니다." : "출전 드래곤 모두에게 이미 효과가 적용 중입니다.";
 }
 
-bool Game::drinkLegionPotion(LegionDefense& run,size_t rosterIndex,PotionKind k) {
-    if(legionPotionBlockedReason(run,rosterIndex,k)) return false;
-    auto& actor=*run.actor(rosterIndex);
+bool Game::drinkLegionPotion(LegionDefense& run,PotionKind k) {
+    if(legionPotionBlockedReason(run,k)) return false;
     --save_.potion(k);
-    switch(k) {
-        case PotionKind::Small:
-        case PotionKind::Large:
-            actor.hp=std::min(actor.stats.maxHp,actor.hp+actor.stats.maxHp*
-                (k==PotionKind::Small?cfg::kPotionSmallHeal:cfg::kPotionLargeHeal));
-            break;
-        case PotionKind::Fury: actor.furyTime=cfg::kFuryTime; break;
-        case PotionKind::Guard: actor.guardTime=cfg::kGuardTime; break;
-        case PotionKind::Swift: actor.swiftTime=cfg::kSwiftTime; break;
+    for(size_t i:run.lineup()) {
+        auto* actor=run.actor(i);
+        if(!actor || !actor->alive || actor->hp<=0.f) continue;
+        switch(k) {
+            case PotionKind::Small:
+            case PotionKind::Large:
+                actor->hp=std::min(actor->stats.maxHp,actor->hp+actor->stats.maxHp*
+                    (k==PotionKind::Small?cfg::kPotionSmallHeal:cfg::kPotionLargeHeal));
+                break;
+            case PotionKind::Fury: actor->furyTime=std::max(actor->furyTime,cfg::kFuryTime); break;
+            case PotionKind::Guard: actor->guardTime=std::max(actor->guardTime,cfg::kGuardTime); break;
+            case PotionKind::Swift: actor->swiftTime=std::max(actor->swiftTime,cfg::kSwiftTime); break;
+        }
     }
     saveRequested_=true;
     return true;

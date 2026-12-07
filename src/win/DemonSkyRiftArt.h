@@ -74,7 +74,7 @@ inline void draw(Gdiplus::Graphics& g, const SkyRiftZone& zone, const Sprites& s
 
     const float tBeam=std::max(0.f,t-.29f);
     const float active=ease((t-.29f)/.16f)*ease((remaining-.13f)/.22f);
-    const float reach=ease(tBeam/.21f), top=sky+8.f*s, height=floor-top;
+    const float reach=ease(tBeam/.21f), top=sky+r*demonSkyRift::beamTopOverlapPerRadius, height=floor-top;
     const auto old=g.GetInterpolationMode();
     if (old!=InterpolationModeBilinear) g.SetInterpolationMode(InterpolationModeBilinear);
     const auto layer=[&](int id,int i,float yy,float width,float length,float opacity,float visible=1.f) {

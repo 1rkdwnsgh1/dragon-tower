@@ -34,6 +34,7 @@ static void testDemonSpire(Species species) {
     const int a = add(w, 592.f, 475.f), b = add(w, 660.f, 370.f);
     const int exits = add(w, 698.f, 410.f), removed = add(w, 632.f, 430.f);
     const int outside = add(w, 850.f, 405.f);
+    const float attackAtCast = w.dragon().attack();
     tick(w, 0.f, cast);
     CHECK(w.dragon().demonSpire);
     if (!w.dragon().demonSpire) return;
@@ -61,7 +62,7 @@ static void testDemonSpire(Species species) {
     tick(w, .35f);
     CHECK(spire.links.size() == 2 && find(w,a).hp == 5000.f && find(w,b).hp == 5000.f);
     tick(w, .50f);
-    const float expected = 5000.f - mitigate(w.dragon().attack() * skill.power, 0.f);
+    const float expected = 5000.f - mitigate(attackAtCast * skill.power, 0.f);
     CHECK(!spire.fired && spire.links.empty() && spire.impacts.size() == 2 &&
           std::abs(spire.expiresAt - (demonSpire::lifetime + 2*demonSpire::extensionPerBurst)) < .001f);
     CHECK(std::fabs(find(w,a).hp - expected) < .01f && std::fabs(find(w,b).hp - expected) < .01f);

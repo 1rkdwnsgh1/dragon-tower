@@ -90,8 +90,9 @@ static void testDemonBackdraft(Species demon) {
     w.updateCombat(backdraft::firstHit-.001f, CombatMode::Direct, reverse);
     CHECK(enemy(w, primary).hp == 1000.f && distance(w.dragon().pos, start) < .001f &&
           w.dragon().facing.x > 0.f);
-    w.updateCombat(.0011f, CombatMode::Direct, {});
     const float tick = mitigate(w.dragon().attack() * sk.power / backdraft::ticks, 0.f);
+    w.updateCombat(.0011f, CombatMode::Direct, {});
+    CHECK(w.dragon().abyssLedger.marks == 1);
     CHECK(std::fabs(enemy(w, primary).hp - (1000.f - tick)) < .02f);
     for (int id : {near, body, seam, far})
         CHECK(std::fabs(enemy(w, id).hp - (1000.f - tick)) < .02f);

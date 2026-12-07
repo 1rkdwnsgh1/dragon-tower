@@ -108,20 +108,24 @@ public:
         panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
         if(board.inspecting_!=-1 || !board.run_.start()) return 3;
         // Interact with the actual shop click harness, scoped to a temporary inventory.
-        auto* shopper=board.run_.actor(board.run_.lineup()[0]);
-        if(!shopper) return 3;
-        const float restoreHp=shopper->hp; shopper->hp=shopper->stats.maxHp*.55f;
+        std::vector<std::pair<size_t,float>> potionHp;
+        for(const auto i:board.run_.lineup()) if(auto* d=board.run_.actor(i);d && d->alive) {
+            potionHp.push_back({i,d->hp});d->hp=d->stats.maxHp*.55f;
+        }
+        if(potionHp.size()<4) return 3;
         const auto shopClick=[&](Gdiplus::RectF r){screenClick(r.X+r.Width*.5f,r.Y+r.Height*.5f);};
         shopClick(LegionPotionShop::button());
         if(!snap(L"legion-potion-shop.png")) return 3;
         shopClick(LegionPotionShop::buyButton(0));
         if(shopGame.save().potionSmall!=3 || shopGame.save().credits!=640-cfg::kPotionSmallPrice ||
            !snap(L"legion-potion-purchased.png")) return 3;
-        const auto beforeUse=shopper->hp;
         shopClick(LegionPotionShop::useButton(0));
-        if(shopGame.save().potionSmall!=2 || shopper->hp<=beforeUse ||
-           !snap(L"legion-potion-used.png")) return 3;
-        shopper->hp=restoreHp;
+        if(shopGame.save().potionSmall!=2 || !snap(L"legion-potion-used.png")) return 3;
+        for(const auto& [i,hp]:potionHp) {
+            auto* d=board.run_.actor(i);
+            if(!d || std::abs(d->hp-d->stats.maxHp*.85f)>.01f) return 3;
+            d->hp=hp;
+        }
         board.potionShop_.dismiss();
         bool capturedImpact=false,capturedTrailing=false;
         std::array<bool,4> themeImpact{};
@@ -273,6 +277,8 @@ public:
             for(int i=0;i<200;++i) {
                 board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
                 if(i==40 && !snap(L"legion-hurricane-rally.png")) return 6;
+                for(const auto id:board.run_.lineup()) if(const auto* d=board.run_.actor(id);d && d->alive)
+                    if(std::abs(d->pos.x-LegionDefense::center.x)>LegionDefense::dragonFront+.01f) return 6;
                 if(i==105) {
                     if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Surge ||
                         !snap(L"legion-hurricane-surge.png")) return 6;

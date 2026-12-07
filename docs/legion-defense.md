@@ -95,3 +95,9 @@
 ### Biome-specific spawn gates
 
 Gate art is selected from the same original biome key as the terrain, not the current reinforcement owner. Foundry vents flash in rows and shed sparks; the abyss forks red; the bone arch releases rising turquoise wisps; the shadow slit unravels into low violet smoke. The charge and release follow the actual spawn clock. Neutral terrain keeps the old ruin. Roads, bounds, and wave schedules are unchanged.
+
+
+## 전투 편의
+
+- 전투 배치와 이동은 닻에서 소환문까지 수평 거리의 절반 이내로 제한한다. 이동을 포함하는 스킬도 같은 경계를 쓰지만 투사체와 허리케인 바람의 도달거리는 유지한다.
+- 방어전에서 물약 한 병을 사용하면 현재 출전 중인 생존 드래곤 전부에게 적용된다. 쓰러진 드래곤은 제외하며, 아무도 효과를 받지 못하는 경우 사용하지 않는다.

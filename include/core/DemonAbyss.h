@@ -10,6 +10,7 @@ namespace dt {
 namespace abyss {
 inline constexpr int cap = 6;
 inline constexpr int basicsPerMark = 3;
+inline constexpr float attackBonusPerMark = .05f;
 inline constexpr std::array<float, 10> pulseTimes{.90f, 1.05f, 1.20f, 1.35f, 1.50f, 1.65f, 1.80f, 1.95f, 2.10f, 2.25f};
 inline constexpr float judgment = 3.10f;
 inline constexpr float duration = 4.40f;
@@ -56,6 +57,7 @@ struct Ledger {
             runeAge[static_cast<std::size_t>(i)] = std::min(2.f, runeAge[static_cast<std::size_t>(i)] + dt);
     }
     bool full() const { return marks >= cap; }
+    float attackMultiplier() const { return 1.f + std::clamp(marks, 0, cap) * attackBonusPerMark; }
     void skill(int index) {
         if (full() || index == lastSkill) return;
         lastSkill = index;

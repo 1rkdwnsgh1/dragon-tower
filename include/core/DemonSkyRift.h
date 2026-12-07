@@ -18,7 +18,9 @@ inline constexpr float trackingSlack = 6.f;
 inline constexpr float steeringStep = 1.f / 120.f;
 inline constexpr float releaseMultiplier = 1.28f;
 inline constexpr float depthRatio = .43f;
-inline constexpr float heightPerRadius = 3.55f;
+// Shorten just the portal-to-ground beam. Preserve width and 8/76 overlap into the gate.
+inline constexpr float beamTopOverlapPerRadius = 8.f / 76.f;
+inline constexpr float heightPerRadius = (3.55f - beamTopOverlapPerRadius) * .70f + beamTopOverlapPerRadius;
 
 inline bool inside(float x, float y, float rx) {
     if (!(rx > 0.f)) return false;

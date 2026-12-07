@@ -197,7 +197,7 @@ public:
                        source==(focusSector()+2)%4?-2:0;
         return std::max(2,static_cast<int>(std::round((counts[wave_]+bias)*force)));
     }
-    static constexpr float entryX=radius-9.f;
+    static constexpr float entryX=radius-9.f, dragonFront=entryX*.5f;
     static float entrySpread(int order) {
         constexpr float offsets[]={0.f,-17.f,13.f,-8.f,20.f,-21.f,8.f};
         return offsets[order%7];
@@ -332,19 +332,22 @@ private:
             auto* d=actor(m.index);
             if(!d || !d->alive) continue;
             const float side=hurricaneSide(m.lane);
+            bool moving=true;
             if(hurricaneAge_<.59f) {
                 const float q=smoothHurricane(hurricaneAge_/.59f);
                 d->pos=m.from+(m.rally-m.from)*q;d->facing={-side,0.f};
             } else if(hurricaneAge_<hurricaneSurgeEnd) {
                 const auto start=route(m.lane,0,18.f);
-                d->pos=route(m.lane,0,hurricaneOut(hurricaneAge_))+(m.rally-start);
+                const float outward=hurricaneOut(hurricaneAge_);
+                d->pos=route(m.lane,0,std::min(dragonFront,outward))+(m.rally-start);
                 d->facing={side,0.f};
+                moving=hurricaneAge_>=hurricaneGather && outward<dragonFront;
             } else {
-                const auto end=route(m.lane,0,hurricaneOut(hurricaneSurgeEnd))+(m.rally-route(m.lane,0,18.f));
+                const auto end=route(m.lane,0,dragonFront)+(m.rally-route(m.lane,0,18.f));
                 d->pos=end+(m.from-end)*smoothHurricane((hurricaneAge_-hurricaneSurgeEnd)/(hurricaneEnd-hurricaneSurgeEnd));
                 d->facing={-side,0.f};
             }
-            d->moving=true;d->flying=false;
+            d->moving=moving;d->flying=false;
         }
     }
     void advanceHurricane(float dt) {
@@ -566,7 +569,7 @@ private:
             }
             owners_[half]=best;
         }
-        world_.setDefenseArena(center,radius,gate,owners_);
+        world_.setDefenseArena(center,radius,gate,owners_,dragonFront);
     }
     void makeWorld() {
         world_=World{};active_.clear();firstSpawn_=0;terrain_={};terrainFx_={};
@@ -582,7 +585,7 @@ private:
             const size_t n=members.size();
             const bool hold=posts_[sector]==Post::Hold;
             const float offset=(n==0?0.f:static_cast<float>((n+1)/2)*(n%2==1?1.f:-1.f))*38.f;
-            const float outward=std::max(hold?118.f:185.f,(hold?174.f:462.f)-34.f*static_cast<float>(n));
+            const float outward=std::max(hold?118.f:185.f,(hold?174.f:dragonFront)-34.f*static_cast<float>(n));
             auto pos=route(sector,0,outward);
             pos.y+=std::clamp(offset,-58.f,58.f);
             DragonActor* actor=nullptr;

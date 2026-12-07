@@ -281,6 +281,8 @@ private:
     void drawSkillBox(Gdiplus::Graphics& g, const Sprites& sprites, const SpeciesDef& sp,
                       const DragonActor& d, int skillIndex,
                       const Gdiplus::RectF& b, int level, const std::string& cornerLabel);
+    void drawSkillTooltip(Gdiplus::Graphics& g, const SpeciesDef& species, const DragonActor& actor,
+                          int skillIndex, int level, const Gdiplus::RectF& icon);
 
     // --- UI 조각 캐시 (큐 12번) ---------------------------------------------
     // drawPiece 는 (그림, 목적지 크기, 투명도)의 **순수 함수**다 — 위치는 평행이동일 뿐이다.

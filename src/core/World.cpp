@@ -199,7 +199,7 @@ void World::setDragonAnim(AnimState s, float hold) {
 void World::updateDragonAnim(float dt, bool allowForcedMotion) {
     DragonActor& d = dragon_;
     d.animTime += dt;
-    if(onDefenseMap() && d.defenseHurricane && d.alive) {setDragonAnim(AnimState::Move,0.f);return;}
+    if(onDefenseMap() && d.defenseHurricane && d.alive) {setDragonAnim(d.moving?AnimState::Move:AnimState::Idle,0.f);return;}
     d.animHold = std::max(0.f, d.animHold - dt);
     if (d.skillCast && d.skillCast->soulfireCastId)
         d.animHold = std::max(0.f, d.skillCast->lockTime - d.skillCast->elapsed);
@@ -377,6 +377,14 @@ Vec2 World::limitDefenseMap(Vec2 pos,float margin) const {
                                std::clamp(pos.y-defenseCenter_.y,-ry,ry)};
 }
 
+// This leash applies only to Legion dragon bodies, not their spells or the enemy routes.
+Vec2 World::clampDragonPosition(Vec2 pos) const {
+    pos=bounds_.clampPoint(pos,cfg::kDragonRadius);
+    if(onDefenseMap() && defenseDragonReach_>=0.f)
+        pos.x=std::clamp(pos.x,defenseCenter_.x-defenseDragonReach_,defenseCenter_.x+defenseDragonReach_);
+    return pos;
+}
+
 Enemy* World::nearestEnemy(Vec2 from, float maxDist) {
     Enemy* best = nullptr;
     // Rank threatening enemies by gate distance, but never use that distance as the caster's range.
@@ -516,15 +524,16 @@ void World::moveDragon(float dt, Vec2 dir, float speedMul) {
         d.moving = true;
     }
     if (std::fabs(dir.x) > 0.01f) d.facing = Vec2{dir.x > 0.f ? 1.f : -1.f, 0.f};
-    d.pos = bounds_.clampPoint(d.pos, cfg::kDragonRadius);
+    d.pos = clampDragonPosition(d.pos);
     if(onDefenseMap()) {
         d.pos=limitDefenseMap(d.pos,18.f);
         if(distance(d.pos,defenseCenter_)<defenseGate_+13.f)
             d.pos=defenseCenter_+(before-defenseCenter_).normalized()*(defenseGate_+13.f);
         if(d.defenseSector>=0 && defenseOwners_[defenseHalf(d.pos,defenseCenter_)]!=d.defenseSector &&
            defenseOwners_[defenseHalf(before,defenseCenter_)]==d.defenseSector && d.dashTime<=0.f) {
-            d.pos=before;d.moving=false;
+            d.pos=clampDragonPosition(before);d.moving=false;
         }
+        if(distance(before,d.pos)<.001f) d.moving=false;
     }
 }
 
@@ -1213,7 +1222,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
             if (aiChoice || !anchor.manual || anchor.skill != i ||
                 anchor.elapsed + 1e-6f < demonRecall::armTime || anchor.elapsed >= anchor.duration)
                 return false;
-            landing = bounds_.clampPoint(anchor.origin, cfg::kDragonRadius);
+            landing = clampDragonPosition(anchor.origin);
             if (!recallLandingClear(landing) || distance(start, landing) < 2.f) return false;
             d.recallAnchor.reset();
         } else {
@@ -1657,7 +1666,7 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
                 Vec2 aim = moveInput.length() > .01f ? moveInput.normalized()
                                                        : (t ? (t->pos-d.pos).normalized() : facingDir.normalized());
                 if (aim.length() <= .01f) aim={1.f,0.f};
-                const Vec2 end = bounds_.clampPoint(d.pos+aim*s.range,cfg::kDragonRadius);
+                const Vec2 end = clampDragonPosition(d.pos+aim*s.range);
                 if (distance(d.pos,end) < 8.f) return false;
                 SkillCast cast;
                 cast.skill=i; cast.aim=aim; cast.facingLeft=aim.x < 0.f;
@@ -3685,7 +3694,7 @@ bool World::recallLandingClear(Vec2 pos) const {
 
 std::optional<Vec2> World::recallLanding(Vec2 from, Vec2 to) const {
     for (float fraction : {1.f, .8f, .6f, .4f, .2f}) {
-        const Vec2 point = bounds_.clampPoint(from + (to - from) * fraction, cfg::kDragonRadius);
+        const Vec2 point = clampDragonPosition(from + (to - from) * fraction);
         if (distance(point, from) < demonRecall::minimumTravel * sizeScale_) break;
         if (recallLandingClear(point)) return point;
     }
@@ -3703,7 +3712,7 @@ void World::advanceRecall(float dt) {
     constexpr float eps = .00001f;
     if (!route.flightChecked && route.elapsed + eps >= flightStart) {
         route.flightChecked = true;
-        if(onDefenseMap()) route.to=bounds_.clampPoint(route.to,cfg::kDragonRadius);
+        if(onDefenseMap()) route.to=clampDragonPosition(route.to);
         // Once the visible wind launches, keep its destination fixed. If occupied later,
         // cancel safely at the source rather than silently moving the destination portal.
         const auto target = route.returning
@@ -3755,7 +3764,7 @@ void World::controlDragon(float dt, CombatMode mode, const PlayerInput& in, bool
     d.swiftTime = std::max(0.f, d.swiftTime - dt);
     if(onDefenseMap() && d.defenseHurricane) {
         if(d.alive && d.stats.regen>0.f) d.hp=std::min(d.stats.maxHp,d.hp+d.stats.regen*dt);
-        setDragonAnim(AnimState::Move,0.f);
+        setDragonAnim(d.moving?AnimState::Move:AnimState::Idle,0.f);
         return;
     }
 
@@ -4305,8 +4314,8 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
     // The display viewport never determines where combatants may land. This also covers
     // position changes applied by skill callbacks and delayed knockback after updateEnemies.
     if(onDefenseMap()) {
-        dragon_.pos=bounds_.clampPoint(dragon_.pos,cfg::kDragonRadius);
-        for(auto& member:party_) member.actor.pos=bounds_.clampPoint(member.actor.pos,cfg::kDragonRadius);
+        dragon_.pos=clampDragonPosition(dragon_.pos);
+        for(auto& member:party_) member.actor.pos=clampDragonPosition(member.actor.pos);
         confineDefenseEnemies();
     }
     enemies_.erase(std::remove_if(enemies_.begin(), enemies_.end(), [](const Enemy& e) { return !e.alive; }), enemies_.end());

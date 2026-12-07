@@ -9,9 +9,10 @@ namespace dt::win {
 
 // Overlay in the Legion design coordinate space. Its controls do not pause the battle.
 class LegionPotionShop {
+    using Phase=LegionDefense::Phase;
 public:
     void bind(Game& game, const Sprites& sprites) {
-        game_=&game; opened_=false; target_=missing;
+        game_=&game; opened_=false;
         emblem_=sprites.loadLegionHud("anchor_potion");
         // Legion uses the same account inventory and item artwork as the main shop.
         static constexpr const char* keys[kPotionKinds]={
@@ -45,7 +46,6 @@ public:
     bool toggle(const LegionDefense& run) {
         if (!game_ || (run.phase()!=Phase::Deploy && run.phase()!=Phase::Fighting)) return false;
         opened_=!opened_; message_.clear();
-        if (opened_ && !live(run,target_)) target_=first(run);
         return true;
     }
     bool click(LegionDefense& run,Gdiplus::PointF at) {
@@ -53,8 +53,6 @@ public:
         if (button().Contains(at)) return toggle(run);
         if (!opened_ || !card().Contains(at)) return false;
         if (closeButton().Contains(at)) { dismiss(); return true; }
-        if (targetButton(true).Contains(at)) { cycle(run,1); return true; }
-        if (targetButton(false).Contains(at)) { cycle(run,-1); return true; }
         for (int row=0;row<kPotionKinds;++row) {
             const auto potion=static_cast<PotionKind>(row);
             const auto item=shopItem(row);
@@ -64,9 +62,9 @@ public:
                 return true;
             }
             if (useButton(row).Contains(at)) {
-                const char* why=game_->legionPotionBlockedReason(run,target_,potion);
-                message_=why?widen(why):game_->drinkLegionPotion(run,target_,potion)?
-                    L"선택한 드래곤에게 사용했어.":L"사용하지 못했어.";
+                const char* why=game_->legionPotionBlockedReason(run,potion);
+                message_=why?widen(why):game_->drinkLegionPotion(run,potion)?
+                    L"생존한 출전 드래곤 모두에게 적용했어.":L"물약 사용에 실패했어.";
                 return true;
             }
         }
@@ -98,16 +96,10 @@ public:
         label(std::to_wstring(game_->save().credits)+L" 크레딧",65.f,191.f,13.f,gold,true);
         boxed(closeButton(),ink,faint);
         label(L"닫기",498.f,163.f,13.f,soft,true);
-        boxed(targetButton(false),ink,faint); boxed(targetButton(true),ink,faint);
-        label(L"<",405.f,192.f,13.f,gold,true); label(L">",509.f,192.f,13.f,gold,true);
-        std::wstring whom=L"대상 없음";
-        if (const auto* actor=run.actor(target_)){
-            whom=widen(speciesDef(actor->species).name);
-            if(target_<run.roster().size()) whom+=L" #"+std::to_wstring(run.roster()[target_].id);
-            if(!actor->alive) whom+=L" (전사)";
-        }
-        label(whom,433.f,192.f,13.f,light,true);
-        label(run.phase()==Phase::Fighting?L"대상을 고르고 물약을 바로 사용해. 전투는 계속돼.":L"배치 중에는 구매만 가능. 사용은 전투가 시작된 뒤 가능해.",66.f,212.f,13.f,soft,false);
+        label(L"전원 적용 · "+std::to_wstring(run.liveDefenders())+L"마리",395.f,192.f,13.f,gold,true);
+        label(run.phase()==Phase::Fighting?
+            L"물약 1병이 생존한 출전 드래곤 모두에게 적용돼.":
+            L"배치 중에는 구매만 가능. 물약은 전투가 시작된 뒤 사용할 수 있어.",66.f,212.f,13.f,soft,false);
         static const wchar_t* names[]={L"회복 물약 (소)",L"회복 물약 (대)",L"분노 물약",L"수호 물약",L"신속 물약"};
         static const wchar_t* stats[]={L"최대 체력 30%",L"최대 체력 60%",L"공격력 상승 · 20초",L"피해 감소 · 15초",L"쿨타임 가속 · 20초"};
         const Color tints[]={Color(255,221,102,111),Color(255,245,126,153),Color(255,235,146,83),
@@ -129,7 +121,7 @@ public:
             label(stats[row],106.f,y+17.f,11.f,soft,false);
             label(L"보유 "+std::to_wstring(game_->save().potion(potion)),269.f,y+8.f,13.f,gold,true);
             const bool canBuy=!game_->shopBlockedReason(item);
-            const bool canUse=!game_->legionPotionBlockedReason(run,target_,potion);
+            const bool canUse=!game_->legionPotionBlockedReason(run,potion);
             boxed(buyButton(row),canBuy?Color(255,88,64,38):ink,canBuy?edge:faint);
             boxed(useButton(row),canUse?Color(255,58,86,69):ink,canUse?Color(255,101,144,115):faint);
             label(std::to_wstring(game_->shopPrice(item))+L" C 구매",371.f,y+7.f,12.f,canBuy?gold:soft,true);
@@ -138,40 +130,16 @@ public:
         label(message_.empty()?L"물약과 크레딧은 원래 저장의 배낭과 함께 써.":message_,67.f,477.f,13.f,gold,true);
     }
 private:
-    using Phase=LegionDefense::Phase;
-    static constexpr size_t missing=static_cast<size_t>(-1);
     Game* game_=nullptr;
-    size_t target_=missing;
     bool opened_=false;
     std::wstring message_;
     std::unique_ptr<Gdiplus::Bitmap> emblem_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,kPotionKinds> icons_{};
     static Gdiplus::RectF card(){return {48.f,151.f,508.f,354.f};}
     static Gdiplus::RectF closeButton(){return {489.f,158.f,52.f,25.f};}
-    static Gdiplus::RectF targetButton(bool next){return {next?500.f:396.f,189.f,24.f,20.f};}
     static ShopItem shopItem(int row) {
         return static_cast<ShopItem>(static_cast<int>(ShopItem::PotionSmall)+row);
     }
-    static bool live(const LegionDefense& run,size_t i) {
-        const auto* a=run.actor(i);
-        return a && a->alive && a->hp>0.f;
-    }
-    static size_t first(const LegionDefense& run) {
-        for(const auto i:run.lineup()) if(live(run,i)) return i;
-        return missing;
-    }
-    void cycle(const LegionDefense& run,int d) {
-        const auto& lineup=run.lineup();
-        const int n=static_cast<int>(lineup.size());
-        if(n==0){target_=missing;return;}
-        const auto it=std::find(lineup.begin(),lineup.end(),target_);
-        if(it==lineup.end()){target_=first(run);return;}
-        const int from=static_cast<int>(it-lineup.begin());
-        for(int step=1;step<=n;++step) {
-            const auto i=lineup[static_cast<size_t>((from+d*step+n)%n)];
-            if(live(run,i)){target_=i;message_.clear();return;}
-        }
-        target_=missing;
-    }
+
 };
 } // namespace dt::win
