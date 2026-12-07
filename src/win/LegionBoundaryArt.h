@@ -66,6 +66,7 @@ inline constexpr float pigment[5][3]={{92,165,211},{37,134,255},{53,56,255},
 struct Sample {
     float cut=0.f,wall=0.f,lip=0.f,glow=0.f,lipDark=0.f,variation=0.f,flare=0.f,pool=0.f,depth=0.f;
     int left=0,right=0;
+    float reflected=0.f,caustics=0.f;
 };
 inline Sample shade(const Seam& seam,float cross,float along,float roadDistance,
                     int first,int second,unsigned grain,bool vertical) {
@@ -99,11 +100,18 @@ inline Sample shade(const Seam& seam,float cross,float along,float roadDistance,
     const float filled=1.f-smooth((std::abs(u-.15f)-liquidLimit)/.18f);
     const float depth=.33f+.39f*(1.f-smooth(std::abs(u-.21f)/.85f))+
         .12f*std::sin(along*.061f+u*4.7f)+.06f*grain01;
+    // A broken warm bounce on the rock keeps the slit dimensional, rather than painting a halo
+    // over both sectors. Alternating shallow bands read as refracted light through liquid.
+    const float bounced=smooth((v-.67f)/.35f)*(1.f-smooth((v-1.01f)/.78f))*
+                        strength*(.32f+.68f*pulse)*(offset<0.f?1.f:.57f);
+    const float lattice=std::sin(along*.125f+u*9.f)+.56f*std::sin(along*.069f-u*13.f);
+    const float caustic=(1.f-smooth((std::abs(lattice)-.08f)/.42f))*
+                         filled*opening*strength*(.23f+.77f*pulse);
     return {std::max(opening,branch)*strength,inner*strength*stratum,
             .53f*rim*(offset<0.f?.32f+.68f*seam.facet:.28f)+talus,
             (1.f-smooth((d-width*.25f)/(width+28.f)))*strength*pulse,
             rim*(offset>0.f?.68f:.32f),seam.tint,
-            (beam*.53f+core*.37f)*pulse*strength,filled*opening*strength*.91f,depth,first,second};
+            (beam*.53f+core*.37f)*pulse*strength,filled*opening*strength*.91f,depth,first,second,bounced,caustic};
 }
 inline float apply(const Sample& s,int ch,float surface) {
     const float c=pigment[s.left][ch]*(1.f-s.variation)+pigment[s.right][ch]*s.variation;
@@ -115,7 +123,10 @@ inline float apply(const Sample& s,int ch,float surface) {
     const float energy=(goldenFoam[ch]*.92f+c*.08f)*(.31f*s.flare+.058f*s.glow);
     const float bank=rock*(1.f-.38f*s.lipDark)+light;
     const float basin=deepGold[ch]+(litGold[ch]-deepGold[ch])*s.depth;
-    return bank*(1.f-s.pool)+basin*s.pool+energy;
+    constexpr float warmBounce[3]={42.f,124.f,202.f};
+    constexpr float refractedGold[3]={76.f,171.f,221.f};
+    return bank*(1.f-s.pool)+basin*s.pool+energy+
+           warmBounce[ch]*(.31f*s.reflected)+refractedGold[ch]*(.19f*s.caustics);
 }
 
 class Vents {
@@ -133,7 +144,7 @@ class Vents {
         if(tile->LockBits(&r,ImageLockModeWrite,PixelFormat32bppPARGB,&bits)!=Ok) return nullptr;
         const float phase=(f+.5f)*6.2831853f/frames;
         for(int x=0;x<w;++x) {
-            const float u=(x+.5f)/w,centered=(u-.5f)*2.f;
+            const float u=(x+.5f)/w;
             const float taper=smooth(u/.21f)*smooth((1.f-u)/.19f);
             const float primary=std::sin(u*9.3f-phase);
             const float surge=smooth((primary+.12f)/1.1f);
@@ -144,28 +155,65 @@ class Vents {
             const float foamBreak=.52f+.48f*smooth((noise(u*13.5f,513)-.30f)/.52f);
             const float spray=crest+.084f+.055f*std::sin(u*12.4f-phase*2.f-1.4f);
             const float rag=.75f+.25f*noise(u*10.f,273);
+            const float crossWake=.28f+.12f*std::sin(u*11.f-phase*1.0f+.35f)+
+                                  .023f*std::sin(u*20.f+phase*2.f);
+            const float haloHeight=crest+.040f;
+            // Discrete, staggered amber droplets. Seeded phase gives rise, a slow turn, then fall
+            // with no randomness between frames and no extra runtime particle draws.
+            struct Droplet {float x,y,power,squash;};
+            std::array<Droplet,5> drop{};
+            for(int d=0;d<static_cast<int>(drop.size());++d) {
+                const float r=static_cast<float>(d);
+                const float life=std::fmod((f+.5f)/frames*(d==2?2.f:1.f)+.26f*r+.13f,1.f);
+                const float intensity=smooth(life/.19f)*(1.f-smooth((life-.53f)/.47f));
+                drop[d]={.18f+.16f*r+.043f*std::sin(life*3.14f+r),
+                    .54f+(.30f+.02f*std::sin(r))*4.f*life*(1.f-life)+.021f*std::sin(r*2.f),
+                    intensity*(.68f+.32f*random(d,677u)),.71f+.39f*random(d,379u)};
+            }
             for(int y=0;y<h;++y) {
                 const float height=1.f-(y+.5f)/h;
                 auto* px=static_cast<BYTE*>(bits.Scan0)+y*bits.Stride+x*4;
                 const auto ridge=[&](float at,float width) {
                     return 1.f-smooth(std::abs(height-at)/width);
                 };
-                // Broad moving liquid surface beneath a broken cap, not disconnected glowing wires.
-                const float filled=(1.f-smooth((height-crest+.031f)/.065f))*smooth(height/.29f);
-                const float swell=filled*(.16f+.13f*surge+.075f*ridge(wake,.19f));
-                const float underCap=ridge(crest-.060f,.104f)*(.095f+.090f*surge);
-                const float cap=ridge(crest,.059f)*(.27f+.31f*surge)*foamBreak;
-                const float insideRipple=ridge(wake,.046f)*.13f*filled;
-                const float mist=ridge(spray,.068f)*.12f*surge*foamBreak;
-                const float envelope=taper*rag*smooth(height/.10f);
-                const float strength=(.84f+.16f*std::cos(centered*3.f+phase));
-                const float alpha=std::clamp((swell+underCap+cap+insideRipple+mist)*envelope*strength,0.f,.79f);
-                const float white=std::min(.88f,(cap+insideRipple)*1.57f);
-                const float lift=smooth(height/.65f);
-                px[0]=static_cast<BYTE>((33.f+14.f*lift+175.f*white)*alpha);
-                px[1]=static_cast<BYTE>((118.f+43.f*lift+83.f*white)*alpha);
-                px[2]=static_cast<BYTE>((204.f+14.f*lift+36.f*white)*alpha);
-                px[3]=static_cast<BYTE>(255.f*alpha);
+                // Far to near: warm vapor, luminous volume, under-surface interference,
+                // hot overflow/foam, and the pinpoints above it. Bake the stack into one tile.
+                float col[4]={};
+                const auto over=[&](float b,float g,float r,float a) {
+                    a=std::clamp(a,0.f,.88f);
+                    const float remain=1.f-a;
+                    col[0]=b*a+col[0]*remain;col[1]=g*a+col[1]*remain;
+                    col[2]=r*a+col[2]*remain;col[3]=a+col[3]*remain;
+                };
+                const float envelope=taper*rag*smooth(height/.095f);
+                const float filled=(1.f-smooth((height-crest+.026f)/.065f))*smooth(height/.25f);
+                const float glow=ridge(haloHeight,.24f)*(.09f+.18f*surge);
+                const float hang=ridge(spray,.105f)*.12f*surge*foamBreak;
+                over(65.f,160.f,255.f,(glow+hang)*envelope);
+                const float volume=filled*(.15f+.16f*surge+.09f*ridge(wake,.19f));
+                over(43.f,150.f,238.f,volume*envelope);
+                const float crossing=(1.f-smooth(std::abs(crossWake-wake)/.15f));
+                const float ripple=(.19f*ridge(wake,.048f)+.15f*ridge(crossWake,.036f))*
+                                    (.37f+.63f*crossing)*filled;
+                over(125.f,214.f,253.f,ripple*envelope);
+                const float shoulder=ridge(crest-.061f,.11f)*(.12f+.16f*surge);
+                const float crestBreak=.45f+.55f*smooth((noise(u*22.f+1.32f*std::sin(phase),791)-.23f)/.52f);
+                const float cap=ridge(crest,.037f)*(.32f+.47f*surge)*foamBreak*crestBreak;
+                const float nearSpill=ridge(crest+.063f,.060f)*.12f*surge*
+                      smooth((std::sin(u*25.f-phase*2.f)-.06f)/.9f);
+                over(102.f,191.f,255.f,(shoulder+nearSpill)*envelope);
+                over(184.f,236.f,255.f,cap*envelope);
+                float points=0.f,afterglow=0.f;
+                for(const auto& d:drop) {
+                    const float dx=(u-d.x)*64.f,dy=(height-d.y)*52.f*d.squash;
+                    const float dist=dx*dx+dy*dy;
+                    points=std::max(points,d.power*(1.f-smooth((dist-.12f)/2.35f)));
+                    afterglow=std::max(afterglow,d.power*(1.f-smooth(dist/12.f)));
+                }
+                over(70.f,179.f,255.f,afterglow*.24f);
+                over(197.f,246.f,255.f,points*.82f);
+                for(int ch=0;ch<3;++ch) px[ch]=static_cast<BYTE>(std::clamp(col[ch]+.5f,0.f,255.f));
+                px[3]=static_cast<BYTE>(std::clamp(col[3]*255.f+.5f,0.f,255.f));
             }
         }
         tile->UnlockBits(&bits);
