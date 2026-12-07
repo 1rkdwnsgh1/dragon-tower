@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "Species.h"  // AnimDef, AnimState
 
@@ -39,6 +40,55 @@ struct EnemyAttackDef {
     float arc = 100.f;       // Swing: 부채꼴 각도(도)
     float offset = 36.f;     // Slam: 원 중심이 몸 앞으로 떨어진 거리
     float shotSpeed = 420.f; // Shot: 투사체 속도(px/초)
+};
+
+// T8-2(2026-12-01): 보스 스킬. enemy.txt 의 [skill.N] 구역. 보스는 쿨이 돌 때마다 쓸 수 있는
+// 스킬을 차례로 돌려 쓴다. [skill.N] 이 하나도 없는 보스는 예전 수호자 패턴(광선·낙석·내려찍기)을 쓴다.
+// 모든 스킬은 예고(원·줄·부채꼴·고리)가 먼저 보이고 windup 이 끝나는 순간 판정한다.
+enum class BossSkillKind {
+    Swing,   // 앞쪽 부채꼴
+    Slam,    // 자기 둘레(offset=0) 또는 앞쪽 원
+    Thrust,  // 앞쪽 줄
+    Shot,    // 투사체 count 개를 spread 각도로
+    Charge,  // 긴 줄 예고 → 예고 끝에 줄 끝까지 달려가며 판정
+    Drop,    // 드래곤 자리에 원 count 개(interval 초 간격). jump=yes 면 보스가 첫 원으로 뛰어든다
+    Rune,    // 드래곤 자리 가운데 1개 + 둘레 count-1 개 원이 interval 간격으로 터진다
+    Pool,    // 드래곤 둘레에 웅덩이 count 개. 예고 뒤 duration 초 동안 남아 dps 피해
+    Wave,    // 자기 자리에서 줄 count 개를 spread 각도로 뻗는다
+    Cone,    // 큰 부채꼴(광선)
+    Ring,    // 도넛(가운데 inner 반경은 안전)
+    Summon,  // summon 적 summon_count 마리. 나타날 자리를 먼저 보여 준다
+};
+
+struct BossSkillDef {
+    std::string name;            // 화면에 띄울 이름(비어 있으면 안 띄움)
+    BossSkillKind kind = BossSkillKind::Slam;
+    float windup = 1.0f;
+    float cooldown = 2.5f;       // 이 스킬 뒤 다음 스킬까지
+    float power = 1.0f;          // 피해 = 보스 공격력 × power
+    float radius = 80.f;         // 원 반경 / 줄 반폭 / 고리 바깥 반경
+    float inner = 0.f;           // 고리 안쪽(안전) 반경
+    float length = 300.f;        // 줄·부채꼴 길이, 돌진 거리
+    float arc = 90.f;            // 부채꼴 각도
+    float offset = 0.f;          // Slam: 몸 앞으로 떨어진 거리
+    int count = 1;               // Shot·Drop·Rune·Pool·Wave 개수
+    float spread = 30.f;         // Shot·Wave 사이 각도(도), Rune·Pool 흩어지는 거리(px)
+    float interval = 0.f;        // Drop·Rune 원 사이 시간차
+    float shotSpeed = 420.f;
+    float duration = 4.f;        // Pool 남는 시간
+    float dps = 0.3f;            // Pool 초당 피해(보스 공격력 배수)
+    bool jump = false;           // Drop: 보스가 첫 원으로 뛰어든다
+    float minRange = 0.f;        // 드래곤이 이 거리보다 가까우면 안 쓴다(0 = 제한 없음)
+    float maxRange = 0.f;        // 드래곤이 이 거리보다 멀면 안 쓴다(0 = 제한 없음)
+    std::string summonKey;
+    int summonCount = 0;
+    int summonLevelDrop = 5;     // 부하 레벨 = 보스 레벨 − 이 값
+    // 그림(있을 때만): 몸 동작 skill_<motion>.png, 판정·발사 순간 효과 fx_<fx>.png,
+    // 투사체 fx_<projectile>.png(오른쪽으로 날아가는 그림), 웅덩이 fx_<pool_fx>.png
+    std::string motion, fx, projectile, poolFx;
+    int hitFrame = 0;            // motion 시트의 판정 칸(1부터). 0 이면 처음부터 재생
+    float motionFps = 12.f;
+    float fxScale = 1.f;
 };
 
 struct EnemyDef {
@@ -86,6 +136,7 @@ struct EnemyDef {
     float splitGuard = 0.f;
 
     EnemyAttackDef attack;
+    std::vector<BossSkillDef> bossSkills;  // [skill.N] — role=boss 에서만 쓴다
     // [anim.attack] hit_frame — 공격 시트에서 판정이 나는 칸(1부터). 0 이면 시트를 처음부터 재생한다.
     // 예고가 끝나는 순간 이 칸이 보이도록 재생 시작을 늦춘다(그리는 쪽).
     int attackHitFrame = 0;
