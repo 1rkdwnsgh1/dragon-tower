@@ -3211,8 +3211,9 @@ static void testSharedBreathRules() {
                 add(w,defaultMelee(),15,center + Vec2{-13.f*sign,0.f});
                 add(w,defaultMelee(),15,center + Vec2{-85.f*sign,0.f});
                 add(w,defaultMelee(),15,center + Vec2{205.f*sign,-8.f});
+                const float attackAtCast = w.dragon().attack();
                 tick(w);
-                const float hp = 10000.f - mitigate(w.dragon().attack()*it->power /
+                const float hp = 10000.f - mitigate(attackAtCast*it->power /
                     (it->sustainedBreath || it->demonBackdraft ? BreathCast::sustainedTicks : 1),0.f);
                 CHECK(std::fabs(w.enemies()[0].hp-hp) < .02f);
                 CHECK(w.enemies()[1].hp == 10000.f);
