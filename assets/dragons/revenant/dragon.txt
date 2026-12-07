@@ -423,3 +423,11 @@ motion_frames=4
 motion_fps=8
 motion_frame_w=256
 motion_render_scale=1.3500
+
+[skill.13]
+name=선왕의 현신
+desc=현재 위치에 영체를 소환해 기억된 일반 공격 스킬을 70% 위력으로 한 번 재현한다. 골각 사출, 궁극기, 소환기와 영혼의 족쇄는 기억하지 않는다.
+kind=Burst
+ancestral_manifestation=yes
+level=13
+cooldown=18

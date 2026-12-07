@@ -3426,7 +3426,74 @@ static void testTimedHit() {
     CHECK(ended.dragon().skillCd[0] == 0.f);
 }
 
-static void testRevenantShackles() {
+static void testRevenantManifestation() {
+    Species species{};
+    loadDragonFolders("assets/dragons");
+    loadEnemyFolders("assets/enemies");
+    CHECK(speciesFromKey("revenant",species));
+    const auto& skills=speciesDef(species).skills;
+    CHECK(skills.size()>=13 && skills[12].ancestralManifestation);
+    if (skills.size()<13) return;
+    auto make=[&]() {
+        World w;
+        w.setBounds({0,0,960,360});
+        w.setupDragon(species,20,-1.f,{420.f,240.f});
+        w.dragon().basicCd=100.f;
+        w.setSlots({1,12,10,11});
+        return w;
+    };
+    auto target=[](World& w,float x) {
+        auto& e=w.spawnEnemy(defaultMelee(),8,{x,240.f});
+        e.hp=e.maxHp=100000.f;e.stun=100.f;e.speed=0.f;e.def=0.f;
+    };
+    auto press=[](World& w,int slot) {
+        PlayerInput p{};p.skill[static_cast<size_t>(slot)]=true;
+        w.updateCombat(0.f,CombatMode::Direct,p);
+    };
+    auto tick=[](World& w,int n) {
+        for(int i=0;i<n;++i) {w.updateCombat(.02f,CombatMode::Direct,{});w.updateFx(.02f);}
+    };
+    World main=make();target(main,515.f);
+    press(main,1);
+    CHECK(main.manifestations().empty() && main.dragon().skillCd[12]==0.f);
+    press(main,0);
+    CHECK(main.dragon().lastManifestationSkill==1 && main.dots().size()==1);
+    press(main,1);
+    CHECK(main.manifestations().size()==1);
+    if (main.manifestations().empty()) return;
+    CHECK(main.manifestations().front().proxy.pos.x==420.f);
+    const float originalDps=main.dots().front().dps;
+    const float originalCd=main.dragon().skillCd[1];
+    main.dragon().pos.x=200.f;
+    tick(main,55);
+    CHECK(main.dots().size()==1 && !main.manifestations().front().emitted);
+    tick(main,12);
+    CHECK(main.manifestations().front().emitted && main.dots().size()==2);
+    if (main.dots().size()==2) {
+        CHECK(std::fabs(main.dots().back().dps/originalDps-.70f)<.001f);
+        CHECK(main.dots().back().appliesCurse && main.dots().back().manifested);
+    }
+    CHECK(main.dragon().lastManifestationSkill==1 && main.dragon().pos.x==200.f);
+    CHECK(main.dragon().skillCd[1]<originalCd);
+    tick(main,120);
+    CHECK(main.manifestations().empty());
+    CHECK(std::any_of(main.dots().begin(),main.dots().end(),[](const DotZone& z){return z.manifested;}));
+    main.updateFx(0.f,true);
+    CHECK(std::none_of(main.dots().begin(),main.dots().end(),[](const DotZone& z){return z.manifested;}));
+
+    World transform=make();target(transform,505.f);press(transform,0);press(transform,2);
+    CHECK(transform.dragon().lastManifestationSkill==1);
+    World excluded=make();press(excluded,2);
+    CHECK(excluded.dragon().awakened && excluded.dragon().lastManifestationSkill==-1);
+    World noTarget=make();target(noTarget,505.f);press(noTarget,0);press(noTarget,1);
+    CHECK(noTarget.manifestations().size()==1);
+    noTarget.enemiesMutable().front().alive=false;
+    tick(noTarget,65);
+    CHECK(noTarget.dragon().skillCd[12]==0.f);
+    CHECK(noTarget.manifestations().empty() || !noTarget.manifestations().front().emitted);
+}
+
+void testRevenantShackles() {
     loadDragonFolders("assets/dragons");
     loadEnemyFolders("assets/enemies");
     Species species{};
@@ -7403,6 +7470,11 @@ int main(int argc, char** argv) {
         testRevenantSouls("assets");
         std::printf("%d passed, %d failed\n", g_passed, g_failed);
         return g_failed == 0 ? 0 : 1;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--revenant-manifestation") {
+        testRevenantManifestation();
+        std::printf("%d passed, %d failed\n",g_passed,g_failed);
+        return g_failed==0?0:1;
     }
     if (argc == 2 && std::string(argv[1]) == "--revenant-shackles") {
         testRevenantShackles();

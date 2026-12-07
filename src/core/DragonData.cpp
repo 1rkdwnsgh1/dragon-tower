@@ -251,6 +251,7 @@ DragonParseResult parseDragonText(const std::string& text, const std::string& fo
             else if (key == "fx_alpha") ok = parseFloat(val, s.fxAlpha);
             else if (key == "detonate_curse") ok = parseBool(val, s.detonatesCurse);
     else if (key == "soul_shackles") ok = parseBool(val, s.soulShackles);
+    else if (key == "ancestral_manifestation") ok = parseBool(val, s.ancestralManifestation);
             else if (key == "apply_curse") ok = parseBool(val, s.appliesCurse);
             else if (key == "procession_shots") {
                 int value = 0;

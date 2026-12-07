@@ -339,6 +339,7 @@ struct Projectile {
     std::optional<WingGustFlight> wingGust;
     MoltenCastRef molten{};
     int defenseDamageOwner = -1;
+    bool manifested = false;
 };
 
 // Standing source aligned to the standard 256px revenant cell at 126% scale.
@@ -391,6 +392,7 @@ struct DotZone {
     float startDelay = 0.f;  // Time before impact within the first simulation step.
     std::optional<BloodsealZone> bloodseal;
     int defenseDamageOwner = -1;
+    bool manifested = false;
 };
 
 struct DemonRecallAnchor {
@@ -451,6 +453,7 @@ struct Fx {
     std::optional<Species> casterSpecies;
     FxPhase phase() const;
     float phaseProgress() const;  // 지금 단계 안에서 0..1
+    bool manifested = false;
 };
 
 struct SoulShackleNode {
@@ -710,6 +713,7 @@ struct DragonActor {
     // 크기는 setupDragon에서 그 종의 스킬 수에 맞춘다.
     std::vector<float> skillCd;
     // 지금 재생 중인 스킬 전용 본체 모션의 스킬 번호. -1이면 공용 attack 시트를 쓴다.
+    int lastManifestationSkill = -1;
     int skillMotion = -1;
     std::optional<BreathCast> breath;
     std::optional<DemonRecallAnchor> recallAnchor;
@@ -746,6 +750,17 @@ struct DragonActor {
     float groundY = 0.f;       // 걷는 높이. 걷기는 이 높이에서 수평으로만 움직인다
     float restTime = 0.f;      // v0.9 쉬는 행동을 이어 온 시간. 길어지면 엎드린다
     bool held = false;         // v0.9 사람이 마우스로 잡고 있는 중(자동 행동을 멈춘다)
+};
+
+struct AncestralManifestation {
+    static constexpr float release = 1.24f;
+    static constexpr float end = 3.6f;
+    DragonActor proxy{};
+    int owner = -1;
+    int skill = -1;
+    int summon = -1;
+    float age = 0.f;
+    bool emitted = false;
 };
 
 enum class WorldEventType { EnemyKilled, DragonDied, EnemySpawned, TerrainGuard };
@@ -878,6 +893,7 @@ public:
     float skillRange(const SkillDef& s) const;
     float skillRadius(const SkillDef& s) const { return s.scaleWithSize ? s.radius * sizeScale_ : s.radius; }
     std::optional<SoulfireBeam> soulfireBeam(bool includeLanding = false) const;
+    std::optional<SoulfireBeam> soulfireBeamFor(const DragonActor& d, bool includeLanding = false) const;
     float sizeScale() const { return sizeScale_; }
     const std::array<int, kSkillSlots>& slots() const { return slots_; }
     // 칸 번호 -> 스킬 목록 번호. 빈 칸이면 -1.
@@ -893,7 +909,7 @@ public:
     float moltenStatusRemaining(const Enemy& enemy) const;
     // 화면에 아직 움직이는 효과·글자가 남아 있는가(조용할 때 그리기를 줄이는 판단에 쓴다)
     bool hasActiveFx() const {
-        if (!fx_.empty() || !texts_.empty() || !soulShackles_.empty() || dragon_.riftLash || dragon_.recallFlight || dragon_.recallAnchor) return true;
+        if (!fx_.empty() || !texts_.empty() || !soulShackles_.empty() || !manifestations_.empty() || dragon_.riftLash || dragon_.recallFlight || dragon_.recallAnchor) return true;
         for (const auto& member : party_)
             if (member.actor.riftLash || member.actor.recallFlight || member.actor.recallAnchor) return true;
         return false;
@@ -907,6 +923,7 @@ public:
     const std::vector<DotZone>& dots() const { return dots_; }
     const std::vector<Fx>& fx() const { return fx_; }
     const std::vector<SoulShackle>& soulShackles() const { return soulShackles_; }
+    const std::vector<AncestralManifestation>& manifestations() const { return manifestations_; }
     const std::vector<FloatText>& texts() const { return texts_; }
 
     void addText(const std::string& text, Vec2 pos, uint32_t color, float size = 16.f, float dur = 1.0f);
@@ -1006,6 +1023,9 @@ private:
     void recordSoulShackleDamage(const Enemy& source, float lostHp);
     void addSoulTear(const Enemy& e, bool primary);
     void advanceSoulShackles(float dt);
+    bool canManifest(const DragonActor& owner, int slot) const;
+    void advanceManifestations(float dt);
+    void clearManifestations();
     void basicAttack(float dt);
     void advanceSteelAttack(float dt);
     void advanceCoreOverheat(float dt);
@@ -1060,6 +1080,20 @@ private:
     std::vector<DotZone> dots_;
     std::vector<Fx> fx_;
     std::vector<SoulShackle> soulShackles_;
+    std::vector<AncestralManifestation> manifestations_;
+    DragonActor* manifestationDamageActor_ = nullptr;
+    DragonActor* manifestationOwner(int owner) {
+        return owner==swappedAlly_ || owner<0 ? &dragon_ :
+            owner<static_cast<int>(party_.size()) ? &party_[static_cast<size_t>(owner)].actor : nullptr;
+    }
+    struct ManifestationCredit {
+        DragonActor*& slot;
+        DragonActor* previous;
+        ManifestationCredit(DragonActor*& where, DragonActor* owner):slot(where),previous(where) {
+            if(owner) slot=owner;
+        }
+        ~ManifestationCredit(){slot=previous;}
+    };
     std::vector<FloatText> texts_;
     std::vector<WorldEvent> events_;
     bool defenseCombat_ = false;

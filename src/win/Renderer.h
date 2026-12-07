@@ -170,7 +170,8 @@ private:
     void drawSoulfireImpact(Gdiplus::Graphics& g, const World& w, const Sprites& sprites);
     void drawSoulfireBodyVfx(Gdiplus::Graphics& g, const DragonActor& d, const Sprites& sprites,
                             const std::string& key, int frame, Vec2 center, float size, bool flip, bool front);
-    void drawSoulfireBreath(Gdiplus::Graphics& g, const World& w, const Sprites& sprites);
+    void drawSoulfireBreath(Gdiplus::Graphics& g, const World& w, const Sprites& sprites,
+                            const DragonActor* actor=nullptr);
     void drawDotZones(Gdiplus::Graphics& g, const World& w, const Sprites& sprites, float time);
     void drawBreath(Gdiplus::Graphics& g, const DragonActor& dragon, const Sprites& sprites, float charScale);
     // 장착한 숨결이 있으면 지금 배율의 16장을 뒤에서 미리 만들어 둔다(첫 숨결이 끊기지 않게).

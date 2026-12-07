@@ -2576,10 +2576,10 @@ void Renderer::drawSoulfireImpact(Graphics& g, const World& w, const Sprites& sp
                    contact->ground.y + (0.5f - 700.f / 1024.f) * h, h, cast.facingLeft, 0.f, alpha);
 }
 
-void Renderer::drawSoulfireBreath(Graphics& g, const World& w, const Sprites& sprites) {
-    const auto beam = w.soulfireBeam();
+void Renderer::drawSoulfireBreath(Graphics& g, const World& w, const Sprites& sprites,const DragonActor* actor) {
+    const DragonActor& d = actor ? *actor : w.dragon();
+    const auto beam = w.soulfireBeamFor(d);
     if (!beam) return;
-    const DragonActor& d = w.dragon();
     const SkillCast& cast = *d.skillCast;
     const SpeciesDef& species = speciesDef(d.species);
     const SkillDef& skill = species.skills[cast.skill];
@@ -3816,6 +3816,37 @@ static void drawRecallTransit(Graphics& g, const Fx& fx) {
 
 void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const SpeciesDef& sp, float charScale,
                       bool inFront,twinShearArt::SurfaceView raster) {
+    if (!w.manifestations().empty()) {
+        const auto body=sprites.fxSheet("revenant","manifestation_body");
+        const auto aura=sprites.fxSheet("revenant","manifestation_aura");
+        const auto vanish=sprites.fxSheet("revenant","manifestation_vanish");
+        const auto eased=[](float f){f=std::clamp(f,0.f,1.f);return f*f*(3.f-2.f*f);};
+        for (const auto& m:w.manifestations()) {
+            const auto& a=m.proxy;
+            if (!inFront) {
+                if (a.breath) drawBreath(g,a,sprites,charScale);
+                if (a.skillCast && a.skillCast->soulfireCastId) drawSoulfireBreath(g,w,sprites,&a);
+                continue;
+            }
+            const bool left=a.facing.x<0.f;
+            const float h=130.f*charScale;
+            const float lift=a.skillCast && a.skillCast->soulfireCastId
+                ? std::sin(std::clamp(a.skillCast->elapsed/a.skillCast->lockTime,0.f,1.f)*kPi)*34.f*charScale:0.f;
+            const float foot=a.pos.y+cfg::kDragonRadius-lift;
+            const float phase=m.age;
+            const float alpha=eased((phase-.17f)/.60f)*(1.f-eased((phase-2.0f)/.47f));
+            if (body.bmp && alpha>.002f) {
+                const int pose=std::clamp(static_cast<int>((phase-.86f)*25.f),0,body.frames-1);
+                drawSheetFrame(g,body,pose,a.pos.x,foot-h*(128.f/144.f-.5f),h,left,0.f,.97f*alpha);
+            }
+            const float veil=eased((phase-.20f)/.59f)*(1.f-eased((phase-2.03f)/.84f));
+            if(aura.bmp && veil>.002f) drawSheetFrame(g,aura,static_cast<int>(phase*50.f)%aura.frames,
+                a.pos.x,foot-h*(244.f/272.f-.5f),h,left,0.f,veil);
+            const int endFrame=static_cast<int>((phase-1.64f)*50.f);
+            if(vanish.bmp && phase>=1.64f && endFrame>=0 && endFrame<vanish.frames)
+                drawSheetFrame(g,vanish,endFrame,a.pos.x,foot-h*(244.f/272.f-.5f),h,left,0.f,1.f);
+        }
+    }
     const auto drawEmber = [&](const DragonActor& caster) {
         if (!caster.alive || !caster.emberSweep) return;
         using namespace emberSweep;
@@ -4523,6 +4554,12 @@ void Renderer::drawSkillTooltip(Graphics& g, const SpeciesDef& species, const Dr
         detail += "\n영혼 " + std::to_string(kUltimateSoulCost) + "개 필요";
     if (!locked && skill.demonRedLaw)
         detail += "\n심연각인 " + std::to_string(abyss::cap) + "개 필요";
+    if (!locked && skill.ancestralManifestation) {
+        const auto& known=speciesDef(actor.species).skills;
+        const int recorded=actor.lastManifestationSkill;
+        detail += recorded>=0 && recorded<static_cast<int>(known.size())
+            ? "\n복제 예정: " + known[static_cast<size_t>(recorded)].name : "\n복제 기록 없음";
+    }
     std::string desc = skill.desc.empty() ? "등록된 효과 설명이 없어." : skill.desc;
     if (passive && skill.kind == SkillKind::PassiveStat && !skill.demonAbyssLedger) {
         const bool additive = skill.stat == StatKind::Dodge || skill.stat == StatKind::Regen;

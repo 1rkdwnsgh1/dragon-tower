@@ -608,6 +608,24 @@ const std::string& soulfireLayerKey(int variant, SoulfirePass pass) {
 }
 
 void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& def, const std::string& label) {
+    if (std::any_of(def.skills.begin(),def.skills.end(),[](const SkillDef& s){return s.ancestralManifestation;})) {
+        const auto loadAtlas=[&](const char* key,int frames,int cols) {
+            const auto file=std::string("fx_")+key+".png";
+            auto bmp=loadPng(dir/file,detachFiles_);
+            if (!bmp || bmp->GetWidth()!=static_cast<unsigned>(192*cols) ||
+                bmp->GetHeight()!=static_cast<unsigned>(144*((frames+cols-1)/cols))) {
+                warnings_.push_back(label+"/"+file+": invalid manifestation atlas");
+                return;
+            }
+            SheetData data;
+            data.frames=frames;data.frameW=192;data.frameH=144;data.columns=cols;
+            data.bmp=std::move(bmp);
+            sheets_[def.key+"/fx_"+key]=std::move(data);
+        };
+        loadAtlas("manifestation_body",24,8);
+        loadAtlas("manifestation_aura",67,10);
+        loadAtlas("manifestation_vanish",97,10);
+    }
     if (std::any_of(def.skills.begin(),def.skills.end(),[](const SkillDef& s){return s.soulShackles;})) {
         for (const std::string key: {"shackles_chain","shackles_pulse","shackles_veil"}) {
             const auto name="fx_"+key;

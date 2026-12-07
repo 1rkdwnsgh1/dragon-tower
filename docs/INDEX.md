@@ -88,3 +88,5 @@
 1. **이 문서의 "전체 문서"와 라우팅 표에 추가한다.** 다른 곳에는 목록을 만들지 않는다.
 2. 같은 결정·규칙을 두 곳에 적지 않는다. 필요하면 한 줄 요약 + 링크.
 3. 결정이 끝난 심의 문서는 결정만 [decisions.md](decisions.md) 로 옮기고 본문은 `archive/` 로 내린다.
+
+- [선왕의 현신](characters/revenant-manifestation.md)

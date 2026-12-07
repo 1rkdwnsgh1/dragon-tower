@@ -1327,6 +1327,74 @@ int captureSoulShackles(const fs::path& assets,const fs::path& output) {
     return seen==7?0:6;
 }
 
+int captureManifestation(const fs::path& assets,const fs::path& output) {
+    loadDragonFolders(assets/"dragons");
+    loadEnemyFolders(assets/"enemies");
+    Species species{};
+    if(!speciesFromKey("revenant",species)) return 2;
+    Sprites sprites;
+    sprites.load(assets);
+    for(const auto* key:{"manifestation_body","manifestation_aura","manifestation_vanish"})
+        if(!sprites.fxSheet("revenant",key).bmp) return 3;
+    Renderer renderer;
+    if(!renderer.init()) return 3;
+    constexpr int width=920, height=300;
+    constexpr float step=1.f/50.f;
+    World world;
+    world.setBounds({0.f,0.f,static_cast<float>(width),static_cast<float>(height)});
+    world.setupDragon(species,20,-1.f,{330.f,227.f});
+    world.setSlots({1,12,-1,-1});
+    world.dragon().basicCd=100.f;
+    const char* keys[]{"goblin","ogre","slime"};
+    for(int i=0;i<3;++i) {
+        EnemyKind kind=defaultMelee();
+        enemyFromKey(keys[i],kind);
+        const float xpos[]={546.f,620.f,736.f};
+        auto& target=world.spawnEnemy(kind,8,{xpos[i],248.f-enemyDef(kind).radius});
+        target.hp=target.maxHp=100000.f;target.stun=100.f;target.facing=-1.f;
+        target.curseStacks=3;target.curseRemaining=8.;
+    }
+    std::error_code ec;
+    fs::create_directories(output,ec);
+    if(ec) return 4;
+    CLSID png{};
+    if(FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png))) return 4;
+    bool seen=false;
+    // Prime the recorded skill far behind the summon, then move to the capture lane.
+    auto& decoy=world.spawnEnemy(defaultMelee(),8,{78.f,227.f},false);
+    decoy.stun=100.f;decoy.hp=100000.f;
+    world.dragon().pos.x=100.f;
+    PlayerInput prime{};
+    prime.skill[0]=true;
+    world.updateCombat(0.f,CombatMode::Direct,prime);
+    if(world.dragon().lastManifestationSkill!=1) return 7;
+    decoy.alive=false;
+    world.updateCombat(6.f,CombatMode::Direct,{});
+    world.updateFx(6.f);
+    world.dragon().pos.x=330.f;
+    for(int f=0;f<192;++f) {
+        PlayerInput in{};
+        in.skill[1]=f==0;
+        if (f>30 && f<76) in.moveX=-1.f;
+        world.updateCombat(step,CombatMode::Direct,in);
+        world.updateFx(step);
+        seen=seen||std::any_of(world.dots().begin(),world.dots().end(),[](const auto& z){return z.manifested;});
+        Bitmap bitmap(width,height,PixelFormat32bppPARGB);
+        {
+            Graphics g(&bitmap);
+            LinearGradientBrush sky(Point(0,0),Point(0,height),Color(18,25,37),Color(43,55,67));
+            g.FillRectangle(&sky,0,0,width,height);
+            SolidBrush floor(Color(22,33,43));g.FillRectangle(&floor,0,248,width,52);
+            g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            renderer.drawAnimationPreview(g,world,sprites,f*step,true,true,1.f,true,false,false,{},true);
+        }
+        const auto name=std::to_wstring(1000+f).substr(1)+L".png";
+        if(bitmap.Save((output/name).c_str(),&png,nullptr)!=Ok) return 5;
+    }
+    return seen?0:6;
+}
+
 int captureSelection(const fs::path& assets, const fs::path& output, int floor) {
     loadDragonFolders(assets / "dragons");
     loadEnemyFolders(assets / "enemies");
@@ -1385,7 +1453,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const bool legion = args && count == 4 && std::wstring(args[1]) == L"--legion-capture";
         const bool skillHover = args && count == 4 && std::wstring(args[1]) == L"--skill-hover-capture";
         const bool shackles = args && count == 4 && std::wstring(args[1]) == L"--shackles-capture";
-        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion || skillHover || shackles;
+        const bool manifestation = args && count == 4 && std::wstring(args[1]) == L"--manifestation-capture";
+        const bool batch = manifestation || capture || towerCapture || speciesCapture || partyStress || partyStages || legion || skillHover || shackles;
         const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
         const std::filesystem::path jobs = batch ? args[3] : L"";
         int numberValue = 25;
@@ -1410,6 +1479,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
             dt::win::Sprites sprites;
             sprites.load(initial);
             status = dt::win::LegionDefenseWindow::capture(jobs,sprites,roster);
+        } else if (manifestation) {
+            status = dt::win::captureManifestation(initial, jobs);
         } else if (shackles) {
             status = dt::win::captureSoulShackles(initial, jobs);
         } else if (skillHover) {
