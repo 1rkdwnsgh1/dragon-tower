@@ -1303,9 +1303,10 @@ int captureSoulShackles(const fs::path& assets,const fs::path& output) {
     CLSID png{};
     if(FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png))) return 4;
     int seen=0;
-    for(int f=0;f<50;++f) {
+    for(int f=0;f<60;++f) {
         PlayerInput in{};
-        in.skill[0]=f==3;in.skill[1]=f==22;
+        in.skill[0]=f==3;
+        if (f==22) world.dragon().basicCd=0.f;
         world.updateCombat(step,CombatMode::Direct,in);
         world.updateFx(step);
         for(const auto& fx:world.fx()) if(fx.soulTear)

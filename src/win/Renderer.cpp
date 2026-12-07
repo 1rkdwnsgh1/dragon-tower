@@ -4168,21 +4168,17 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                        static_cast<float>(sheet.frameH),UnitPixel,&attr);
         };
         for(const auto& s:w.soulShackles()) {
-            std::array<Vec2,3> pos{};std::array<bool,3> live{};
-            for(int k=0;k<s.count;++k) {
-                pos[k]=s.nodes[k].anchor;live[k]=s.nodes[k].live;
-                for(const Enemy& e:w.enemies()) if(e.id==s.nodes[k].id && e.alive){
-                    pos[k]=e.pos-Vec2{0.f,e.radius*.28f};live[k]=true;break;
-                }
-            }
-            const float fade=s.fired?std::clamp(((s.count-1)*SoulShackle::hop+.20f-s.age)/.20f,0.f,1.f):
+            const float fade=s.fired?std::clamp((s.finish()-s.age)/.20f,0.f,1.f):
                 std::min(std::clamp(s.age/.16f,0.f,1.f),std::clamp((s.duration-s.age)/.38f,0.f,1.f));
             const float sc=std::clamp(charScale,.66f,2.f);
-            for(int k=1;k<s.count;++k) {
-                if(!s.fired && (!live[k-1] || !live[k])) continue;
-                const Vec2 a=pos[k-1],b=pos[k];
-                if(!s.fired && s.opening<SoulShackle::windup+SoulShackle::reveal &&
-                   std::max(distance(a,s.origin),distance(b,s.origin))>s.reach()) continue;
+            const SoulShackleNode* previous=nullptr;
+            for(size_t k=0;k<s.nodes.size();++k) {
+                const auto& n=s.nodes[k];
+                if (!s.fired && (!n.live || (s.opening<SoulShackle::windup+SoulShackle::reveal &&
+                    distance(n.anchor,s.origin)>s.reach()))) continue;
+                if (!previous) {previous=&n;continue;}
+                const Vec2 a=previous->anchor,b=n.anchor;
+                previous=&n;
                 const Vec2 d=b-a;
                 const float len=d.length();
                 if(len<2.f) continue;
@@ -4192,7 +4188,7 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
                 for(int i=0;i<pieces;++i)
                     stamp(chain,a+u*(step*i),u,step+1.f,8.5f*sc,fade*(s.fired?.83f:.60f));
                 if(s.fired) {
-                    const float phase=(s.age-(k-1)*SoulShackle::hop)/SoulShackle::hop;
+                    const float phase=(s.age-static_cast<float>(k-1)*s.step)/s.step;
                     if(phase>=0.f && phase<1.f) {
                         const float plen=std::min(51.f*sc,len);
                         const float head=std::max(plen,len*phase);

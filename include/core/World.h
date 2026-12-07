@@ -468,9 +468,12 @@ struct SoulShackle {
         const float q=std::clamp((opening-windup)/reveal,0.f,1.f);
         return range*q;
     }
-    std::array<SoulShackleNode,3> nodes{};
-    int count = 0, owner = -1, next = 1, skill = -1;
-    float age = 0.f, duration = 0.f, raw = 0.f;
+    std::vector<SoulShackleNode> nodes;
+    int owner = -1, skill = -1;
+    size_t next = 1;
+    float age = 0.f, duration = 0.f, raw = 0.f, step = hop;
+    static constexpr float echoFraction = .60f;
+    float finish() const { return static_cast<float>(nodes.size()-1)*step+.20f; }
     bool fired = false;
 };
 
@@ -998,7 +1001,7 @@ private:
     // v1.4 패시브 PassiveOnKill. 적을 쓰러뜨렸을 때 damageEnemy가 부른다.
     void onEnemyKilled(Vec2 at);
     bool bindSoulShackles(const SkillDef& skill, int index);
-    void triggerSoulShackles(const Enemy& source, int stacks);
+    void triggerSoulShackles(const Enemy& source, float raw);
     void addSoulTear(const Enemy& e, bool primary);
     void advanceSoulShackles(float dt);
     void basicAttack(float dt);
