@@ -119,7 +119,9 @@ public:
             }
             label(names[row],106.f,y+0.f,13.f,light,true);
             label(stats[row],106.f,y+17.f,11.f,soft,false);
-            label(L"보유 "+std::to_wstring(game_->save().potion(potion)),269.f,y+8.f,13.f,gold,true);
+            const int stock=potion==PotionKind::Guard?run.finalGuardStock():0;
+            const auto count=std::to_wstring(game_->save().potion(potion));
+            label(stock?L"보유 "+count+L" +보급":L"보유 "+count,269.f,y+8.f,13.f,gold,true);
             const bool canBuy=!game_->shopBlockedReason(item);
             const bool canUse=!game_->legionPotionBlockedReason(run,potion);
             boxed(buyButton(row),canBuy?Color(255,88,64,38):ink,canBuy?edge:faint);

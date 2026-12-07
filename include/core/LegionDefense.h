@@ -29,6 +29,9 @@ public:
         bool broken=true;
     };
     static constexpr int waves=6, maxIntegrity=22, maxEnemies=24, sectors=4;
+    static constexpr float resolveAttack=.03f, resolveHealth=.04f, resolveRecovery=.08f;
+    inline static constexpr std::array<float,3> siegePulses{6.4f,10.7f,15.0f};
+    static constexpr float siegeShockShare=.42f;
     static constexpr float width=1520.f, height=760.f, radius=width*.5f-28.f, gate=61.f, timeLimit=85.f;
     // Side scenery and projectile tails only. Actors use width/height without this margin.
     static constexpr float presentationMargin=150.f;
@@ -46,11 +49,25 @@ public:
         for (size_t i=0;i<lineup_.size();++i) lineup_[i]=i;
         phase_=Phase::Deploy; wave_=1; integrity_=maxIntegrity; age_=0.f;
         sectors_={};posts_={};reports_.clear();alert_={};
-        hurricaneGauge_=0.f; clearHurricane();
+        hurricaneGauge_=0.f; finalGuardStock_=0; clearHurricane();
         makeWorld();
     }
     Phase phase() const {return phase_;}
     int wave() const {return wave_;}
+    int resolve() const {return wave_-1;}
+    int finalGuardStock() const {return finalGuardStock_;}
+    bool spendFinalGuardStock() {
+        if(phase_!=Phase::Fighting || finalGuardStock_<=0) return false;
+        --finalGuardStock_;return true;
+    }
+    float nextSiegeShock() const {
+        return wave_==waves && phase_==Phase::Fighting && siegePulse_<siegePulses.size()
+            ? siegePulses[siegePulse_]-age_ : -1.f;
+    }
+    bool siegeArrival(int lane,int order) const {
+        const auto a=arrival(lane,order);
+        return wave_==waves && order<4 && a!=Arrival::Boss && a!=Arrival::Hunter;
+    }
     int integrity() const {return integrity_;}
     float age() const {return age_;}
     float hurricaneGauge() const {return hurricaneGauge_;}
@@ -191,7 +208,7 @@ public:
         }
     }
     int planned(int source) const {
-        constexpr int counts[]={0,5,7,7,9,11,8};
+        constexpr int counts[]={0,5,7,7,9,11,11};
         const float force=.40f+.60f*static_cast<float>(std::min<size_t>(4,active_.size()))/4.f;
         const int bias=wave_==1?0:source==focusSector()?((wave_==4 || wave_==6)?2:4):
                        source==(focusSector()+2)%4?-2:0;
@@ -213,7 +230,8 @@ public:
     }
     bool start() {
         if (phase_!=Phase::Deploy || active_.empty()) return false;
-        age_=0.f;
+        age_=0.f; siegePulse_=0;
+        if(wave_==waves && hurricaneDefenders()>=2) hurricaneGauge_=hurricaneCost;
         alert_={};
         waveIntegrity_=integrity_;waveDefenders_=liveDefenders();
         for (int i=0;i<sectors;++i) {
@@ -222,7 +240,7 @@ public:
             s.quota=planned(i);
             const int sweep=(4+i-focusSector())%4;
             const bool leadsWithBoss=arrival(i,0)==Arrival::Boss;
-            s.nextSpawn=leadsWithBoss?4.5f:.85f+1.1f*sweep;
+            s.nextSpawn=wave_==waves ? (leadsWithBoss?2.2f:1.7f+.24f*sweep) : leadsWithBoss?4.5f:.85f+1.1f*sweep;
         }
         phase_=Phase::Fighting; return true;
     }
@@ -235,6 +253,11 @@ public:
             hurricaneGauge_=std::min(hurricaneCost,hurricaneGauge_+dt*2.5f);
         world_.setDefenseSpawnSlots(std::max(0,maxEnemies-world_.aliveEnemyCount()));
         advanceTerrain(dt);
+        if(wave_==waves && siegePulse_<siegePulses.size() && age_>=siegePulses[siegePulse_]) {
+            ++siegePulse_;
+            world_.strikeDefenseSiegeShock(siegeShockShare);
+            cueTerrain(7,TerrainCue::Impact,center,.8f);
+        }
         advanceHurricane(dt);
         world_.updateCombat(dt,CombatMode::Auto,{});
         keepHurricaneFormation();
@@ -267,7 +290,7 @@ public:
                 spawn(i,s.spawned++); ++onBoard;
                 constexpr float cadence[]={0.f,2.65f,2.55f,2.68f,2.35f,2.08f,2.55f};
                 const float burst=(wave_==2 || wave_==5)?(s.spawned%3==0?1.05f:-.41f):0.f;
-                s.nextSpawn=age_+cadence[wave_]+burst;
+                s.nextSpawn=age_+(wave_==waves?(s.spawned<=4?.75f:1.45f):cadence[wave_]+burst);
             }
             queued|=s.spawned<s.quota;
         }
@@ -283,7 +306,7 @@ public:
                     const auto type=arrival(i,order);
                     if(type==Arrival::Hunter) continue;
                     ++s.leaked;
-                    penalty+=type==Arrival::Boss?5:1;
+                    penalty+=siegeArrival(i,order)?4:type==Arrival::Boss?5:1;
                 }
             }
             integrity_=std::max(0,integrity_-penalty);
@@ -307,6 +330,8 @@ private:
     int wave_=1,integrity_=maxIntegrity,firstSpawn_=0;
     Phase phase_=Phase::Deploy;
     float age_=0.f;
+    size_t siegePulse_=0;
+    int finalGuardStock_=0;
     struct HurricaneMember {size_t index;int lane;Vec2 from,rally;};
     struct HurricaneTarget {int id,lane;float entry,expiry,nextHit;};
     float hurricaneGauge_=0.f,hurricaneAge_=-1.f;
@@ -377,7 +402,7 @@ private:
             auto found=std::find_if(hurricaneTargets_.begin(),hurricaneTargets_.end(),[&](const auto& mark) {
                 return mark.id==e.id;
             });
-            const float reach=hurricaneRadius+std::min(20.f,e.radius*.45f);
+            const float reach=hurricaneRadius+std::min(20.f,e.radius*.45f)+(e.defenseSiege?26.f:0.f);
             // Allow terrain stuns/knockbacks and the road's rendered shoulders, but never another lane.
             const auto road=route(lane,0,std::max(18.f,out));
             const float roadReach=reach+34.f;
@@ -402,11 +427,11 @@ private:
             }
             if(hurricaneAge_+1e-5f>=mark.nextHit) {
                 mark.nextHit+=hurricaneTick;
-                world_.strikeDefenseHurricane(e,leads[lane]->attack()*(heavy?.46f:e.defenseHunter?.57f:.78f),*leads[lane]);
+                world_.strikeDefenseHurricane(e,leads[lane]->attack()*(e.defenseSiege?1.85f:heavy?.46f:e.defenseHunter?.57f:.78f),*leads[lane]);
             }
         }
     }
-    static int leakCost(const Enemy& e) {return enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
+    static int leakCost(const Enemy& e) {return e.defenseSiege?4:enemyDef(e.kind).role==EnemyRole::Boss?5:1;}
 
     struct TerrainState {
         float outer=0.f,windup=0.f,inner=0.f,delivery=0.f;
@@ -596,6 +621,9 @@ private:
                 world_.addAlly(rec.species,rec.level,hp_[i],pos,{-1,-1,-1,-1},rec.id);
                 actor=&world_.party().back().actor;
             }
+            actor->stats.atk*=1.f+resolveAttack*resolve();
+            actor->stats.maxHp*=1.f+resolveHealth*resolve();
+            actor->hp=hp_[i]<0.f?actor->stats.maxHp:std::min(hp_[i],actor->stats.maxHp);
             actor->awakened=rec.awakened;actor->defenseSector=sector;actor->defenseAnchor=pos;
             actor->defenseHold=hold;actor->defenseDamageDone=damageDone_[i];
             actor->facing={pos.x<center.x?-1.f:1.f,0.f};
@@ -613,10 +641,15 @@ private:
         const int repair=wave_<waves?std::min(2,maxIntegrity-integrity_):0;
         recordWave(repair);integrity_+=repair;
         for(size_t i:active_) {
-            const auto* d=actor(i); hp_[i]=d->alive?d->hp:0.f;damageDone_[i]=d->defenseDamageDone;
+            const auto* d=actor(i);
+            // Award recovery once at transition, not whenever the player swaps formation.
+            hp_[i]=d->alive?d->hp+(wave_<waves?d->stats.maxHp/(1.f+resolveHealth*resolve())*(resolveHealth+resolveRecovery):0.f):0.f;
+            damageDone_[i]=d->defenseDamageDone;
         }
         if(wave_==waves) {phase_=Phase::Victory;return;}
-        ++wave_;phase_=Phase::Deploy;makeWorld();
+        ++wave_;
+        if(wave_==waves) finalGuardStock_=1;
+        phase_=Phase::Deploy;makeWorld();
     }
     void spawn(int source,int order) {
         const Arrival type=arrival(source,order);
@@ -635,6 +668,14 @@ private:
         if(hunter) {
             e.defenseHunter=true;e.hp=e.maxHp*=1.28f;
             e.speed=std::clamp(e.speed*1.25f,139.f,170.f);e.attackCd=.7f;
+        }
+        if(wave_==waves) {
+            e.defenseSiege=siegeArrival(source,order);
+            e.hp=e.maxHp*=boss?2.15f:hunter?1.90f:e.defenseSiege?2.70f:1.14f;
+            e.atk*=boss?3.6f:hunter?3.7f:e.defenseSiege?2.2f:1.6f;
+            if(e.defenseSiege) {
+                e.speed=std::max(e.speed,124.f);e.defenseRush=true;
+            }
         }
     }
 };

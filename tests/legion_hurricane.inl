@@ -146,6 +146,6 @@ static void testLegionHurricane() {
     std::printf("  natural defense run: %d hurricane casts, first wave %d at %.1fs, final integrity %d\n",
         casts,firstWave,firstAge,run.integrity());
     CHECK(casts>=2 && readyWave>0 && readyWave<=2);
-    CHECK(run.phase()==LegionDefense::Phase::Victory && run.hurricanePhase()==H::Idle);
+    CHECK(run.wave()==LegionDefense::waves && run.phase()!=LegionDefense::Phase::Fighting && run.hurricanePhase()==H::Idle);
 
 }

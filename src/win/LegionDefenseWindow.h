@@ -294,14 +294,15 @@ public:
             if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Idle) return 6;
         }
         board.run_.reset(roster);
-        bool denseTest=false,hunterForecast=false,hunterLive=false;
+        bool denseTest=false,hunterForecast=false,hunterLive=false,siegeCaptured=false;
         for(int step=0;step<6*60*90;++step) {
             auto phase=board.run_.phase();
             if(phase==LegionDefense::Phase::Deploy) {
                 if(board.run_.wave()==2) {
                     board.run_.setPost(board.run_.focusSector(),LegionDefense::Post::Hold);
-                    if(!snap(L"legion-forecast.png")) return 5;
+                    if(!snap(L"legion-forecast.png") || !snap(L"legion-wave-growth.png")) return 5;
                 }
+                if(board.run_.wave()==LegionDefense::waves && !snap(L"legion-final-forecast.png")) return 5;
                 if(board.run_.wave()>=4 && !hunterForecast) {
                     if(!snap(L"legion-hunter-forecast.png")) return 5;
                     hunterForecast=true;
@@ -318,6 +319,11 @@ public:
                                         [](const AttackZone& z){return z.defenseHunter;})) {
                 if(!snap(L"legion-hunter-pursuit.png")) return 5;
                 hunterLive=true;
+            }
+            if(!siegeCaptured && board.run_.wave()==LegionDefense::waves &&
+               board.run_.nextSiegeShock()>=0.f && board.run_.nextSiegeShock()<=1.3f) {
+                if(!snap(L"legion-final-siege.png")) return 5;
+                siegeCaptured=true;
             }
         }
         return 5;
@@ -1289,6 +1295,13 @@ private:
         if(fighting) {
             drawTerrainEffects(g,true,true);
             const auto& world=run_.world();
+            for(const auto& e:world.enemies()) if(e.alive && e.defenseSiege && !e.defenseSiegeCracked) {
+                // Readable even in tactical FX mode, distinct from the hunter diamond.
+                const float yy=e.pos.y-std::max(21.f,e.radius)-10.f;
+                Pen stripe(Color(244,255,163,80),2.5f);
+                g.DrawLine(&stripe,e.pos.x-9.f,yy,e.pos.x-2.f,yy);
+                g.DrawLine(&stripe,e.pos.x+2.f,yy,e.pos.x+9.f,yy);
+            }
             for(const auto& e:world.enemies()) if(e.alive && e.defenseHunter) {
                 const float r=std::max(18.f,e.radius*.73f);
                 Pen halo(Color(212,243,174,64),2.8f);
@@ -1376,11 +1389,17 @@ private:
             if(segment<integrity) fill({x,150,cell-1.2f,1},Color(166,255,222,164));
         }
         if(fighting) label(L"남은 시간   "+std::to_wstring(std::max(0,static_cast<int>(std::ceil(LegionDefense::timeLimit-run_.age()))))+L"초",698,168,14,soft);
+        else if(deploy && run_.wave()==LegionDefense::waves)
+            label(L"최종 공성 · 물약 [P]과 허리케인 [H] 준비",698,168,14,gold,true);
         else if(deploy && !run_.reports().empty()) {
             const auto& last=run_.reports().back();
-            label(last.repaired>0?L"정비 완료  ·  거점 +"+std::to_wstring(last.repaired):L"드래곤 배치를 바꿀 수 있어",
+            label(last.repaired>0?L"생존 드래곤 회복 · 거점 +"+std::to_wstring(last.repaired):L"생존 드래곤 회복 · 배치 변경 가능",
                   698,168,14,soft);
         } else label(deploy?L"드래곤 표기 두 개를 눌러 배치 교환":L"이번 방어전이 종료됐어",698,168,14,soft);
+        if((deploy || fighting) && run_.resolve()>0)
+            label(L"전열 결속 "+std::to_wstring(run_.resolve())+L"단계 · 공격 +"+
+                  std::to_wstring(run_.resolve()*3)+L"% / 체력 +"+std::to_wstring(run_.resolve()*4)+L"%",
+                  698,188,12,gold,true);
         chips_.clear();posts_={};details_={};quickNext_={};inspectButtons_={};
         if(!deploy && !fighting) inspecting_=-1;
         if(!deploy && !fighting) {
@@ -1703,6 +1722,11 @@ private:
         std::wstring info=deploy?L"드래곤 둘을 눌러 교환 · 구역 버튼으로 전진 요격 / 거점 수비 선택":fighting?
             (paused_?L"일시정지":L"구역이 비면 양옆 드래곤이 빈 방어선을 이어받아."):
             phase==LegionDefense::Phase::Victory?L"방어 성공  ·  수호 거점을 지켰어.":L"방어 실패  ·  기존 저장에는 영향을 주지 않아.";
+        if(fighting && !paused_ && run_.wave()==LegionDefense::waves)
+            info=L"주황 표식은 공성 갑옷 · 몰려올 때 허리케인 [H]으로 파괴";
+        if(fighting && !paused_ && run_.nextSiegeShock()>=0.f && run_.nextSiegeShock()<=2.6f)
+            info=L"공성 충격 "+std::to_wstring(static_cast<int>(std::ceil(run_.nextSiegeShock())))+
+                 L"초 전 · 수호 물약 [P]으로 대비";
         if(fighting && !paused_ && alarm.elapsed<2.f && alarm.kind!=Alert::None)
             info=std::to_wstring(alarm.sector+1)+(alarm.kind==Alert::Breach?
                  L"구역에서 돌파  ·  거점 −"+std::to_wstring(alarm.loss):L"구역 수비 붕괴  ·  인접 방어선 확장");

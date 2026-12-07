@@ -3385,6 +3385,7 @@ void World::updateEnemies(float dt) {
 bool World::strikeDefenseHurricane(Enemy& e,float raw,DragonActor& owner) {
     if (!onDefenseMap()) return false;
     const float before=e.hp;
+    if(e.defenseSiege) e.defenseSiegeCracked=true;
     if(!damageEnemy(e,raw,false,false,{},true)) return false;
     owner.defenseDamageDone+=std::max(0.f,before-std::max(0.f,e.hp));
     return true;
@@ -3406,6 +3407,7 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
         e.curseRemaining = 0.0;
     }
     float dmg = mitigate(raw * (1.f + static_cast<float>(consumed) / kCurseMaxStacks), e.def);
+    if(e.defenseSiege && !e.defenseSiegeCracked) dmg*=.19f;
     const EnemyDef& edef = enemyDef(e.kind);
     const bool guarded = edef.splitGuard > 0.f && aliveChildren(e.id) > 0;
     if (guarded) dmg *= 1.f - edef.splitGuard;  // 분열체가 본체를 지킨다
@@ -3453,7 +3455,17 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
     return true;
 }
 
-void World::damageDragon(float raw,bool hunter) {
+void World::strikeDefenseSiegeShock(float hpShare) {
+    if(!onDefenseMap()) return;
+    damageDragon(dragon_.stats.maxHp*hpShare,true,true);
+    for(int k=0;k<static_cast<int>(party_.size());++k) {
+        if(!party_[static_cast<size_t>(k)].actor.alive) continue;
+        swapAlly(k);
+        damageDragon(dragon_.stats.maxHp*hpShare,true,true);
+        swapAlly(k);
+    }
+}
+void World::damageDragon(float raw,bool hunter,bool ignoreArmor) {
     DragonActor& d = dragon_;
     if (!d.alive) return;
     const int sector=d.defenseSector;
@@ -3463,7 +3475,7 @@ void World::damageDragon(float raw,bool hunter) {
         events_.push_back({WorldEventType::TerrainGuard,EnemyKind{},0,0,-1,sector,d.pos,false});
         return;
     }
-    float dmg = mitigate(raw, d.stats.def);
+    float dmg = ignoreArmor?raw:mitigate(raw, d.stats.def);
     if (d.shieldTime > 0.f) dmg *= (1.f - d.shieldPct);
     if (d.guardTime > 0.f) dmg *= cfg::kGuardDamageMul;  // T6 수호의 물약
     d.hp -= dmg;

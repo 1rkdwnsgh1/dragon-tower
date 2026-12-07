@@ -1318,7 +1318,7 @@ const char* Game::legionPotionBlockedReason(const LegionDefense& run,PotionKind 
     if(static_cast<unsigned>(k)>=static_cast<unsigned>(kPotionKinds)) return "알 수 없는 물약입니다.";
     if(inTowerFlow() || screen_==Screen::Tower) return "탑에 있는 동안에는 쓸 수 없습니다.";
     if(run.phase()!=LegionDefense::Phase::Fighting) return "물약은 전투 중에만 사용합니다.";
-    if(save_.potion(k)<=0) return "배낭에 물약이 없습니다.";
+    if(save_.potion(k)<=0 && !(k==PotionKind::Guard && run.finalGuardStock()>0)) return "배낭에 물약이 없습니다.";
     bool living=false;
     for(size_t i:run.lineup()) {
         const auto* actor=run.actor(i);
@@ -1339,7 +1339,8 @@ const char* Game::legionPotionBlockedReason(const LegionDefense& run,PotionKind 
 
 bool Game::drinkLegionPotion(LegionDefense& run,PotionKind k) {
     if(legionPotionBlockedReason(run,k)) return false;
-    --save_.potion(k);
+    const bool fieldReserve=k==PotionKind::Guard && run.spendFinalGuardStock();
+    if(!fieldReserve) --save_.potion(k);
     for(size_t i:run.lineup()) {
         auto* actor=run.actor(i);
         if(!actor || !actor->alive || actor->hp<=0.f) continue;
@@ -1354,7 +1355,7 @@ bool Game::drinkLegionPotion(LegionDefense& run,PotionKind k) {
             case PotionKind::Swift: actor->swiftTime=std::max(actor->swiftTime,cfg::kSwiftTime); break;
         }
     }
-    saveRequested_=true;
+    if(!fieldReserve) saveRequested_=true;
     return true;
 }
 

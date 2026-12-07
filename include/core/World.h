@@ -94,6 +94,7 @@ struct SoulfireHit {
 };
 
 struct Enemy {
+    bool defenseSiege = false, defenseSiegeCracked = false;
     bool defenseRush = false;
     bool defenseHurricaneCarried = false;
     bool defenseHunter = false;
@@ -759,6 +760,7 @@ public:
     bool strikeDefenseTerrain(Enemy& e,float raw) { return onDefenseMap() && !e.defenseHunter && damageEnemy(e,raw,false,false,{},true); }
     bool defenseHasQueuedSplits() const {return !pendingSplits_.empty();}
     bool strikeDefenseHurricane(Enemy& e,float raw,DragonActor& owner);
+    void strikeDefenseSiegeShock(float hpShare);
     void interruptDefenseHurricaneTarget(Enemy& e);
     void receiveDefenseEnemy(const Enemy& source, Vec2 position);
 
@@ -996,7 +998,7 @@ private:
     void announceAbyssMark(int before);
     bool damageEnemy(Enemy& e, float raw, bool showNumber = true, bool detonatesCurse = false,
                      const MoltenCastRef& molten = {},bool terrain=false);
-    void damageDragon(float raw,bool hunter=false);
+    void damageDragon(float raw,bool hunter=false,bool ignoreArmor=false);
     float dragonDodgeChance() const;
 
     RectF bounds_{0.f, 0.f, 1280.f, 720.f};

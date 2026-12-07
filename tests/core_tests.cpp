@@ -7178,7 +7178,7 @@ static void testLegionDefense(Species steel) {
             CHECK(sum==LegionDefense::maxIntegrity-match.integrity());
             victories+=match.phase()==LegionDefense::Phase::Victory;
         }
-        CHECK(victories>0);
+        CHECK(victories==0); // Reference formations all reach the final siege, but no-tool play should fail.
     }
 }
 
@@ -7273,6 +7273,7 @@ static void testSteelDragon(const std::filesystem::path& assets) {
 #include "legion_potion_shop.inl"
 #include "legion_terrain.inl"
 #include "legion_hurricane.inl"
+#include "legion_balance.inl"
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--steel-furnace-gate") {
@@ -7411,6 +7412,7 @@ int main(int argc, char** argv) {
         testLegionPotionShop();
         testLegionTerrain();
         testLegionHurricane();
+        testLegionBalance();
         testDemonDragon();
     }
     else std::printf("[elite variants spawn] assets 경로 인자가 없어 건너뜀\n");
