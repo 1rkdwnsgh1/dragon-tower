@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "App.h"
 
 #include <shellapi.h>
@@ -215,6 +216,72 @@ bool App::init(HINSTANCE inst) {
     return true;
 }
 
+int App::checkLegionPanelInput(HINSTANCE inst) {
+    // Separate fixture: no profile, tray, hotkeys, or desktop cursor injection.
+    App app;
+    app.inst_=inst;
+    const auto assets=exeDirectory()/L"assets";
+    loadDragonFolders(assets/"dragons");
+    // Placeholder art is enough; do not load the full sprite library just to test clicks.
+    if(!app.renderer_.init() || !app.overlaySurf_.create(1280,800)) return 2;
+    app.work_={-16000,-16000,-14720,-15200};
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=&App::StaticProc;wc.hInstance=inst;wc.lpszClassName=kWindowClass;
+    if(!RegisterClassW(&wc)) return 3;
+    app.overlay_=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
+        kWindowClass,L"Legion input check",WS_POPUP,-16000,-16000,1280,800,
+        nullptr,nullptr,inst,&app);
+    if(!app.overlay_) return 3;
+    SaveData save;
+    save.hasDragon=true;save.dragon.id=1;save.nextDragonId=2;
+    save.stable.push_back(save.dragon);save.activeIndex=0;
+    app.game_.init(save,{0.f,0.f,1280.f,800.f});
+    app.game_.setMenuPos({18.f,18.f});
+    int result=4;
+    const auto press=[&](UiAction action) {
+        for(auto it=app.buttons_.rbegin();it!=app.buttons_.rend();++it) {
+            const auto b=*it;
+            if(b.action!=action || !b.enabled) continue;
+            const auto pos=MAKELPARAM(static_cast<int>(b.rect.X+b.rect.Width/2),
+                                     static_cast<int>(b.rect.Y+b.rect.Height/2));
+            SendMessageW(app.overlay_,WM_LBUTTONDOWN,MK_LBUTTON,pos);
+            SendMessageW(app.overlay_,WM_LBUTTONUP,0,pos);
+            app.tick(1.f/30.f);
+            std::fprintf(stderr,"Action %d -> screen %d\n",static_cast<int>(action),static_cast<int>(app.game_.screen()));
+            return true;
+        }
+        std::fprintf(stderr,"Action %d not found on screen %d (%zu buttons)\n",static_cast<int>(action),static_cast<int>(app.game_.screen()),app.buttons_.size());
+        return false;
+    };
+    if(app.legionDefense_.open(inst,app.overlay_,app.game_.stable(),app.game_.dragonRecord(),
+                              app.sprites_,app.game_,false)) {
+        // Opening via the tray while the board exists must redraw the button set.
+        SendMessageW(app.overlay_,WM_COMMAND,kMenuToggleInput,0);
+        app.tick(1.f/30.f);
+        if(press(UiAction::OpenSkills) && app.game_.screen()==Screen::Skills &&
+           press(UiAction::CloseSkills) &&
+           press(UiAction::OpenStable) && app.game_.screen()==Screen::Stable &&
+           press(UiAction::OpenShop) && app.game_.screen()==Screen::Shop &&
+           press(UiAction::CloseShop) && press(UiAction::CloseStable) &&
+           app.game_.screen()==Screen::Desktop && app.legionDefense_.active()) {
+            // Start a real battle in the isolated board and repeat with its clock ticking.
+            const HWND board=app.legionDefense_.hwnd_;
+            SetWindowPos(board,nullptr,-16000,-16000,0,0,
+                         SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER);
+            ShowWindow(board,SW_SHOWNOACTIVATE);
+            SendMessageW(board,WM_KEYDOWN,VK_SPACE,0);
+            app.legionDefense_.tick(1.f/60.f);
+            if(app.legionDefense_.animating() &&
+               press(UiAction::OpenSkills) && app.game_.screen()==Screen::Skills &&
+               press(UiAction::CloseSkills) && app.legionDefense_.animating()) result=0;
+            else result=6;
+        } else result=5;
+    }
+    app.legionDefense_.close();
+    DestroyWindow(app.overlay_);app.overlay_=nullptr;
+    return result;
+}
+
 void App::layout() {
     work_ = primaryWorkArea();
     scale_ = dpiScale();
@@ -349,16 +416,21 @@ int App::run() {
         auto now = clock::now();
         if(legionDefense_.animating()) {
             if(legionDeadline==clock::time_point{}) legionDeadline=now;
-            if(now<legionDeadline) {
-                waitForLegion(legionDeadline-now);
-                continue;
+            // The battle and desktop UI share the message pump, not a frame budget.
+            if(now>=legionDeadline) {
+                const auto elapsedSteps=(now-legionDeadline)/legionStep+1;
+                legionDeadline+=legionStep*elapsedSteps;
+                legionDefense_.tick(static_cast<float>(std::min<decltype(elapsedSteps)>(elapsedSteps,6))/60.f);
             }
-            last=now;  // Don't jump the desktop simulation when the Legion window closes.
-            // Consume whole 60 Hz intervals from a stable clock grid. A slightly early/late
-            // wait cannot alternate between 0/2 physics ticks when the artwork is moving.
-            const auto elapsedSteps=(now-legionDeadline)/legionStep+1;
-            legionDeadline+=legionStep*elapsedSteps;
-            tick(static_cast<float>(std::min<decltype(elapsedSteps)>(elapsedSteps,6))/60.f);
+            const auto desktopStep=std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(frame));
+            if(now-last>=desktopStep) {
+                const float dt=std::chrono::duration<float>(now-last).count();
+                last=now;
+                tick(std::min(dt,.1f));
+            }
+            const auto wake=std::min(legionDeadline,last+desktopStep);
+            now=clock::now();
+            if(now<wake) waitForLegion(wake-now);
             continue;
         }
         legionDeadline=clock::time_point{};
@@ -507,12 +579,8 @@ void App::setUserHidden(bool on) {
 }
 
 void App::tick(float dt) {
-    if (legionDefense_.active()) {
-        legionDefense_.tick(dt);
-        if (game_.consumeSaveRequest()) saveNow();
-        return;
-    }
-    time_ += dt;
+    const bool legionOpen=legionDefense_.active();
+    if (!legionOpen) time_ += dt;
     fullscreenTimer_ += dt;
     if (fullscreenTimer_ >= 0.25f) {
         fullscreenTimer_ = 0.f;
@@ -527,6 +595,28 @@ void App::tick(float dt) {
 
     // 끌기가 어떤 이유로든 끊겼으면 잡고 있는 상태도 푼다(드래곤이 굳어 버리지 않게).
     if (drag_ != Drag::Dragon && game_.dragonHeld()) game_.setDragonHeld(false);
+
+    if (legionOpen) {
+        // Keep other game panels interactive, without resuming desktop combat.
+        // Render only when they change, so a live Legion battle doesn't redraw
+        // the whole desktop overlay every frame.
+        if (game_.consumeSaveRequest()) saveNow();
+        syncKeyboard();
+        const bool wasCursorOnUi=cursorOnUi_;
+        updateClickThrough();
+        POINT p{};
+        const bool pointer=GetCursorPos(&p)!=FALSE;
+        const float x=static_cast<float>(p.x-work_.left)/scale_;
+        const float y=static_cast<float>(p.y-work_.top)/scale_;
+        const bool moved=pointer && (x!=mouseX_ || y!=mouseY_);
+        if (pointer) { mouseX_=x; mouseY_=y; }
+        if (!hidden_ && (desktopUiDirty_ || (moved && cursorOnUi_) || wasCursorOnUi!=cursorOnUi_)) {
+            render();
+            desktopUiDirty_=false;
+            updateClickThrough(); // new panels have new hit regions immediately
+        }
+        return;
+    }
 
     PlayerInput in = pollKeys();
     POINT cursor{};
@@ -624,8 +714,12 @@ void App::onClick(float lx, float ly) {
 }
 
 void App::openLegionDefense() {
-    if (game_.hasDragon() && !legionDefense_.open(inst_,overlay_,game_.stable(),game_.dragonRecord(),sprites_,game_))
+    if (!game_.hasDragon()) return;
+    desktopUiDirty_=true;
+    if (GetCapture()==overlay_) ReleaseCapture();
+    if (!legionDefense_.open(inst_,overlay_,game_.stable(),game_.dragonRecord(),sprites_,game_))
         game_.notify("용군단 방어전 창을 열 수 없습니다.",0xFFFFAA88,3.f);
+    else { syncKeyboard(); updateClickThrough(); }
 }
 
 void App::doAction(const UiButton& b) {
@@ -691,6 +785,7 @@ void App::doAction(const UiButton& b) {
 }
 
 void App::saveNow() {
+    if (savePath_.empty()) return;  // no profile in the isolated native check
     SaveData snap = game_.snapshotForSave();
     if (!saveToFile(snap, savePath_) && !saveFailedNotified_) {
         saveFailedNotified_ = true;
@@ -730,7 +825,7 @@ LRESULT CALLBACK App::StaticProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // v1.4: 게임 상태에 맞춰 키보드 받기를 켜고 끈다.
 // 켜질 때만 창을 활성화하므로, 자동 사냥이나 그냥 구경할 때는 포커스를 가져가지 않는다.
 void App::syncKeyboard() {
-    bool want = game_.wantsKeyboard() && !hidden_;
+    bool want = game_.wantsKeyboard() && !hidden_ && !legionDefense_.active();
     if (want == inputEnabled_) return;
     setInputEnabled(want);
     if (want) {
@@ -747,22 +842,22 @@ void App::updateClickThrough() {
     if (!hidden_) {
         // 선택 화면·탑·모달은 배경 클릭을 막아야 하지만, 키보드 조작이 꺼져 있을 때까지
         // 화면 전체를 막으면 바탕화면을 쓸 수 없게 된다. 그때는 창 위에서만 받는다.
+        POINT p{};
+        const bool pointer=GetCursorPos(&p)!=FALSE;
         if (regions_.fullScreen && inputEnabled_) {
             want = true;
-        } else {
-            POINT p{};
-            GetCursorPos(&p);
+        } else if (pointer && !legionDefense_.ownsForegroundPoint(p)) {
             float lx = (p.x - work_.left) / scale_;
             float ly = (p.y - work_.top) / scale_;
             for (const Gdiplus::RectF& r : regions_.hit) {
                 if (r.Contains(Gdiplus::PointF(lx, ly))) { want = true; break; }
             }
-            if (drag_ != Drag::None) want = true;  // 끄는 중에는 놓칠 수 없다
         }
+        if (drag_ != Drag::None) want = true;  // a live drag retains its capture
     }
-    if (want == cursorOnUi_) return;
     cursorOnUi_ = want;
     LONG_PTR ex = GetWindowLongPtrW(overlay_, GWL_EXSTYLE);
+    if (want == ((ex & WS_EX_TRANSPARENT) == 0)) return;
     if (want) ex &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     else ex |= static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     SetWindowLongPtrW(overlay_, GWL_EXSTYLE, ex);
@@ -918,6 +1013,11 @@ bool App::startDrag(float lx, float ly) {
 }
 
 LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP || msg==WM_RBUTTONDOWN ||
+        msg==WM_MOUSEWHEEL || msg==WM_COMMAND || msg==WM_HOTKEY ||
+        msg==WM_DISPLAYCHANGE || msg==WM_DPICHANGED ||
+        (msg==WM_MOUSEMOVE && (drag_!=Drag::None || legionDefense_.active())))
+        desktopUiDirty_=true;
     // 탐색기가 다시 시작하면 트레이 아이콘이 사라진다. 다시 넣어 준다.
     if (taskbarCreatedMsg_ != 0 && msg == taskbarCreatedMsg_) {
         trayAdded_ = false;
@@ -974,7 +1074,6 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             float x = static_cast<float>(static_cast<short>(LOWORD(lp)));
             float y = static_cast<float>(static_cast<short>(HIWORD(lp)));
             float lx = x / scale_, ly = y / scale_;
-            SetCapture(hwnd);
             // 모션 목록 밖을 누르면 목록만 닫는다.
             bool onMotionMenu = false;
             for (const UiButton& b : buttons_) {
@@ -986,11 +1085,19 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (!onMotionMenu && game_.motionMenuOpen()) game_.closeMotionMenu();
             bool dragging = startDrag(lx, ly);
-            if (!dragging) {
-                onClick(lx, ly);
-            }
+            if (dragging) SetCapture(hwnd);
+            else onClick(lx, ly);
             return 0;
         }
+
+        case WM_CAPTURECHANGED:
+            if (drag_ != Drag::None) {
+                if (drag_ == Drag::Dragon) game_.setDragonHeld(false);
+                drag_=Drag::None;
+                desktopUiDirty_=true;
+                saveNow();
+            }
+            return 0;
 
         case WM_LBUTTONUP:
             if (drag_ != Drag::None) {

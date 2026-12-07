@@ -456,6 +456,11 @@ public:
         return 5;
     }
     bool active() const { return hwnd_!=nullptr; }
+    bool ownsForegroundPoint(POINT p) const {
+        RECT bounds{};
+        return hwnd_ && GetForegroundWindow()==hwnd_ && GetWindowRect(hwnd_,&bounds) &&
+            PtInRect(&bounds,p);
+    }
     bool animating() const {
         return hwnd_ && !paused_ && !sizing_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_) &&
             run_.phase()==LegionDefense::Phase::Fighting;
@@ -475,6 +480,7 @@ public:
         InvalidateRect(hwnd_,nullptr,FALSE);
     }
 private:
+    friend class App; // isolated native window integration check
     HWND hwnd_=nullptr;
     const Sprites* sprites_=nullptr;
     LegionPotionShop potionShop_;

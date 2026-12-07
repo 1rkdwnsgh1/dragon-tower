@@ -1,8 +1,20 @@
 // Dragon Tower 진입점
 #include "App.h"
 #include "WinCommon.h"
+#include <cstring>
+#include <cstdio>
 
-int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
+int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR commandLine, int) {
+    if(std::strcmp(commandLine,"--legion-input-check")==0) {
+        SetProcessDPIAware();
+        Gdiplus::GdiplusStartupInput input;
+        ULONG_PTR token=0;
+        if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 1;
+        const int result=dt::win::App::checkLegionPanelInput(inst);
+        Gdiplus::GdiplusShutdown(token);
+        if(result) std::fprintf(stderr,"Legion panel input check failed (stage %d)\n",result);
+        return result;
+    }
     // 같은 게임이 두 번 실행되지 않게 한다.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"DragonTower.SingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {

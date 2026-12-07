@@ -36,6 +36,7 @@ public:
     bool init(HINSTANCE inst);
     int run();
     void shutdown();
+    static int checkLegionPanelInput(HINSTANCE inst);
 
 private:
     static LRESULT CALLBACK StaticProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -96,6 +97,7 @@ private:
     // v0.6 클릭 통과: 커서가 요소 위에 있는 동안만 입력을 받는다
     FrameRegions regions_;
     bool cursorOnUi_ = false;
+    bool desktopUiDirty_ = true;
     // v0.6 끌기
     enum class Drag { None, Panel, Menu, MenuSize, Dragon, CharSlider, TowerScroll };
     float dragStartScale_ = 1.f;  // 메뉴 크기 끌기를 시작할 때의 배수
