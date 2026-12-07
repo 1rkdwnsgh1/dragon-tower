@@ -3426,6 +3426,69 @@ static void testTimedHit() {
     CHECK(ended.dragon().skillCd[0] == 0.f);
 }
 
+static void testRevenantShackles() {
+    loadDragonFolders("assets/dragons");
+    loadEnemyFolders("assets/enemies");
+    Species species{};
+    CHECK(speciesFromKey("revenant",species));
+    const auto& data=speciesDef(species).skills;
+    CHECK(data.size()>=12 && data[11].soulShackles);
+    if(data.size()<12 || !data[11].soulShackles) return;
+    auto fixture=[&](int n) {
+        World w;
+        w.setBounds({0.f,0.f,1400.f,650.f});
+        w.setupDragon(species,12,-1.f,{420.f,450.f});
+        w.setSlots({11,2,-1,-1});
+        w.dragon().basicCd=100.f;
+        const float at[]{474.f,623.f,770.f,826.f};
+        for(int i=0;i<n;++i) {
+            auto& e=w.spawnEnemy(defaultMelee(),1,{at[i],450.f});
+            e.hp=e.maxHp=100000.f;e.stun=100.f;
+            e.curseStacks=3;e.curseRemaining=8.;
+        }
+        return w;
+    };
+    const auto press=[](World& w,int slot) {
+        PlayerInput input{};input.skill[slot]=true;
+        w.updateCombat(0.f,CombatMode::Direct,input);
+    };
+    auto w=fixture(4);
+    const auto tick=[&](float t){w.updateCombat(t,CombatMode::Direct,{});};
+    press(w,0);
+    CHECK(w.soulShackles().size()==1 && w.soulShackles()[0].count==3);
+    CHECK(w.dragon().souls==0 && w.dragon().skillCd[11]>0.f);
+    press(w,1);
+    CHECK(w.enemies()[0].hp==100000.f);
+    tick(.57f);
+    press(w,1);
+    CHECK(w.enemies()[0].hp<100000.f && w.enemies()[0].curseStacks==0);
+    CHECK(w.enemies()[1].hp==100000.f && w.enemies()[2].hp==100000.f);
+    tick(.28f);
+    const float second=w.enemies()[1].hp;
+    CHECK(second<100000.f && w.enemies()[1].curseStacks==3 && w.enemies()[2].hp==100000.f);
+    tick(.28f);
+    CHECK(w.enemies()[1].hp==second && w.enemies()[2].hp<100000.f &&
+          w.enemies()[2].curseStacks==3 && w.enemies()[3].hp==100000.f);
+    const float third=w.enemies()[2].hp;
+    tick(.4f);
+    CHECK(w.enemies()[2].hp==third && w.soulShackles().empty() && w.dragon().souls==0);
+    auto tooFew=fixture(1);
+    press(tooFew,0);
+    CHECK(tooFew.soulShackles().empty() && tooFew.dragon().skillCd[11]==0.f);
+    auto ended=fixture(3);
+    press(ended,0);ended.updateCombat(.57f,CombatMode::Direct,{});press(ended,1);
+    ended.updateFx(.1f,true);
+    ended.updateCombat(.8f,CombatMode::Direct,{});
+    CHECK(ended.soulShackles().empty() && ended.enemies()[1].hp==100000.f);
+    auto lethal=fixture(3);
+    lethal.enemiesMutable()[0].hp=1.f;
+    const int next=lethal.enemies()[1].id;
+    press(lethal,0);lethal.updateCombat(.57f,CombatMode::Direct,{});press(lethal,1);
+    lethal.updateCombat(.30f,CombatMode::Direct,{});
+    CHECK(lethal.enemies().size()==2 && lethal.enemies()[0].id==next &&
+          lethal.enemies()[0].hp<100000.f);
+}
+
 static void testRevenantCurse(const std::filesystem::path& assets) {
     std::printf("[revenant curse stacks]\n");
     loadDragonFolders(assets / "dragons");
@@ -7304,6 +7367,11 @@ int main(int argc, char** argv) {
         testRevenantSouls("assets");
         std::printf("%d passed, %d failed\n", g_passed, g_failed);
         return g_failed == 0 ? 0 : 1;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--revenant-shackles") {
+        testRevenantShackles();
+        std::printf("%d passed, %d failed\n",g_passed,g_failed);
+        return g_failed==0?0:1;
     }
     if (argc == 2 && std::string(argv[1]) == "--revenant-curse") {
         testRevenantCurse("assets");

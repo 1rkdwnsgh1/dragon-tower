@@ -415,7 +415,7 @@ struct DemonRecallFlight {
     bool emerged = false;
 };
 
-enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink, RecallTransit };
+enum class FxType { Ring, Heal, Dodge, Hit, Poof, LineBlast, Dash, LevelUp, Death, Shield, CleaveImpact, RiftboltLink, RecallTransit, SoulTear };
 
 // v1.6: 효과는 발동 → 지속 → 잔류 세 단계를 지난다.
 // 도형으로 그리던 기존 효과도 같은 세 단계를 가진다(전체 길이는 그대로, 비율로 나눈다).
@@ -424,6 +424,12 @@ enum class FxPhase { Windup, Hold, Tail };
 struct FurnaceGateShadow {
     EnemyKind kind;
     float facing;
+};
+
+struct SoulTearPose {
+    EnemyKind kind{};
+    float facing = -1.f;
+    bool primary = false;
 };
 
 struct Fx {
@@ -441,9 +447,31 @@ struct Fx {
     float offsetY = 0.f;  // 100% 기준 px. 위가 음수
     float windup = 0.f, hold = 0.f, tail = 0.f;  // 세 단계 길이. 합이 duration 이다
     std::optional<FurnaceGateShadow> gateShadow;
+    std::optional<SoulTearPose> soulTear;
     std::optional<Species> casterSpecies;
     FxPhase phase() const;
     float phaseProgress() const;  // 지금 단계 안에서 0..1
+};
+
+struct SoulShackleNode {
+    int id = 0;
+    Vec2 anchor{};
+    bool live = false;
+};
+struct SoulShackle {
+    static constexpr float hop = .27f;
+    static constexpr float windup = .12f;
+    static constexpr float reveal = .44f;
+    float opening = 0.f, range = 0.f;
+    Vec2 origin{};
+    float reach() const {
+        const float q=std::clamp((opening-windup)/reveal,0.f,1.f);
+        return range*q;
+    }
+    std::array<SoulShackleNode,3> nodes{};
+    int count = 0, owner = -1, next = 1, skill = -1;
+    float age = 0.f, duration = 0.f, raw = 0.f;
+    bool fired = false;
 };
 
 struct FloatText {
@@ -861,7 +889,7 @@ public:
     float moltenStatusRemaining(const Enemy& enemy) const;
     // 화면에 아직 움직이는 효과·글자가 남아 있는가(조용할 때 그리기를 줄이는 판단에 쓴다)
     bool hasActiveFx() const {
-        if (!fx_.empty() || !texts_.empty() || dragon_.riftLash || dragon_.recallFlight || dragon_.recallAnchor) return true;
+        if (!fx_.empty() || !texts_.empty() || !soulShackles_.empty() || dragon_.riftLash || dragon_.recallFlight || dragon_.recallAnchor) return true;
         for (const auto& member : party_)
             if (member.actor.riftLash || member.actor.recallFlight || member.actor.recallAnchor) return true;
         return false;
@@ -874,6 +902,7 @@ public:
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
     const std::vector<DotZone>& dots() const { return dots_; }
     const std::vector<Fx>& fx() const { return fx_; }
+    const std::vector<SoulShackle>& soulShackles() const { return soulShackles_; }
     const std::vector<FloatText>& texts() const { return texts_; }
 
     void addText(const std::string& text, Vec2 pos, uint32_t color, float size = 16.f, float dur = 1.0f);
@@ -968,6 +997,10 @@ private:
     }
     // v1.4 패시브 PassiveOnKill. 적을 쓰러뜨렸을 때 damageEnemy가 부른다.
     void onEnemyKilled(Vec2 at);
+    bool bindSoulShackles(const SkillDef& skill, int index);
+    void triggerSoulShackles(const Enemy& source, int stacks);
+    void addSoulTear(const Enemy& e, bool primary);
+    void advanceSoulShackles(float dt);
     void basicAttack(float dt);
     void advanceSteelAttack(float dt);
     void advanceCoreOverheat(float dt);
@@ -1021,6 +1054,7 @@ private:
     std::vector<Projectile> projectiles_;
     std::vector<DotZone> dots_;
     std::vector<Fx> fx_;
+    std::vector<SoulShackle> soulShackles_;
     std::vector<FloatText> texts_;
     std::vector<WorldEvent> events_;
     bool defenseCombat_ = false;

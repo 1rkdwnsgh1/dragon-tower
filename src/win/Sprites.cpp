@@ -608,6 +608,13 @@ const std::string& soulfireLayerKey(int variant, SoulfirePass pass) {
 }
 
 void Sprites::loadFxSheets(const std::filesystem::path& dir, const SpeciesDef& def, const std::string& label) {
+    if (std::any_of(def.skills.begin(),def.skills.end(),[](const SkillDef& s){return s.soulShackles;})) {
+        for (const std::string key: {"shackles_chain","shackles_pulse","shackles_veil"}) {
+            const auto name="fx_"+key;
+            loadSheetFile(dir/(name+".png"),AnimDef{16.f,false,key=="shackles_veil"?384:128,1.f},
+                          def.key+"/"+name,label+"/"+name+".png");
+        }
+    }
     if (def.moltenDeposit) {
         auto image = loadPng(dir / moltenArt::file, detachFiles_);
         if (image && image->GetWidth() == moltenArt::width * moltenArt::columns &&

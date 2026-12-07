@@ -407,3 +407,19 @@ fx_frame_w=256
 fx_fps=16
 fx_impact=bone_shot_hit
 fx_impact_fps=16
+
+[skill.12]
+name=영혼의 족쇄
+desc=포효해 영혼계 장막을 펼치고 저주 걸린 적 2~3명을 묶는다. 저주를 폭발시키면 사슬을 따라 다른 대상의 영체가 한 번씩 찢어진다.
+kind=Burst
+soul_shackles=yes
+level=12
+cooldown=12
+range=460
+power=1.65
+duration=4.5
+motion=procession
+motion_frames=4
+motion_fps=8
+motion_frame_w=256
+motion_render_scale=1.3500

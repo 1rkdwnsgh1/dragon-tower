@@ -149,6 +149,7 @@ void World::announceAbyssMark(int before) {
 }
 
 void World::setupDragon(Species s, int level, float hp, Vec2 pos) {
+    soulShackles_.clear();
     clearCarpetBombardment();
     dragon_ = DragonActor{};
     resetSouls();
@@ -348,6 +349,8 @@ void World::clearEnemies(bool withPoof) {
             if (e.alive) addFx(FxType::Poof, e.pos, e.pos, e.radius * 1.4f, 0.4f, 0xFFB08CFF);
     }
     enemies_.clear();
+    soulShackles_.clear();
+    fx_.erase(std::remove_if(fx_.begin(),fx_.end(),[](const Fx& f){return f.type==FxType::SoulTear;}),fx_.end());
     zones_.clear();
     skyRifts_.clear();
     twinShears_.clear();
@@ -1194,6 +1197,9 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
         return false;
     }
     if (i >= static_cast<int>(d.skillCd.size())) return false;
+    if (std::any_of(soulShackles_.begin(),soulShackles_.end(),[&](const SoulShackle& link){
+        return link.owner==swappedAlly_ && link.opening<SoulShackle::windup+SoulShackle::reveal;
+    })) return false;
     if (s.steelReforge) {
         if (sp.key != "steel_dragon" || !d.alive || d.held || d.flying || d.dashTime > 0.f ||
             d.skillCd[static_cast<size_t>(i)] > 0.f || s.radius <= 0.f || s.duration < steelReforge::interval)
@@ -1256,6 +1262,22 @@ bool World::castSkillImpl(int i, bool aiChoice, Vec2 moveInput) {
     if (d.skillCd[static_cast<size_t>(i)] > 0.f) return false;
 
     Vec2 facingDir = d.facing.length() > 0.01f ? d.facing : Vec2{1.f, 0.f};
+    if (s.soulShackles) {
+        if (sp.key!="revenant" || !d.alive || d.held || d.flying) return false;
+        if (!bindSoulShackles(s,i)) {
+            if(!aiChoice) addText("저주에 걸린 적이 두 명 이상 필요",d.pos-Vec2{0.f,74.f},0xFFBBDCDA,14.f,.8f);
+            return false;
+        }
+        d.skillCd[static_cast<size_t>(i)]=s.cooldown;
+        d.skillMotion=-1;
+        const auto& first=soulShackles_.back().nodes[0];
+        d.facing={first.anchor.x<d.pos.x?-1.f:1.f,0.f};
+        if (!s.motion.empty()) d.skillMotion=i;
+        d.animTime=0.f;
+        setDragonAnim(AnimState::Attack,SoulShackle::windup+SoulShackle::reveal);
+        addText(s.name,d.pos-Vec2{0.f,78.f},0xFF9FEFDA,15.f,.9f);
+        return true;
+    }
     switch (s.kind) {
         case SkillKind::Projectile: {
             if (s.demonSpire) {
@@ -2733,6 +2755,103 @@ void World::spawnAnchoredFx(const SkillDef& s, bool facingLeft) {
 }
 
 // 패시브 PassiveOnKill. 적을 쓰러뜨릴 때마다 해제된 것을 모두 적용한다.
+bool World::bindSoulShackles(const SkillDef& skill,int index) {
+    if (!(skill.duration>0.f && skill.range>0.f && skill.power>0.f)) return false;
+    SoulShackle cast;
+    cast.owner=swappedAlly_;
+    cast.duration=skill.duration;
+    cast.origin=dragon_.pos;cast.range=skill.range;
+    cast.skill=index;
+    cast.raw=dragon_.stats.atk*skill.power;
+    const auto& d=dragon_;
+    Vec2 last=d.pos;
+    for (int n=0;n<static_cast<int>(cast.nodes.size());++n) {
+        const Enemy* best=nullptr;
+        float nearest=skill.range;
+        for (const Enemy& e:enemies_) {
+            if (!e.alive || e.hopping() || e.curseStacks<=0 || e.curseRemaining<=0.0 ||
+                distance(e.pos,d.pos)>skill.range) continue;
+            if (onDefenseMap() && d.defenseSector>=0 &&
+                defenseOwners_[defenseHalf(e.pos,defenseCenter_)]!=d.defenseSector) continue;
+            bool used=false;
+            for (int k=0;k<n;++k) used|=cast.nodes[k].id==e.id;
+            if (used) continue;
+            const float gap=distance(e.pos,last);
+            if (gap<nearest || (gap==nearest && (!best || e.id<best->id))) {
+                best=&e;nearest=gap;
+            }
+        }
+        if (!best) break;
+        cast.nodes[n]={best->id,best->pos-Vec2{0.f,best->radius*.28f},true};
+        ++cast.count;
+        last=best->pos;
+    }
+    if (cast.count<2) return false;
+    soulShackles_.erase(std::remove_if(soulShackles_.begin(),soulShackles_.end(),
+        [&](const SoulShackle& s){return s.owner==cast.owner;}),soulShackles_.end());
+    soulShackles_.push_back(cast);
+    return true;
+}
+
+void World::triggerSoulShackles(const Enemy& source,int stacks) {
+    const int owner=defenseDamageOwner();
+    for (auto& link:soulShackles_) {
+        if (link.fired || link.owner!=owner || link.age>=link.duration ||
+            link.opening+1e-5f<SoulShackle::windup+SoulShackle::reveal) continue;
+        int from=-1;
+        for (int i=0;i<link.count;++i) if (link.nodes[i].id==source.id) from=i;
+        if (from<0) continue;
+        std::swap(link.nodes[0],link.nodes[from]);
+        link.nodes[0].anchor=source.pos-Vec2{0.f,source.radius*.28f};
+        if (link.count==3 && distance(link.nodes[0].anchor,link.nodes[2].anchor)<
+                             distance(link.nodes[0].anchor,link.nodes[1].anchor))
+            std::swap(link.nodes[1],link.nodes[2]);
+        link.fired=true;link.age=0.f;link.raw*=.65f+.35f*stacks/kCurseMaxStacks;
+        addSoulTear(source,true);
+    }
+}
+
+void World::advanceSoulShackles(float dt) {
+    for (auto& link:soulShackles_) {
+        if (link.owner>=static_cast<int>(party_.size()) ||
+            !(link.owner<0 ? dragon_.alive : party_[static_cast<size_t>(link.owner)].actor.alive)) {
+            link.age=link.duration=0.f;link.fired=false;continue;
+        }
+        link.age+=dt;
+        link.opening+=dt;
+        for (int i=0;i<link.count;++i) {
+            auto& n=link.nodes[i];
+            const Enemy* enemy=findEnemy(n.id);
+            n.live=enemy!=nullptr;
+            if (enemy) n.anchor=enemy->pos-Vec2{0.f,enemy->radius*.28f};
+        }
+        if (!link.fired) {
+            int live=0;
+            for(int i=0;i<link.count;++i) live+=link.nodes[i].live;
+            if (live<2) link.age=link.duration;
+            continue;
+        }
+        while (link.next<link.count && link.age>=link.next*SoulShackle::hop) {
+            const int n=link.next++;
+            Enemy* target=findEnemy(link.nodes[n].id);
+            if (!target || target->hopping()) continue;
+            if (link.owner>=0) swapAlly(link.owner);
+            const DamageScope credit(defenseDamageOverride_,link.owner);
+            const bool hit=damageEnemy(*target,link.raw*(n==1?1.f:.8f),true,false);
+            if (hit) addSoulTear(*target,false);
+            if (link.owner>=0) swapAlly(link.owner);
+        }
+    }
+    soulShackles_.erase(std::remove_if(soulShackles_.begin(),soulShackles_.end(),[](const SoulShackle& s) {
+        return s.age>=(s.fired ? (s.count-1)*SoulShackle::hop+.20f : s.duration);
+    }),soulShackles_.end());
+}
+
+void World::addSoulTear(const Enemy& e,bool primary) {
+    addFx(FxType::SoulTear,e.pos,e.pos,e.radius,primary?.54f:.43f,0xFF9CFFEC);
+    fx_.back().soulTear=SoulTearPose{e.kind,e.facing,primary};
+}
+
 void World::onEnemyKilled(Vec2 at) {
     DragonActor& d = dragon_;
     if (!d.alive) return;
@@ -3422,6 +3541,7 @@ bool World::damageEnemy(Enemy& e, float raw, bool showNumber, bool detonatesCurs
         if(credited) credited->defenseDamageDone+=std::max(0.f,std::min(e.hp,dmg));
     }
     e.hp -= dmg;
+    if (exploded) triggerSoulShackles(e,consumed); // also when the source took a lethal hit
     // 분열: 체력이 정해진 만큼 깎일 때마다(죽는 타격이면 낳지 않는다)
     if (edef.splitEvery > 0.f && edef.splitCount > 0 && e.hp > 0.f) {
         EnemyKind child{};
@@ -4071,6 +4191,7 @@ void World::updateCombat(float dt, CombatMode mode, const PlayerInput& in) {
 
     advanceSkyRifts(dt);
     advanceTwinShears(dt);
+    advanceSoulShackles(dt);
 
     // 공격 예고 판정
     for (AttackZone& z : zones_) z.t += dt;
@@ -4345,6 +4466,8 @@ void World::updateFx(float dt, bool combatEnded) {
     for (auto& member : party_)
         if (!member.actor.alive || combatEnded) member.actor.reforge.reset();
     if (combatEnded) {
+        soulShackles_.clear();
+        fx_.erase(std::remove_if(fx_.begin(),fx_.end(),[](const Fx& f){return f.type==FxType::SoulTear;}),fx_.end());
         dragon_.abyssLedger = {};
         if (dragon_.skillCast && dragon_.skillCast->redLaw) cancelSkillCast(0.f);
         skyRifts_.clear();

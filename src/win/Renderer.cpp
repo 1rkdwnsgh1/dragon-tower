@@ -4126,6 +4126,82 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
     };
     drawGate(w.dragon());
     for (const auto& member : w.party()) drawGate(member.actor);
+    if(!inFront && !w.soulShackles().empty()) {
+        const auto veil=sprites.fxSheet("revenant","shackles_veil");
+        for(const auto& s:w.soulShackles()) {
+            if(!veil.bmp || s.opening<SoulShackle::windup || s.opening>=.88f) continue;
+            const float age=s.opening-SoulShackle::windup;
+            const float q=std::clamp(age/SoulShackle::reveal,0.f,1.f);
+            const float tail=std::clamp((.76f-age)/.32f,0.f,1.f);
+            for(int pass=0;pass<2;++pass) {
+                const float p=std::clamp((age-pass*.07f)/SoulShackle::reveal,0.f,1.f);
+                if(p<=0.f) continue;
+                const float half=s.range*p*(pass==0?1.f:.87f);
+                const float height=(15.f+78.f*q)*(pass==0?1.f:.65f);
+                const RectF dst(s.origin.x-half,s.origin.y+10.f-height,half*2,height);
+                if(!g.IsVisible(dst)) continue;
+                const float a=(pass==0?.56f:.30f)*tail*std::min(1.f,p*7.f);
+                ImageAttributes fade;
+                ColorMatrix cm={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,a,0},{0,0,0,0,1}}};
+                fade.SetColorMatrix(&cm);
+                g.DrawImage(veil.bmp,dst,0.f,0.f,static_cast<float>(veil.frameW),
+                            static_cast<float>(veil.frameH),UnitPixel,&fade);
+            }
+        }
+    }
+    if (inFront && !w.soulShackles().empty()) {
+        const auto chain=sprites.fxSheet("revenant","shackles_chain");
+        const auto pulse=sprites.fxSheet("revenant","shackles_pulse");
+        const auto stamp=[&](const Sheet& sheet,Vec2 p,Vec2 u,float length,float height,float opacity) {
+            if(!sheet.bmp || length<.5f || opacity<=.008f) return;
+            const Vec2 n={-u.y*height*.5f,u.x*height*.5f};
+            const Vec2 q=p+u*length;
+            const PointF out[]{{p.x-n.x,p.y-n.y},{q.x-n.x,q.y-n.y},{p.x+n.x,p.y+n.y}};
+            const float x=std::min(p.x,q.x)-height,y=std::min(p.y,q.y)-height;
+            const RectF visible(x,y,std::fabs(p.x-q.x)+height*2,std::fabs(p.y-q.y)+height*2);
+            if(!g.IsVisible(visible)) return;
+            ImageAttributes attr;
+            ColorMatrix cm={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},
+                             {0,0,0,std::clamp(opacity,0.f,1.f),0},{0,0,0,0,1}}};
+            attr.SetColorMatrix(&cm);
+            g.DrawImage(sheet.bmp,out,3,0.f,0.f,static_cast<float>(sheet.frameW),
+                       static_cast<float>(sheet.frameH),UnitPixel,&attr);
+        };
+        for(const auto& s:w.soulShackles()) {
+            std::array<Vec2,3> pos{};std::array<bool,3> live{};
+            for(int k=0;k<s.count;++k) {
+                pos[k]=s.nodes[k].anchor;live[k]=s.nodes[k].live;
+                for(const Enemy& e:w.enemies()) if(e.id==s.nodes[k].id && e.alive){
+                    pos[k]=e.pos-Vec2{0.f,e.radius*.28f};live[k]=true;break;
+                }
+            }
+            const float fade=s.fired?std::clamp(((s.count-1)*SoulShackle::hop+.20f-s.age)/.20f,0.f,1.f):
+                std::min(std::clamp(s.age/.16f,0.f,1.f),std::clamp((s.duration-s.age)/.38f,0.f,1.f));
+            const float sc=std::clamp(charScale,.66f,2.f);
+            for(int k=1;k<s.count;++k) {
+                if(!s.fired && (!live[k-1] || !live[k])) continue;
+                const Vec2 a=pos[k-1],b=pos[k];
+                if(!s.fired && s.opening<SoulShackle::windup+SoulShackle::reveal &&
+                   std::max(distance(a,s.origin),distance(b,s.origin))>s.reach()) continue;
+                const Vec2 d=b-a;
+                const float len=d.length();
+                if(len<2.f) continue;
+                const Vec2 u=d*(1.f/len);
+                const int pieces=std::clamp(static_cast<int>(std::ceil(len/(98.f*sc))),1,12);
+                const float step=len/pieces;
+                for(int i=0;i<pieces;++i)
+                    stamp(chain,a+u*(step*i),u,step+1.f,8.5f*sc,fade*(s.fired?.83f:.60f));
+                if(s.fired) {
+                    const float phase=(s.age-(k-1)*SoulShackle::hop)/SoulShackle::hop;
+                    if(phase>=0.f && phase<1.f) {
+                        const float plen=std::min(51.f*sc,len);
+                        const float head=std::max(plen,len*phase);
+                        stamp(pulse,a+u*(head-plen),u,plen,16.f*sc,.97f);
+                    }
+                }
+            }
+        }
+    }
     if (!inFront) {
         for (int layer = carpet::smoke; layer <= carpet::explosion; ++layer) {
             for (const Fx& f : w.fx()) {
@@ -4157,6 +4233,50 @@ void Renderer::drawFx(Graphics& g, const World& w, const Sprites& sprites, const
     for (const Fx& f : w.fx()) {
         if (f.key == "shadow_echo_tactical" || f.key.rfind("carpet_", 0) == 0) continue;
         if (f.t < 0.f || f.type == FxType::CleaveImpact) continue;
+        if(f.type==FxType::SoulTear) {
+            if(!inFront || !f.soulTear) continue;
+            const auto& pose=*f.soulTear;
+            const auto& def=enemyDef(pose.kind);
+            const std::string key="enemy:"+def.key;
+            auto sh=sprites.sheet(key,AnimState::Hit);
+            if(!sh.bmp) sh=sprites.sheet(key,AnimState::Idle);
+            if(!sh.bmp || sh.frameH<=0 || sh.frameW<=0) continue;
+            const float ht=f.radius*2.6f*charScale;
+            const float w=ht*sh.frameW/sh.frameH;
+            if(w<2.f || ht<2.f) continue;
+            const bool flip=def.artFacesRight ? pose.facing<0.f : pose.facing>0.f;
+            const float x=f.a.x,y=f.a.y+f.radius-(240.f/256.f-.5f)*ht;
+            if(!g.IsVisible(RectF(x-w,y-ht,w*2,ht*2))) continue;
+            const float u=std::clamp((f.t-.045f)/(f.duration-.045f),0.f,1.f);
+            const float alpha=std::min(1.f,f.t/.035f)*std::pow(1.f-u,1.25f)*(pose.primary?.93f:.79f);
+            const float spread=std::pow(u,.65f)*ht*.41f;
+            // Jagged clip wedges move outward, but only draw actual opaque monster pixels.
+            const PointF rim[]{{-.62f,-.65f},{.03f,-.65f},{.66f,-.60f},{.67f,.03f},
+                {.66f,.65f},{-.08f,.66f},{-.65f,.64f},{-.66f,-.08f}};
+            const auto piece=[&](int k) {
+                const float dx=k<0?0.f:(rim[k].X+rim[(k+1)%8].X)*spread*(.62f+.08f*(k%3));
+                const float dy=k<0?0.f:(rim[k].Y+rim[(k+1)%8].Y)*spread*(.52f+.11f*(k%4));
+                const auto state=g.Save();
+                if(k>=0) {
+                    const auto a=rim[k],b=rim[(k+1)%8];
+                    const PointF tear[]{{x+dx,y+dy},{x+dx+w*a.X*.40f+w*b.X*.09f,y+dy+ht*a.Y*.47f},
+                        {x+dx+w*a.X,y+dy+ht*a.Y},{x+dx+w*b.X,y+dy+ht*b.Y},
+                        {x+dx+w*b.X*.40f+w*a.X*.09f,y+dy+ht*b.Y*.47f}};
+                    GraphicsPath clip;clip.AddPolygon(tear,5);g.SetClip(&clip,CombineModeIntersect);
+                }
+                const float a=alpha*(k<0?1.f:1.f-.07f*(k%3));
+                ColorMatrix color={{{.08f,.10f,.10f,0,0},{.03f,.25f,.21f,0,0},{.02f,.18f,.16f,0,0},
+                                    {0,0,0,a,0},{.09f,.55f,.50f,0,1}}};
+                ImageAttributes tint;tint.SetColorMatrix(&color);
+                const float l=x+dx-w*.5f,r=l+w,t=y+dy-ht*.5f,b=t+ht;
+                const PointF out[]{{flip?r:l,t},{flip?l:r,t},{flip?r:l,b}};
+                g.DrawImage(sh.bmp,out,3,0.f,0.f,static_cast<float>(sh.frameW),static_cast<float>(sh.frameH),UnitPixel,&tint);
+                g.Restore(state);
+            };
+            if(f.t<.045f) piece(-1);
+            else for(int k=0;k<8;++k) piece(k);
+            continue;
+        }
         if (f.inFront != inFront) continue;  // 이 층이 아니다
         if (f.key == "molten_tick") {
             const float q = std::clamp(f.t / f.duration, 0.f, 1.f);

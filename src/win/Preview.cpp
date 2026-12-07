@@ -1270,6 +1270,62 @@ int captureSkillHover(const fs::path& assets, const fs::path& output) {
         listVisible < 200 || listReset > listVisible / 3) return 7;
     return 0;
 }
+int captureSoulShackles(const fs::path& assets,const fs::path& output) {
+    loadDragonFolders(assets/"dragons");
+    loadEnemyFolders(assets/"enemies");
+    Species species{};
+    if(!speciesFromKey("revenant",species)) return 2;
+    Sprites sprites;
+    sprites.load(assets);
+    for(const auto* key:{"shackles_chain","shackles_pulse","shackles_veil"})
+        if(!sprites.fxSheet("revenant",key).bmp) return 3;
+    Renderer renderer;
+    if(!renderer.init()) return 3;
+    constexpr int width=920, height=300;
+    constexpr float step=1.f/24.f;
+    World world;
+    world.setBounds({0.f,0.f,static_cast<float>(width),static_cast<float>(height)});
+    world.setupDragon(species,12,-1.f,{360.f,227.f});
+    world.setSlots({11,2,-1,-1});
+    world.dragon().basicCd=100.f;
+    const char* keys[]{"goblin","ogre","slime"};
+    for(int i=0;i<3;++i) {
+        EnemyKind kind=defaultMelee();
+        enemyFromKey(keys[i],kind);
+        const float xpos[]={438.f,590.f,760.f};
+        auto& target=world.spawnEnemy(kind,8,{xpos[i],248.f-enemyDef(kind).radius});
+        target.hp=target.maxHp=100000.f;target.stun=100.f;target.facing=-1.f;
+        target.curseStacks=3;target.curseRemaining=8.;
+    }
+    std::error_code ec;
+    fs::create_directories(output,ec);
+    if(ec) return 4;
+    CLSID png{};
+    if(FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png))) return 4;
+    int seen=0;
+    for(int f=0;f<50;++f) {
+        PlayerInput in{};
+        in.skill[0]=f==3;in.skill[1]=f==22;
+        world.updateCombat(step,CombatMode::Direct,in);
+        world.updateFx(step);
+        for(const auto& fx:world.fx()) if(fx.soulTear)
+            for(int i=0;i<3;++i) if(enemyDef(fx.soulTear->kind).key==keys[i]) seen|=1<<i;
+        Bitmap bitmap(width,height,PixelFormat32bppPARGB);
+        {
+            Graphics g(&bitmap);
+            LinearGradientBrush sky(Point(0,0),Point(0,height),Color(18,25,37),Color(43,55,67));
+            g.FillRectangle(&sky,0,0,width,height);
+            SolidBrush floor(Color(22,33,43));g.FillRectangle(&floor,0,248,width,52);
+            g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            renderer.drawAnimationPreview(g,world,sprites,f*step,true,true,1.f,true,false,false,{},true);
+        }
+        const auto name=std::to_wstring(100+f).substr(1)+L".png";
+        if(bitmap.Save((output/name).c_str(),&png,nullptr)!=Ok) return 5;
+    }
+    return seen==7?0:6;
+}
+
 int captureSelection(const fs::path& assets, const fs::path& output, int floor) {
     loadDragonFolders(assets / "dragons");
     loadEnemyFolders(assets / "enemies");
@@ -1327,7 +1383,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const bool partyStages = args && count == 4 && std::wstring(args[1]) == L"--party-stress-stages";
         const bool legion = args && count == 4 && std::wstring(args[1]) == L"--legion-capture";
         const bool skillHover = args && count == 4 && std::wstring(args[1]) == L"--skill-hover-capture";
-        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion || skillHover;
+        const bool shackles = args && count == 4 && std::wstring(args[1]) == L"--shackles-capture";
+        const bool batch = capture || towerCapture || speciesCapture || partyStress || partyStages || legion || skillHover || shackles;
         const std::filesystem::path initial = batch ? args[2] : (args && count > 1 ? args[1] : L"");
         const std::filesystem::path jobs = batch ? args[3] : L"";
         int numberValue = 25;
@@ -1352,6 +1409,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
             dt::win::Sprites sprites;
             sprites.load(initial);
             status = dt::win::LegionDefenseWindow::capture(jobs,sprites,roster);
+        } else if (shackles) {
+            status = dt::win::captureSoulShackles(initial, jobs);
         } else if (skillHover) {
             status = dt::win::captureSkillHover(initial, jobs);
         } else if (partyStress || partyStages) {
