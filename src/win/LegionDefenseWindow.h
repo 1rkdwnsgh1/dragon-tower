@@ -20,8 +20,8 @@ namespace dt::win {
 
 class LegionDefenseWindow {
 public:
-    bool open(HINSTANCE instance,HWND owner,const std::vector<DragonRecord>& stable,
-              const DragonRecord& active,const Sprites& sprites,Game& game) {
+    bool open(HINSTANCE instance,HWND monitorReference,const std::vector<DragonRecord>& stable,
+              const DragonRecord& active,const Sprites& sprites,Game& game,bool visible=true) {
         if (hwnd_) {
             if(IsIconic(hwnd_)) ShowWindow(hwnd_,SW_RESTORE);
             SetForegroundWindow(hwnd_);
@@ -43,17 +43,17 @@ public:
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
         MONITORINFO monitor{sizeof(MONITORINFO)};
-        const bool work=GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE;
+        const bool work=GetMonitorInfoW(MonitorFromWindow(monitorReference,MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE;
         const int windowWidth=work?std::min(1660L,monitor.rcWork.right-monitor.rcWork.left):1660;
         const int windowHeight=work?std::min(800L,monitor.rcWork.bottom-monitor.rcWork.top):800;
         const int windowX=work?monitor.rcWork.left+(monitor.rcWork.right-monitor.rcWork.left-windowWidth)/2:CW_USEDEFAULT;
         const int windowY=work?monitor.rcWork.top+(monitor.rcWork.bottom-monitor.rcWork.top-windowHeight)/2:CW_USEDEFAULT;
+        // The desktop overlay is topmost. Use it only for monitor selection, never as owner.
         HWND window=CreateWindowExW(0,wc.lpszClassName,L"Dragon Tower | 용군단 방어전",
             WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,windowX,windowY,windowWidth,windowHeight,
-            owner,nullptr,instance,this);
+            nullptr,nullptr,instance,this);
         if (!window) {renderer_.shutdown();return false;}
-        ShowWindow(window,SW_SHOWNORMAL);
-        UpdateWindow(window);
+        if(visible) {ShowWindow(window,SW_SHOWNORMAL);UpdateWindow(window);}
         return true;
     }
     static int capture(const std::filesystem::path& output,const Sprites& sprites,
@@ -66,6 +66,25 @@ public:
         shopFixture.potionGuard=1;shopFixture.potionSwift=1;
         Game shopGame;shopGame.init(shopFixture,{0.f,0.f,1280.f,720.f});
         board.potionShop_.bind(shopGame,sprites);
+        {
+            LegionDefenseWindow windowProbe;
+            const HINSTANCE app=GetModuleHandleW(nullptr);
+            const HWND overlay=CreateWindowExW(WS_EX_TOPMOST,L"STATIC",L"",WS_POPUP,
+                0,0,16,16,nullptr,nullptr,app,nullptr);
+            if(!overlay) return 2;
+            const bool opened=windowProbe.open(app,overlay,roster,roster.front(),sprites,shopGame,false);
+            const auto normal=[&]() {
+                return !GetWindow(windowProbe.hwnd_,GW_OWNER) &&
+                    !(GetWindowLongPtrW(windowProbe.hwnd_,GWL_EXSTYLE)&WS_EX_TOPMOST);
+            };
+            bool checked=opened && normal();
+            if(checked) {
+                windowProbe.toggleFullscreen();checked=windowProbe.fullscreen_ && normal();
+                windowProbe.toggleFullscreen();checked=checked && !windowProbe.fullscreen_ && normal();
+            }
+            windowProbe.close();DestroyWindow(overlay);
+            if(!checked) return 2;
+        }
         if (!board.renderer_.init() || board.run_.lineup().size()<4) return 2;
         std::error_code ec;
         std::filesystem::create_directories(output,ec);
@@ -79,11 +98,21 @@ public:
         };
         if (!snap(L"legion-deploy.png") || !board.bastion_ || !board.incoming_ || !board.crest_ || !board.sectorCard_ || !board.entryGate_ ||
             !board.entryFx_[0] || !board.entryFx_[1] || !board.entryFx_[2]) return 3;
+        if(!board.speciesPaintings_ || board.speciesPaintings_->GetWidth()<1600) return 3;
+        // Cycle every biome through every quadrant; render one cross-row swap as a visual check.
+        const auto baseKeys=board.terrainKeys_;
+        for(int step=1;step<=4;++step) {
+            for(int lane=0;lane<3;++lane) board.run_.swapSlots(lane,lane+1);
+            board.updateTerrain();
+            for(int lane=0;lane<4;++lane)
+                if(board.terrainKeys_[lane]!=baseKeys[(lane+step)%4]) return 3;
+            if(step==2 && !snap(L"legion-terrain-cross-swapped.png")) return 3;
+        }
         for(const auto& gate:board.themedGates_) if(!gate) return 3;
         for(const auto& vein:board.anchorVeins_) if(!vein) return 3;
         for(const auto& road:board.anchorRoads_) if(!road) return 3;
         for(const auto& art:board.terrainFxArt_) if(!art || art->GetWidth()!=624 || art->GetHeight()!=85) return 3;
-        for(const auto& track:board.hurricaneArt_) for(int f=15;f<90;++f)
+        for(const auto& track:board.hurricaneArt_) for(int f=15;f<LegionDefense::hurricaneArtFrames;++f)
             if(!track[f] || track[f]->GetWidth()!=192 || track[f]->GetHeight()!=186) return 3;
         // Exercise the same screen-space click entry point as the player, without touching their save.
         auto screenClick=[&](float x,float y) {board.click(board.offX_+x*board.zoom_,board.offY_+y*board.zoom_);};
@@ -103,6 +132,13 @@ public:
         if(board.run_.post(0)!=LegionDefense::Post::Intercept || !snap(L"legion-stance-restored.png")) return 3;
         panelClick(board.details_[0].X+5,board.details_[0].Y+5);
         if(board.inspecting_!=0 || !snap(L"legion-intel-deploy.png") || board.inspectCount_<2) return 3;
+        if(board.enemyTips_.empty()) return 3;
+        const auto hoverRow=board.enemyTips_.front().hit;
+        board.enemyHoverMove(board.offX_+(hoverRow.X+panelShift_+8.f)*board.zoom_,
+                             board.offY_+(hoverRow.Y+4.f)*board.zoom_);
+        if(!snap(L"legion-intel-enemy-tooltip.png") || !board.enemyTipDrawn_) return 3;
+        board.enemyHoverLeave();
+        if(!snap(L"legion-intel-enemy-tooltip-cleared.png") || board.enemyTipDrawn_) return 3;
         panelClick(board.inspectButtons_[2].X+6,board.inspectButtons_[2].Y+4);
         if(board.inspectDragon_!=1) return 3;
         panelClick(board.inspectButtons_[0].X+6,board.inspectButtons_[0].Y+4);
@@ -274,12 +310,13 @@ public:
             board.paused_=false;
             screenClick(r.X+20,r.Y+12);
             if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Gather) return 6;
-            for(int i=0;i<200;++i) {
+            const int returnFrame=static_cast<int>((LegionDefense::hurricaneSurgeEnd+.18f)*60.f);
+            for(int i=0;i<static_cast<int>((LegionDefense::hurricaneEnd+.20f)*60.f);++i) {
                 board.stepBattle(1.f/60.f);board.clock_+=1.f/60.f;
                 if(i==40 && !snap(L"legion-hurricane-rally.png")) return 6;
                 for(const auto id:board.run_.lineup()) if(const auto* d=board.run_.actor(id);d && d->alive)
                     if(std::abs(d->pos.x-LegionDefense::center.x)>LegionDefense::dragonFront+.01f) return 6;
-                if(i==105) {
+                if(i==static_cast<int>((LegionDefense::hurricaneGather+.83f*3.f)*60.f)) {
                     if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Surge ||
                         !snap(L"legion-hurricane-surge.png")) return 6;
                     const auto savedRun=board.run_;
@@ -288,7 +325,7 @@ public:
                     if(!measure(L"legion-hurricane-render-qa.txt")) return 6;
                     board.run_=savedRun;board.entryBursts_=savedEntry;board.clock_=savedClock;
                 }
-                if(i==162 && (board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Return ||
+                if(i==returnFrame && (board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Return ||
                     !snap(L"legion-hurricane-return.png"))) return 6;
             }
             if(board.run_.hurricanePhase()!=LegionDefense::HurricanePhase::Idle) return 6;
@@ -302,7 +339,14 @@ public:
                     board.run_.setPost(board.run_.focusSector(),LegionDefense::Post::Hold);
                     if(!snap(L"legion-forecast.png") || !snap(L"legion-wave-growth.png")) return 5;
                 }
-                if(board.run_.wave()==LegionDefense::waves && !snap(L"legion-final-forecast.png")) return 5;
+                if(board.run_.wave()==LegionDefense::waves) {
+                    if(!snap(L"legion-final-forecast.png") || board.enemyTips_.empty()) return 5;
+                    const auto row=board.enemyTips_.front().hit;
+                    board.enemyHoverMove(board.offX_+(row.X+panelShift_+8.f)*board.zoom_,
+                                         board.offY_+(row.Y+4.f)*board.zoom_);
+                    if(!snap(L"legion-final-threat-tooltip.png") || !board.enemyTipDrawn_) return 5;
+                    board.enemyHoverLeave();
+                }
                 if(board.run_.wave()>=4 && !hunterForecast) {
                     if(!snap(L"legion-hunter-forecast.png")) return 5;
                     hunterForecast=true;
@@ -447,10 +491,10 @@ private:
     std::array<std::unique_ptr<Gdiplus::Bitmap>,5> anchorVeins_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> anchorRoads_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>,2> terrainFxArt_;
-    std::array<std::array<std::unique_ptr<Gdiplus::Bitmap>,90>,4> hurricaneArt_;
+    std::array<std::array<std::unique_ptr<Gdiplus::Bitmap>,LegionDefense::hurricaneArtFrames>,4> hurricaneArt_;
     void drawHurricane(Gdiplus::Graphics& g) {
         using namespace Gdiplus;
-        const int f=std::clamp(static_cast<int>(run_.hurricaneArtTime()*30.f),0,89);
+        const int f=std::clamp(static_cast<int>(run_.hurricaneArtTime()*30.f),0,LegionDefense::hurricaneArtFrames-1);
         if(f<15) return;
         const auto& winds=run_.hurricaneWinds();
         const auto state=g.Save();
@@ -584,6 +628,160 @@ private:
     std::array<Gdiplus::RectF,5> inspectButtons_{};
     int inspecting_=-1,inspectDragon_=0,inspectPage_=0;
     size_t inspectCount_=0,inspectPages_=0;
+    enum class EnemyBadge { Regular, Swift, Heavy, Ranged, Leaper, Boss, Hunter, Siege, BrokenSiege };
+    struct IntelMob { EnemyKind kind{}; EnemyBadge badge{}; int count=0; };
+    struct EnemyTip {
+        Gdiplus::RectF hit;
+        std::wstring title;
+        std::vector<std::wstring> lines;
+        Gdiplus::Color ink;
+    };
+    Gdiplus::PointF enemyPointer_{};
+    bool enemyPointerInside_=false, enemyTipDrawn_=false;
+    std::vector<EnemyTip> enemyTips_;
+    static EnemyBadge enemyBadge(EnemyKind kind) {
+        const auto& def=enemyDef(kind);
+        if(def.role==EnemyRole::Boss) return EnemyBadge::Boss;
+        if(def.attack.kind==EnemyAttackKind::Shot) return EnemyBadge::Ranged;
+        if(def.attack.kind==EnemyAttackKind::Lunge) return EnemyBadge::Leaper;
+        if(def.key=="ogre") return EnemyBadge::Heavy;
+        if(def.key=="goblin") return EnemyBadge::Swift;
+        return EnemyBadge::Regular;
+    }
+    static int badgePriority(EnemyBadge badge) {
+        return badge==EnemyBadge::Siege?12:badge==EnemyBadge::Hunter?11:
+               badge==EnemyBadge::Boss?10:badge==EnemyBadge::BrokenSiege?4:static_cast<int>(badge);
+    }
+    static const wchar_t* badgeName(EnemyBadge badge) {
+        switch(badge) {
+        case EnemyBadge::Swift: return L"속공";
+        case EnemyBadge::Heavy: return L"중장갑";
+        case EnemyBadge::Ranged: return L"원거리";
+        case EnemyBadge::Leaper: return L"도약";
+        case EnemyBadge::Boss: return L"보스";
+        case EnemyBadge::Hunter: return L"용 사냥꾼";
+        case EnemyBadge::Siege: return L"공성 갑옷";
+        case EnemyBadge::BrokenSiege: return L"갑옷 파괴";
+        default: return L"일반";
+        }
+    }
+    static const wchar_t* badgeDetail(EnemyBadge badge) {
+        switch(badge) {
+        case EnemyBadge::Swift: return L"빠르게 접근해 방어선에 압박을 가해.";
+        case EnemyBadge::Heavy: return L"높은 체력으로 앞줄에서 피해를 버텨.";
+        case EnemyBadge::Ranged: return L"거리를 두고 예고 후 투사체를 발사해.";
+        case EnemyBadge::Leaper: return L"착지 지점을 예고한 뒤 뛰어들어 공격해.";
+        case EnemyBadge::Boss: return L"끌어당길 수 없어. 돌파 시 거점 내구도 −5.";
+        case EnemyBadge::Hunter: return L"거점 대신 드래곤을 추적해. 허리케인에 끌려가지 않아.";
+        case EnemyBadge::Siege: return L"일반 피해를 크게 줄여. 허리케인으로 갑옷 파괴 · 돌파 시 −4.";
+        case EnemyBadge::BrokenSiege: return L"갑옷이 파괴되어 피해 감소가 사라졌어. 돌파 시 −4.";
+        default: return L"진입로를 따라서 중앙 거점으로 접근해.";
+        }
+    }
+    static Gdiplus::Color badgeInk(EnemyBadge badge) {
+        using Gdiplus::Color;
+        switch(badge) {
+        case EnemyBadge::Siege: return Color(255,255,184,88);
+        case EnemyBadge::Boss: return Color(255,252,139,109);
+        case EnemyBadge::Hunter: return Color(255,225,162,255);
+        case EnemyBadge::BrokenSiege: return Color(255,194,164,128);
+        case EnemyBadge::Heavy: return Color(255,210,188,143);
+        case EnemyBadge::Ranged: return Color(255,143,216,243);
+        case EnemyBadge::Leaper: return Color(255,145,228,194);
+        case EnemyBadge::Swift: return Color(255,226,224,145);
+        default: return Color(255,199,211,210);
+        }
+    }
+    static std::wstring mobName(const IntelMob& m) {
+        return m.badge==EnemyBadge::Hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(m.kind).name);
+    }
+    std::pair<std::vector<IntelMob>,std::vector<IntelMob>> collectEnemyIntel(int lane,bool deploy) const {
+        std::pair<std::vector<IntelMob>,std::vector<IntelMob>> mobs;
+        const auto add=[](std::vector<IntelMob>& list,EnemyKind kind,EnemyBadge badge) {
+            auto at=std::find_if(list.begin(),list.end(),[&](const IntelMob& m){return m.kind==kind && m.badge==badge;});
+            if(at==list.end()) list.push_back({kind,badge,1});
+            else ++at->count;
+        };
+        if(!deploy) for(const auto& e:run_.world().enemies()) {
+            if(!e.alive || (e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,LegionDefense::center)/2)!=lane) continue;
+            const auto badge=e.defenseHunter?EnemyBadge::Hunter:e.defenseSiege?
+                (e.defenseSiegeCracked?EnemyBadge::BrokenSiege:EnemyBadge::Siege):enemyBadge(e.kind);
+            add(mobs.first,e.kind,badge);
+        }
+        const auto& sector=run_.regions()[lane];
+        for(int j=deploy?0:sector.spawned;j<(deploy?run_.planned(lane):sector.quota);++j) {
+            const auto kind=run_.arrivalKind(lane,j);
+            const auto badge=run_.arrival(lane,j)==LegionDefense::Arrival::Hunter?EnemyBadge::Hunter:
+                             run_.siegeArrival(lane,j)?EnemyBadge::Siege:enemyBadge(kind);
+            add(mobs.second,kind,badge);
+        }
+        const auto sort=[](std::vector<IntelMob>& list) {
+            std::stable_sort(list.begin(),list.end(),[](const IntelMob& a,const IntelMob& b){
+                return badgePriority(a.badge)>badgePriority(b.badge);
+            });
+        };
+        sort(mobs.first);sort(mobs.second);
+        return mobs;
+    }
+    void enemyHoverMove(float x,float y) {
+        const auto over=[&](const EnemyTip& t,Gdiplus::PointF pt) {
+            return t.hit.Contains(Gdiplus::PointF((pt.X-offX_)/zoom_-panelShift_,(pt.Y-offY_)/zoom_));
+        };
+        const auto old=enemyPointer_;
+        enemyPointer_={x,y};
+        const bool wasInside=enemyPointerInside_;
+        enemyPointerInside_=true;
+        if(hwnd_ && !potionShop_.opened() && std::any_of(enemyTips_.begin(),enemyTips_.end(),
+                [&](const EnemyTip& t){return over(t,enemyPointer_) || (wasInside && over(t,old));}))
+            InvalidateRect(hwnd_,nullptr,FALSE);
+    }
+    void enemyHoverLeave() {
+        enemyPointerInside_=false;
+        if(hwnd_ && enemyTipDrawn_) InvalidateRect(hwnd_,nullptr,FALSE);
+    }
+    template<class Fill,class Label> void drawEnemyTip(Gdiplus::Graphics& g,const Fill& fill,const Label& label) {
+        using namespace Gdiplus;
+        enemyTipDrawn_=false;
+        if(!enemyPointerInside_ || potionShop_.opened()) return;
+        const PointF mouse((enemyPointer_.X-offX_)/zoom_-panelShift_,(enemyPointer_.Y-offY_)/zoom_);
+        const auto tip=std::find_if(enemyTips_.begin(),enemyTips_.end(),[&](const EnemyTip& t){return t.hit.Contains(mouse);});
+        if(tip==enemyTips_.end()) return;
+        const EnemyTip& hovered=*tip;
+        constexpr float w=300.f;
+        std::vector<std::wstring> text;
+        for(const auto& line:hovered.lines) {
+            size_t start=0;
+            while(start<line.size()) {
+                size_t end=start;
+                float units=0.f;
+                for(;end<line.size();++end) {
+                    units+=line[end]<128?.55f:1.f;
+                    if(units>21.f) break;
+                }
+                if(end<line.size()) {
+                    const auto gap=line.rfind(L' ',end);
+                    if(gap!=std::wstring::npos && gap>start+8) end=gap;
+                }
+                text.push_back(line.substr(start,end-start));
+                start=end;
+                while(start<line.size() && line[start]==L' ') ++start;
+            }
+        }
+        const float h=43.f+21.f*text.size();
+        const float right=std::min(hovered.hit.X-9.f,691.f)+panelShift_;
+        const float x=std::max(12.f,right-w);
+        const float y=std::clamp(hovered.hit.Y,89.f,701.f-h);
+        fill({x+4.f,y+5.f,w,h},Color(190,4,7,8));
+        fill({x,y,w,h},Color(252,23,27,30));
+        Pen border(Color(255,121,104,78),1.f);
+        g.DrawRectangle(&border,Gdiplus::RectF(x,y,w,h));
+        fill({x,y,3.f,h},hovered.ink);
+        label(hovered.title,x+12.f,y+7.f,15,hovered.ink,true);
+        fill({x+12.f,y+34.f,w-24.f,1.f},Color(140,125,108,83));
+        for(size_t j=0;j<text.size();++j)
+            label(text[j],x+12.f,y+38.f+21.f*j,12,Color(255,237,228,209));
+        enemyTipDrawn_=true;
+    }
     void openIntel(int sector,int slot=-1) {
         inspecting_=sector;inspectDragon_=inspectPage_=0;
         if(slot>=0) {
@@ -675,6 +873,14 @@ private:
                 self->sizing_=false; self->drawBudget_=0.f;
                 RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);return 0;
             case WM_PAINT:self->paint(h);return 0;
+            case WM_MOUSEMOVE: {
+                if(!self->enemyPointerInside_) {
+                    TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT),TME_LEAVE,h,0};
+                    TrackMouseEvent(&track);
+                }
+                self->enemyHoverMove(static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp)));return 0;
+            }
+            case WM_MOUSELEAVE:self->enemyHoverLeave();return 0;
             case WM_LBUTTONUP:
                 self->click(static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp)));return 0;
             case WM_KEYDOWN:
@@ -694,7 +900,7 @@ private:
                 self->terrainOnScreen_.reset();self->hudTiles_.clear();self->labelTiles_.clear();self->anchorVeins_={};self->anchorRoads_={};self->terrainFxArt_={};
                 self->bastion_.reset();self->incoming_.reset();self->crest_.reset();self->sectorCard_.reset();self->speciesPaintings_.reset();
                 self->entryGate_.reset();self->themedGates_={};self->entryFx_={};self->entryBursts_={};
-                self->hurricaneArt_={};
+                self->hurricaneArt_={};self->enemyPointerInside_=false;self->enemyTips_.clear();
                 for(auto& f:self->fonts_) f.reset();self->fontFamily_.reset();self->renderer_.shutdown();self->sprites_=nullptr;self->potionShop_.reset();
                 SetWindowLongPtrW(h,GWLP_USERDATA,0);
                 return DefWindowProcW(h,msg,wp,lp);
@@ -815,13 +1021,13 @@ private:
             terrainFxArt_[0]=sprites_->loadLegionHud("terrain_active");
             terrainFxArt_[1]=sprites_->loadLegionHud("terrain_trace");
             constexpr const char* hurricaneKeys[]={"steel_dragon","demon","revenant","shadow"};
-            for(int i=0;i<4;++i) for(int page=0;page<2;++page) {
+            for(int i=0;i<4;++i) for(int page=0;page<(LegionDefense::hurricaneArtFrames+44)/45;++page) {
                 auto sheet=sprites_->loadLegionHud("hurricane_"+std::string(hurricaneKeys[i])+
                                                  "_"+std::to_string(page+1));
                 if(!sheet || sheet->GetWidth()!=1728 || sheet->GetHeight()!=930) continue;
                 for(int cell=0;cell<45;++cell) {
                     const int index=page*45+cell;
-                    if(index<15) continue;
+                    if(index<15 || index>=LegionDefense::hurricaneArtFrames) continue;
                     const int x=cell%9*192,y=cell/9*186;
                     auto tile=std::make_unique<Bitmap>(192,186,PixelFormat32bppPARGB);
                     {
@@ -910,15 +1116,21 @@ private:
         const bool speciesArt=biomeW>1 && biomeH>1 &&
             speciesPaintings_->GetWidth()==static_cast<UINT>(4*biomeW) &&
             speciesPaintings_->LockBits(&fullAtlas,ImageLockModeRead,PixelFormat32bppARGB,&biomes)==Ok;
-        // Hand-marked centerline of the road inside each original concept, from the outside to the gate.
+        // Atlas tiles share a horizontal road and the same outside-to-bastion coordinate convention.
+        // These samples are the painted centerline at x=0, 25%, 50%, 75%, 100% of each tile.
         constexpr float paintedRoad[4][5]={
-            {.24f,.47f,.51f,.54f,.75f}, {.31f,.55f,.55f,.50f,.72f},
-            {.24f,.42f,.52f,.52f,.70f}, {.50f,.57f,.55f,.47f,.41f}
+            {.459f,.460f,.459f,.456f,.455f}, {.458f,.457f,.455f,.455f,.457f},
+            {.462f,.461f,.460f,.461f,.464f}, {.467f,.466f,.464f,.464f,.467f}
         };
+        // The X knots align painted landmarks with LegionDefense::terrainAnchor.
+        constexpr float paintedLandmarks[4][2]={
+            {.462f,.785f}, {.457f,.843f}, {.443f,.833f}, {.370f,.790f}
+        };
+        constexpr float outerU=1.f-404.f/(LegionDefense::width*.5f);
+        constexpr float innerU=1.f-158.f/(LegionDefense::width*.5f);
         constexpr float tint[5][3]={{0,0,0},{-16,0,30},{-9,-20,28},{8,16,-11},{25,3,-13}};
         constexpr float banners[4][3]={{64,154,243},{105,136,226},{171,195,105},{218,160,149}};
-        // Paint the missing inner strip along exactly the existing world-space road.
-        // This is baked only when the map changes, not composited on every frame.
+        // Project the authored lanes onto the simulation routes, cached until terrain changes.
         struct JoinColumn {float worldX=0.f,upper=0.f,lower=0.f,fade=0.f;int upperTheme=0,lowerTheme=0;};
         std::vector<JoinColumn> roads(rasterWidth);
         for(int x=0;x<rasterWidth;++x) {
@@ -969,6 +1181,16 @@ private:
                 const float local=q-std::floor(q);
                 const float claim=own>=0 && own!=half/2?
                     .14f*std::clamp(std::min(local,1.f-local)*8.f,0.f,1.f)*(1-neutral):0.f;
+                const auto& col=roads[x];
+                const bool lower=worldY>=LegionDefense::center.y;
+                const int roadTheme=lower?col.lowerTheme:col.upperTheme;
+                const float roadY=lower?col.lower:col.upper;
+                const bool right=dx>=0.f;
+                const int roadSector=lower?(right?0:1):(right?3:2);
+                // Keep the route's own tile visible across blends with the neighboring biome.
+                // Taper just at the shared anchor courtyard; no static roads are blended across a lane.
+                const float laneBlend=std::clamp((88.f-std::abs(worldY-roadY))/42.f,0.f,1.f)*
+                    std::clamp((col.worldX-21.f)/72.f,0.f,1.f);
                 // Remap art around the actual road. The same authored landmark set follows a slot swap.
                 struct Sample {
                     const BYTE* row0=nullptr;const BYTE* row1=nullptr;
@@ -984,20 +1206,21 @@ private:
                     if(!speciesArt || key==0) return {};
                     const bool upper=sector>=2;
                     // Reflect a little texture across the feathered seam instead of stretching the edge pixel.
-                    const float outward=std::abs(dx)*LegionDefense::width*.5f;
-                    const float u=1.f-std::abs(artworkX);
-                    const float road=LegionDefense::route(sector,0,outward).y/(LegionDefense::height*.5f)
-                        -(upper?0.f:1.f);
+                    const float logicalU=1.f-std::abs(artworkX);
+                    const auto& knots=paintedLandmarks[key-1];
+                    const float u=logicalU<outerU?logicalU*knots[0]/outerU:
+                        logicalU<innerU?knots[0]+(knots[1]-knots[0])*(logicalU-outerU)/(innerU-outerU):
+                        knots[1]+(1.f-knots[1])*(logicalU-innerU)/(1.f-innerU);
+                    const float road=(upper?col.upper:col.lower)/(LegionDefense::height*.5f)-(upper?0.f:1.f);
                     const float localY=1.f+dy-(upper?0.f:1.f);
                     const float yLocal=localY>1.f?2.f-localY:std::abs(localY);
                     const float marker=u*4.f;
                     const int i=std::min(3,static_cast<int>(marker));
                     const float w=marker-i;
                     const float vRoad=paintedRoad[key-1][i]*(1-w)+paintedRoad[key-1][i+1]*w;
-                    // A small column offset keeps the trail close to the battle line without scaling
-                    // the trees, archways, or vents. Mirror a small overscan at the tile edge.
-                    const float shifted=yLocal+std::clamp(vRoad-road,-.12f,.12f);
-                    const float v=shifted>1.f?2.f-shifted:std::abs(shifted);
+                    // Map the centerline exactly while compressing the verges, not clipping or mirroring the road.
+                    const float v=yLocal<road?vRoad*yLocal/road
+                        :vRoad+(1.f-vRoad)*(yLocal-road)/(1.f-road);
                     const float px=u*(biomeW-1),py=std::clamp(v,0.f,1.f)*(biomeH-1);
                     const int nx=static_cast<int>(px),ny=static_cast<int>(py);
                     const int tile=(key-1)*biomeW;
@@ -1006,16 +1229,14 @@ private:
                         tile+nx,tile+std::min(nx+1,biomeW-1),px-nx,py-ny};
                 };
                 const auto lookA=sample(sectorA,a),lookB=sample(sectorB,b);
-                const auto& col=roads[x];
-                const bool lower=worldY>=LegionDefense::center.y;
-                const int roadTheme=lower?col.lowerTheme:col.upperTheme;
-                const float roadY=lower?col.lower:col.upper;
+                const auto laneLook=roadSector==sectorA?lookA:roadSector==sectorB?lookB:
+                    sample(roadSector,roadTheme);
                 const BYTE* paving=nullptr;
                 float pavingOpacity=0.f;
                 // Match the width of the established approach road. Feather the edge into the existing rocks.
                 const float verge=36.f+2.8f*std::sin(col.worldX*.043f)+1.8f*std::sin(col.worldX*.11f);
                 const float cross=(worldY-roadY)/verge;
-                if(roadTheme>=1 && roadTheme<=2 && col.fade>0.f && std::abs(cross)<1.f) {
+                if(!speciesArt && roadTheme>=1 && roadTheme<=2 && col.fade>0.f && std::abs(cross)<1.f) {
                     const auto& tile=joins[roadTheme-1];
                     if(tile.locked) {
                         const float u0=col.worldX/359.f;
@@ -1032,11 +1253,12 @@ private:
                     const float old=(v(a)*(1-t)+v(b)*t)*(1-neutral)+neutral*v(0);
                     const float tone=(tint[a][ch]*(1-t)+tint[b][ch]*t)*(1-neutral);
                     float artValue=matte?(.70f*matte[baseX*4+ch]+.30f*old+tone):old;
-                    if(lookA.row0 || lookB.row0) {
+                    if(lookA.row0 || lookB.row0 || laneLook.row0) {
                         const float paintedValue=lookA.channel(ch,artValue)*(1-t)+lookB.channel(ch,artValue)*t;
                         const float seam=1.f-std::clamp(std::min(std::abs(dx),std::abs(dy))*18.f,0.f,1.f);
                         const float paintedWeight=(.94f-.27f*seam)*(1-neutral);
                         artValue=artValue*(1-paintedWeight)+(paintedValue*1.06f+2.f)*paintedWeight;
+                        if(laneLook.row0) artValue=artValue*(1.f-laneBlend)+laneLook.channel(ch,artValue)*laneBlend;
                     }
                     if(paving) artValue=artValue*(1.f-pavingOpacity)+paving[ch]*pavingOpacity;
                     artValue=artValue*(1.f-claim)+(own>=0?banners[own][ch]*claim:0.f);
@@ -1167,18 +1389,23 @@ private:
                 road[j]={p.x,p.y};
             }
             const bool paintedRoad=speciesPaintings_ && terrainKeys_[i]!=0;
-            Pen cut(Color(paintedRoad?46:87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
-            Pen track(Color(paintedRoad?35:67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
-            g.DrawLines(&cut,road,32);g.DrawLines(&track,road,32);
+            // Only use the old overdraw for legacy/fallback tiles. New artwork has its own road.
+            if(!paintedRoad) {
+                Pen cut(Color(87,37,30,26),22.f);cut.SetStartCap(LineCapRound);cut.SetEndCap(LineCapRound);
+                Pen track(Color(67,205,168,111),14.f);track.SetStartCap(LineCapRound);track.SetEndCap(LineCapRound);
+                g.DrawLines(&cut,road,32);g.DrawLines(&track,road,32);
+            }
         }
         // The path continues into the scenery, but posts mark the physical entry at each end.
         for(int i=0;i<4;++i) {
             const auto entry=LegionDefense::route(i,0,LegionDefense::entryX);
             const bool right=entry.x>cx;
-            const float end=right?worldW+edgeHall_*.65f:-edgeHall_*.65f;
-            Pen approach(Color(51,184,151,112),12.f);approach.SetEndCap(LineCapRound);
-            g.DrawLine(&approach,entry.x,entry.y,end,entry.y);
             const int theme=terrainKeys_[i];
+            if(!speciesPaintings_ || theme==0) {
+                const float end=right?worldW+edgeHall_*.65f:-edgeHall_*.65f;
+                Pen approach(Color(51,184,151,112),12.f);approach.SetEndCap(LineCapRound);
+                g.DrawLine(&approach,entry.x,entry.y,end,entry.y);
+            }
             auto* gateSprite=theme>0?themedGates_[theme-1].get():nullptr;
             if(gateSprite || entryGate_) {
                 // The arch is scenery behind the combat line; its mouth matches the scheduled spawn.
@@ -1400,7 +1627,7 @@ private:
             label(L"전열 결속 "+std::to_wstring(run_.resolve())+L"단계 · 공격 +"+
                   std::to_wstring(run_.resolve()*3)+L"% / 체력 +"+std::to_wstring(run_.resolve()*4)+L"%",
                   698,188,12,gold,true);
-        chips_.clear();posts_={};details_={};quickNext_={};inspectButtons_={};
+        chips_.clear();posts_={};details_={};quickNext_={};inspectButtons_={};enemyTips_.clear();
         if(!deploy && !fighting) inspecting_=-1;
         if(!deploy && !fighting) {
             label(L"웨이브 기록",699,209,18,gold,true);
@@ -1441,57 +1668,54 @@ private:
             label(L"0"+std::to_wstring(i+1)+L" 구역 전황",710,216,19,tones[i],true);
             button(0,{962,214,47,22},L"목록");
 
-            struct Mob { EnemyKind kind; bool hunter; int n; };
-            std::vector<Mob> field,queued;
-            const auto add=[](std::vector<Mob>& list,EnemyKind kind,bool hunter) {
-                auto p=std::find_if(list.begin(),list.end(),[&](const Mob& m){return m.kind==kind && m.hunter==hunter;});
-                if(p==list.end()) list.push_back({kind,hunter,1});
-                else ++p->n;
-            };
+            auto [field,queued]=collectEnemyIntel(i,deploy);
             const auto& world=run_.world();
-            int liveCount=0;
-            if(fighting) for(const auto& e:world.enemies()) {
-                if(!e.alive || (e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,LegionDefense::center)/2)!=i) continue;
-                add(field,e.kind,e.defenseHunter);++liveCount;
-            }
+            const auto tally=[](const std::vector<IntelMob>& list) {
+                int n=0;for(const auto& m:list) n+=m.count;return n;
+            };
             const int order=deploy?0:regions[i].spawned;
             const int total=deploy?run_.planned(i):regions[i].quota;
-            bool tactical=false;
-            for(int j=order;j<total;++j) {
-                const bool hunter=run_.arrival(i,j)==LegionDefense::Arrival::Hunter;
-                add(queued,run_.arrivalKind(i,j),hunter);tactical|=hunter;
-            }
-            for(const auto& m:field) tactical|=m.hunter;
-            const auto mobPriority=[](const Mob& m) {
-                return m.hunter?0:enemyDef(m.kind).role==EnemyRole::Boss?1:2;
-            };
-            const auto readMobs=[&](std::vector<Mob>& list,float x) {
-                std::stable_sort(list.begin(),list.end(),[&](const Mob& a,const Mob& b){return mobPriority(a)<mobPriority(b);});
+            const auto readMobs=[&](const std::vector<IntelMob>& list,float x,bool future) {
                 if(list.empty()) label(L"없음",x,274,12,soft);
-                for(size_t j=0;j<list.size() && j<5;++j) {
-                    if(j==4 && list.size()>5) {
-                        label(L"외 "+std::to_wstring(list.size()-j)+L"종",x,274.f+15.f*j,12,soft);break;
+                for(size_t j=0;j<list.size() && j<6;++j) {
+                    const Gdiplus::RectF row(x,273.f+15.f*j,145.f,14.f);
+                    if(j==5 && list.size()>6) {
+                        label(L"외 "+std::to_wstring(list.size()-j)+L"종",x+5.f,row.Y,11,soft,true);
+                        std::vector<std::wstring> more;
+                        for(size_t k=j;k<list.size();++k)
+                            more.push_back(mobName(list[k])+L"  ["+badgeName(list[k].badge)+L"]  ×"+std::to_wstring(list[k].count));
+                        enemyTips_.push_back({row,L"그 밖의 적",std::move(more),soft});break;
                     }
                     const auto& m=list[j];
-                    const auto name=m.hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(m.kind).name);
-                    label(shortName(name,9)+L"  ×"+std::to_wstring(m.n),x,274.f+15.f*j,12,
-                          mobPriority(m)<2?gold:light);
+                    const Color ink=badgeInk(m.badge);
+                    fill(row,Color(225,45,40,34));
+                    fill({x,row.Y,2.f,row.Height},ink);
+                    if(sprites_) {
+                        const auto icon=sprites_->sheet("enemy:"+enemyDef(m.kind).key,AnimState::Idle);
+                        if(icon.bmp && icon.frameW>0 && icon.frameH>0)
+                            g.DrawImage(icon.bmp,Gdiplus::RectF(x+2.f,row.Y-1.f,17.f,16.f),0.f,0.f,
+                                      static_cast<float>(icon.frameW),static_cast<float>(icon.frameH),UnitPixel);
+                    }
+                    label(shortName(mobName(m),7),x+21.f,row.Y-1.f,12,ink,true);
+                    label(L"×"+std::to_wstring(m.count),x+115.f,row.Y-1.f,12,light,true);
+                    enemyTips_.push_back({row,mobName(m),{
+                        std::wstring(badgeName(m.badge))+L"  ·  "+(future?L"증원 대기 ":L"전장 ")+countText(m.count),
+                        badgeDetail(m.badge)},ink});
                 }
             };
-            label(L"전장  "+countText(liveCount),711,252,14,light,true);
-            label(L"남은 증원  "+countText(total-order),861,252,14,light,true);
-            readMobs(field,711);readMobs(queued,861);
+            label(L"전장  "+countText(tally(field)),711,252,14,light,true);
+            label(L"남은 증원  "+countText(tally(queued)),861,252,14,light,true);
+            readMobs(field,711,false);readMobs(queued,861,true);
             if(order<total) {
-                const auto arrival=run_.arrival(i,order);
                 const auto kind=run_.arrivalKind(i,order);
-                const auto next=arrival==LegionDefense::Arrival::Hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(kind).name);
-                label(L"다음  "+shortName(next,11)+L" · "+(deploy?L"웨이브 시작 후":stamp(run_.nextIn(i))),710,350,12,light);
-            } else label(L"이 구역 증원 종료",710,350,12,soft);
-            if(tactical) label(L"사냥꾼은 거점 대신 드래곤을 추적",710,368,11,gold);
-            else if(std::any_of(queued.begin(),queued.end(),[](const Mob& m){return enemyDef(m.kind).role==EnemyRole::Boss;}) ||
-                    std::any_of(field.begin(),field.end(),[](const Mob& m){return enemyDef(m.kind).role==EnemyRole::Boss;}))
-                label(L"보스 돌파 시 거점 내구도 5 감소",710,368,11,gold);
-            else label(L"해당 진입로에서 등장한 적 기준",710,368,11,soft);
+                const auto nextBadge=run_.arrival(i,order)==LegionDefense::Arrival::Hunter?EnemyBadge::Hunter:
+                    run_.siegeArrival(i,order)?EnemyBadge::Siege:enemyBadge(kind);
+                const auto next=mobName({kind,nextBadge,1});
+                const auto eta=deploy?std::wstring(L"웨이브 시작 후"):stamp(run_.nextIn(i));
+                label(L"다음  "+shortName(next,11)+L" · "+eta,710,366,12,badgeInk(nextBadge),true);
+                enemyTips_.push_back({{709,365,296,15},L"다음 증원 · "+next,
+                    {std::wstring(badgeName(nextBadge))+L"  ·  "+eta,badgeDetail(nextBadge)},badgeInk(nextBadge)});
+            } else label(L"이 구역 증원 종료",710,366,12,soft);
             const int theme=run_.terrainSkin(i);
             if(theme) {
                 const wchar_t* names[]={L"",L"열기 분출 · 슬래그 방벽",L"균열 집결 · 봉인의 문",
@@ -1661,22 +1885,6 @@ private:
                         }
                     }
                 } else label(L"배치된 드래곤 없음",727,y+40,12,soft);
-                const auto& enemies=run_.world().enemies();
-                int live=0; bool hunter=false, boss=false;
-                for(const auto& e:enemies) if(e.alive &&
-                    (e.defenseLane>=0?e.defenseLane:World::defenseHalf(e.pos,LegionDefense::center)/2)==i) {
-                    ++live;hunter|=e.defenseHunter;boss|=enemyDef(e.kind).role==EnemyRole::Boss;
-                }
-                const int remaining=std::max(0,regions[i].quota-regions[i].spawned);
-                std::wstring threat=hunter?L"   사냥꾼":boss?L"   보스":L"";
-                if(threat.empty() && remaining>0) {
-                    const int order=regions[i].spawned;
-                    const auto next=run_.arrival(i,order);
-                    auto name=next==Arrival::Hunter?std::wstring(L"용 사냥꾼"):widen(enemyDef(run_.arrivalKind(i,order)).name);
-                    if(name.size()>7) name.resize(7);
-                    threat=L"   다음 "+name;
-                }
-                label(L"전장 "+std::to_wstring(live)+L"  ·  증원 "+std::to_wstring(remaining)+threat,731,y+77,11,hunter || boss?gold:soft);
             }
             int n=0;
             for(size_t slot=0;deploy && slot<run_.lineup().size() && n<8;++slot) {
@@ -1695,23 +1903,39 @@ private:
                 label(name,chip.X+7,chip.Y+1,12,dead?soft:light);
                 chips_.push_back({chip,static_cast<int>(slot)});
             }
-            const int total=deploy?run_.planned(i):regions[i].quota;
-            if(deploy) {
-                int fast=0,heavy=0,boss=0,hunters=0,specialists=0;
-                for(int order=0;order<total;++order) {
-                    const auto a=run_.arrival(i,order);
-                    fast+=a==Arrival::Runner;heavy+=a==Arrival::Heavy;boss+=a==Arrival::Boss;
-                    hunters+=a==Arrival::Hunter;
-                    specialists+=a==Arrival::Ranged || a==Arrival::Skirmisher;
+            {
+                const auto [field,queued]=collectEnemyIntel(i,deploy);
+                const auto tally=[](const std::vector<IntelMob>& list) {
+                    int n=0;for(const auto& m:list) n+=m.count;return n;
+                };
+                const Gdiplus::RectF row(722.f,y+76.f,236.f,17.f);
+                fill(row,Color(241,34,35,33));
+                const auto& primary=!field.empty() && (queued.empty() || badgePriority(field.front().badge)>=badgePriority(queued.front().badge))?
+                    field:queued;
+                const bool focus=deploy && run_.wave()>1 && i==run_.focusSector();
+                label(deploy?(focus?L"주공 ":L"진입 ")+std::to_wstring(tally(queued)):
+                      L"전장 "+std::to_wstring(tally(field))+L"  ·  증원 "+std::to_wstring(tally(queued)),
+                      726,y+76.f,12,focus?gold:light,true);
+                if(!primary.empty()) {
+                    const auto& m=primary.front();
+                    fill({831.f,y+77.f,2.f,12.f},badgeInk(m.badge));
+                    auto threat=std::wstring(m.badge==EnemyBadge::Regular?mobName(m):badgeName(m.badge));
+                    if(threat.size()>7) threat=threat.substr(0,6)+L"…";
+                    int threatCount=0;
+                    for(const auto& entry:primary) if(entry.badge==m.badge &&
+                        (m.badge!=EnemyBadge::Regular || entry.kind==m.kind)) threatCount+=entry.count;
+                    label(threat+L" "+std::to_wstring(threatCount),836,y+76.f,12,badgeInk(m.badge),true);
                 }
-                const bool focus=run_.wave()>1 && i==run_.focusSector();
-                auto stat=(focus?std::wstring(L"주공  ·  "):std::wstring(L"진입  ·  "))+std::to_wstring(total)+L"마리";
-                if(fast) stat+=L"  속공 "+std::to_wstring(fast);
-                if(heavy) stat+=L"  중장갑 "+std::to_wstring(heavy);
-                if(boss) stat+=L"  보스 "+std::to_wstring(boss);
-                if(hunters) stat+=L"  사냥꾼 "+std::to_wstring(hunters);
-                if(specialists && stat.size()<=22) stat+=L"  특수 "+std::to_wstring(specialists);
-                label(stat,731,y+77.f,11,(focus || hunters)?gold:soft);
+                EnemyTip brief{row,std::to_wstring(i+1)+L"구역 · 적 전황",{},primary.empty()?soft:badgeInk(primary.front().badge)};
+                const auto append=[&](const std::vector<IntelMob>& list,const wchar_t* name) {
+                    for(const auto& m:list)
+                        brief.lines.push_back(std::wstring(name)+L"  "+mobName(m)+L"  ×"+
+                            std::to_wstring(m.count)+L"  ·  "+badgeName(m.badge));
+                };
+                append(field,L"전장");append(queued,L"증원");
+                if(brief.lines.empty()) brief.lines.push_back(L"이 진입로에 남은 적이 없어.");
+                else if(!primary.empty()) brief.lines.insert(brief.lines.begin(),badgeDetail(primary.front().badge));
+                enemyTips_.push_back(std::move(brief));
             }
             const Gdiplus::RectF detail(966.f,y+75.f,40.f,17.f);
             details_[i]=detail;
@@ -1737,6 +1961,7 @@ private:
         action_={850+panelShift_,710,191,36};
         fill(action_,Color(255,115,81,49));
         label(deploy?L"웨이브 시작  [Space]":fighting?(paused_?L"재개  [Space]":L"일시정지  [Space]"):L"다시 배치  [Space]",865+panelShift_,717,14,light,true);
+        drawEnemyTip(g,fill,label);
         potionShop_.draw(g,run_,fill,label);
         g.Restore(page);
     }

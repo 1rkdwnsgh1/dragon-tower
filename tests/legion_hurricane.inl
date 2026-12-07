@@ -64,8 +64,11 @@ static void testLegionHurricane() {
     CHECK(!get(normals[0])->defenseHurricaneCarried);
     std::array<bool,4> carried{};
     std::array<float,4> outward{};
-    for(int step=0;step<28;++step) {
+    CHECK(std::abs(LegionDefense::hurricaneTravel-4.74f)<.001f);
+    float afterOneSecond=0.f;
+    for(int step=0;step<79;++step) {
         run.tick(.05f);
+        if(step==24) afterOneSecond=run.hurricaneWinds()[0].at.x-LegionDefense::center.x;
         for(int i=0;i<4;++i) if(const auto* e=get(normals[i]);e && e->defenseHurricaneCarried) {
             carried[i]=true;
             const float sign=(i==0 || i==3)?1.f:-1.f;
@@ -73,6 +76,7 @@ static void testLegionHurricane() {
         }
     }
     CHECK(run.hurricanePhase()==H::Surge);
+    CHECK(afterOneSecond>90.f && afterOneSecond<LegionDefense::dragonFront);
     for(int i=0;i<4;++i) {
         if(!carried[i]) {
             const auto* e=get(normals[i]);
@@ -91,7 +95,7 @@ static void testLegionHurricane() {
     CHECK(get(boss) && !get(boss)->defenseHurricaneCarried && get(boss)->hp<1600.f &&
         std::abs(get(boss)->pos.x-before[1].x+12.f)<.1f);
     CHECK(get(outside) && !get(outside)->defenseHurricaneCarried && get(outside)->hp>=1590.f);
-    for(int i=0;i<11;++i) run.tick(.05f);
+    for(int i=0;i<23;++i) run.tick(.05f);
     CHECK(run.hurricanePhase()==H::Return && run.hurricaneGauge()==0.f);
     for(int i=0;i<4;++i) CHECK(!get(normals[i])->defenseHurricaneCarried);
     for(int i=0;i<12;++i) run.tick(.05f);

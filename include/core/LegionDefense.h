@@ -17,8 +17,10 @@ public:
     enum class Arrival { Regular, Runner, Heavy, Boss, Hunter, Ranged, Skirmisher };
     enum class HurricanePhase { Idle, Gather, Surge, Return };
     struct HurricaneWind { Vec2 at{}; int skin=0; bool live=false; };
-    static constexpr float hurricaneCost=100.f, hurricaneGather=.92f, hurricaneSurgeEnd=2.50f,
-        hurricaneEnd=3.18f, hurricaneRadius=40.f, hurricaneTick=.20f;
+    static constexpr float hurricaneCost=100.f, hurricaneGather=.92f, hurricaneTravel=1.58f*3.f,
+        hurricaneSurgeEnd=hurricaneGather+hurricaneTravel, hurricaneEnd=hurricaneSurgeEnd+.68f,
+        hurricaneRadius=40.f, hurricaneTick=.20f, hurricaneCarry=1.35f;
+    static constexpr int hurricaneArtFrames=194, hurricaneMaxHits=3;
     enum class AlertKind { None, Breach, Collapse };
     struct Alert { AlertKind kind=AlertKind::None; int sector=-1; float elapsed=0.f; int loss=0; };
     struct Report { int reached=0, lost=0, fell=0, repaired=0; float seconds=0.f; };
@@ -104,8 +106,8 @@ public:
     float hurricaneArtTime() const {
         if(hurricaneAge_<.59f) return 0.f;
         if(hurricaneAge_<hurricaneGather) return .485f+(.92f-.485f)*(hurricaneAge_-.59f)/(hurricaneGather-.59f);
-        if(hurricaneAge_<hurricaneSurgeEnd) return .92f+(2.18f-.92f)*(hurricaneAge_-hurricaneGather)/(hurricaneSurgeEnd-hurricaneGather);
-        return 2.18f+(.80f)*(hurricaneAge_-hurricaneSurgeEnd)/(hurricaneEnd-hurricaneSurgeEnd);
+        if(hurricaneAge_<hurricaneSurgeEnd) return .92f+(hurricaneAge_-hurricaneGather);
+        return (.92f+hurricaneTravel)+(.80f)*(hurricaneAge_-hurricaneSurgeEnd)/(hurricaneEnd-hurricaneSurgeEnd);
     }
     const auto& regions() const {return sectors_;}
     const auto& owners() const {return owners_;}
@@ -333,7 +335,7 @@ private:
     size_t siegePulse_=0;
     int finalGuardStock_=0;
     struct HurricaneMember {size_t index;int lane;Vec2 from,rally;};
-    struct HurricaneTarget {int id,lane;float entry,expiry,nextHit;};
+    struct HurricaneTarget {int id,lane;float entry,expiry,nextHit;int hits=0;};
     float hurricaneGauge_=0.f,hurricaneAge_=-1.f;
     std::vector<HurricaneMember> hurricaneParty_;
     std::vector<HurricaneTarget> hurricaneTargets_;
@@ -408,7 +410,7 @@ private:
             const float roadReach=reach+34.f;
             if(found==hurricaneTargets_.end()) {
                 if(out<prior-reach || out>here+reach || std::abs(e.pos.y-road.y)>roadReach) continue;
-                hurricaneTargets_.push_back({e.id,lane,out,hurricaneAge_+.60f,hurricaneAge_});
+                hurricaneTargets_.push_back({e.id,lane,out,hurricaneAge_+(e.defenseHunter || heavy ? .60f : hurricaneCarry),hurricaneAge_});
                 found=std::prev(hurricaneTargets_.end());
                 if(!e.defenseHunter && !heavy) world_.interruptDefenseHurricaneTarget(e);
             }
@@ -425,9 +427,10 @@ private:
                 e.pos.x=center.x+axis*advance;e.pos.y+=dy;
                 e.defenseHurricaneCarried=true;
             }
-            if(hurricaneAge_+1e-5f>=mark.nextHit) {
+            if(mark.hits<hurricaneMaxHits && hurricaneAge_+1e-5f>=mark.nextHit) {
+                ++mark.hits;
                 mark.nextHit+=hurricaneTick;
-                world_.strikeDefenseHurricane(e,leads[lane]->attack()*(e.defenseSiege?1.85f:heavy?.46f:e.defenseHunter?.57f:.78f),*leads[lane]);
+                world_.strikeDefenseHurricane(e,leads[lane]->attack()*(e.defenseSiege?2.20f:heavy?.46f:e.defenseHunter?.57f:.78f),*leads[lane]);
             }
         }
     }

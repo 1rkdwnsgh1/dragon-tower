@@ -50,7 +50,7 @@ static void testLegionBalance() {
                 float lowest=1.f;
                 for(const auto& e:play.world().enemies()) if(e.alive) {
                     const float x=std::abs(e.pos.x-LegionDefense::center.x);
-                    nearby+=e.defenseSiege && x<445.f;
+                    nearby+=e.defenseSiege && x<590.f;
                 }
                 for(int i=0;i<4;++i) if(const auto* d=play.actor(i);d && d->alive) {
                     lowest=std::min(lowest,d->hp/d->stats.maxHp);
